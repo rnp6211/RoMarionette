@@ -69,8 +69,29 @@ class RollingRingBuffer:
         return target
 
 
+def load_recorded_events(path: Path) -> list[RecordedEvent]:
+    """Load recorded events from a JSONL file written by ``RollingRingBuffer.flush_jsonl``."""
+    source = Path(path)
+    events: list[RecordedEvent] = []
+    with source.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            record = json.loads(stripped)
+            events.append(
+                RecordedEvent(
+                    sim_time=float(record["sim_time"]),
+                    topic=str(record["topic"]),
+                    payload=dict(record["payload"]),
+                )
+            )
+    return events
+
+
 __all__ = [
     "MARKER_TOPIC",
     "RecordedEvent",
     "RollingRingBuffer",
+    "load_recorded_events",
 ]

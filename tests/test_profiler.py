@@ -1,10 +1,19 @@
 """Unit tests for RoMarionette telemetry samples and performance budget evaluation."""
 
+import sys
 from dataclasses import FrozenInstanceError
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from romarionette.core.profiler import BudgetBreach, TelemetrySample, evaluate_budgets
+from romarionette.core.profiler import (
+    BudgetBreach,
+    TelemetrySample,
+    build_deep_profile_command,
+    evaluate_budgets,
+    sample_process_metrics,
+)
 from romarionette.core.schema import NodeBudgetConfig, PerformanceBudgetsConfig
 
 
@@ -186,3 +195,82 @@ def test_evaluate_budgets_detects_per_node_rss_latency_and_hz_breaches() -> None
         ("p95_latency_ms", "planner_node", 25.0, 12.5),
     ]
     assert all(b.message for b in breaches)
+
+
+def test_build_deep_profile_command_for_supported_tools(tmp_path: Path) -> None:
+    out_svg = tmp_path / "profile.svg"
+    out_bin = tmp_path / "memray.bin"
+    out_trace = tmp_path / "ros2_trace"
+
+    assert build_deep_profile_command("py-spy", 4242, out_svg) == [
+        "py-spy",
+        "record",
+        "--pid",
+        "4242",
+        "--output",
+        str(out_svg),
+    ]
+    assert build_deep_profile_command("memray", 4242, out_bin) == [
+        "memray",
+        "attach",
+        "--output",
+        str(out_bin),
+        "4242",
+    ]
+    assert build_deep_profile_command("ros2_tracing", 4242, out_trace) == [
+        "ros2",
+        "trace",
+        "--path",
+        str(out_trace),
+    ]
+
+
+@pytest.mark.parametrize("bad_pid", [0, -1, -999, True, False])
+def test_build_deep_profile_command_rejects_invalid_pid(bad_pid: int, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pid"):
+        build_deep_profile_command("py-spy", bad_pid, tmp_path / "out.svg")
+
+
+def test_build_deep_profile_command_rejects_unsupported_tool(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="tool"):
+        build_deep_profile_command("perf", 1234, tmp_path / "out.data")  # type: ignore[arg-type]
+
+
+def test_sample_process_metrics_raises_when_psutil_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "psutil", None)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^Install optional dependency: pip install 'romarionette\[profiler\]'$",
+    ):
+        sample_process_metrics(1234)
+
+
+def test_sample_process_metrics_returns_rss_mb_and_cpu_pct(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeProcess:
+        def __init__(self, pid: int) -> None:
+            seen["pid"] = pid
+
+        def memory_info(self) -> SimpleNamespace:
+            return SimpleNamespace(rss=64 * 1024 * 1024)
+
+        def cpu_percent(self, interval: float | None = None) -> float:
+            seen["interval"] = interval
+            return 18.75
+
+    fake_psutil = SimpleNamespace(Process=FakeProcess)
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
+
+    metrics = sample_process_metrics(4321)
+    assert metrics == {"rss_mb": pytest.approx(64.0), "cpu_pct": pytest.approx(18.75)}
+    assert seen == {"pid": 4321, "interval": None}
+
+
+@pytest.mark.parametrize("bad_pid", [0, -10, True])
+def test_sample_process_metrics_rejects_invalid_pid(bad_pid: int) -> None:
+    with pytest.raises(ValueError, match="pid"):
+        sample_process_metrics(bad_pid)
