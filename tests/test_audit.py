@@ -9,9 +9,16 @@ from romarionette.core.audit import (
     AuditViolation,
     audit_package_boundaries,
     audit_python_file,
+    audit_sdf_collisions,
+    audit_topic_drift,
     audit_workspace,
 )
-from romarionette.core.schema import AuditConfig, MarionetteConfig, TargetConfig
+from romarionette.core.schema import (
+    AuditConfig,
+    MarionetteConfig,
+    SubsystemConfig,
+    TargetConfig,
+)
 
 
 def _make_config(
@@ -19,6 +26,8 @@ def _make_config(
     forbid_wall_timers: bool = True,
     forbidden_imports: dict[str, list[str]] | None = None,
     forbid_sim_deps_in: list[str] | None = None,
+    require_gated_debug_pubs: bool = True,
+    subsystems: dict[str, SubsystemConfig] | None = None,
 ) -> MarionetteConfig:
     return MarionetteConfig(
         version=1,
@@ -29,10 +38,12 @@ def _make_config(
             ros_distro="humble",
             gazebo="fortress",
         ),
+        subsystems=subsystems or {},
         audit=AuditConfig(
             forbid_wall_timers=forbid_wall_timers,
             forbidden_imports=forbidden_imports or {},
             forbid_sim_deps_in=forbid_sim_deps_in or [],
+            require_gated_debug_pubs=require_gated_debug_pubs,
         ),
     )
 
@@ -257,3 +268,212 @@ def test_audit_workspace_with_explicit_paths_scopes_only_those_py_files(tmp_path
     assert len(violations) == 1
     assert violations[0].file == target_py
     assert violations[0].rule == "wall-clock/sleep"
+
+
+def test_tight_spin_loop_flags_unbounded_loops_and_allows_exits_or_waits(tmp_path: Path) -> None:
+    spin_file = tmp_path / "spin_loops.py"
+    spin_file.write_text(
+        """def bad_plain() -> None:
+    while True:
+        step = 1
+
+def bad_inner_break_only() -> None:
+    while True:
+        for _ in range(3):
+            break
+
+def bad_nested_def_return_only() -> None:
+    while True:
+        def helper() -> int:
+            return 1
+        _ = helper()
+
+def good_break(cond: bool) -> None:
+    while True:
+        if cond:
+            break
+
+def good_return() -> int:
+    while True:
+        return 42
+
+def good_yield():
+    while True:
+        yield 1
+
+def good_wait_sim(sim) -> None:
+    while True:
+        sim.wait_sim(0.1)
+
+def good_wait_until(sim) -> None:
+    while True:
+        sim.wait_until(lambda: True)
+
+def good_spin_once(rclpy, node) -> None:
+    while True:
+        rclpy.spin_once(node)
+
+def good_non_true_condition(running: bool) -> None:
+    while running:
+        pass
+""",
+        encoding="utf-8",
+    )
+    cfg = _make_config()
+
+    violations = audit_python_file(spin_file, cfg)
+    assert [(v.line, v.rule) for v in violations] == [
+        (2, "tight-spin-loop"),
+        (6, "tight-spin-loop"),
+        (11, "tight-spin-loop"),
+    ]
+
+
+def test_ungated_debug_pub_flags_and_respects_gating_and_config(tmp_path: Path) -> None:
+    pub_file = tmp_path / "debug_pubs.py"
+    pub_file.write_text(
+        """class DebugNode:
+    def step(self, msg, enabled: bool) -> None:
+        debug_pub.publish(msg)
+        if enabled:
+            self.DEBUG_marker_pub.publish(msg)
+        if self.debug_pub.get_subscription_count() > 0:
+            self.debug_pub.publish(msg)
+            if enabled:
+                self.debug_extra_pub.publish(msg)
+        self.cmd_pub.publish(msg)
+""",
+        encoding="utf-8",
+    )
+
+    gated_cfg = _make_config(require_gated_debug_pubs=True)
+    violations = audit_python_file(pub_file, gated_cfg)
+    assert [(v.line, v.rule) for v in violations] == [
+        (3, "ungated-debug-pub"),
+        (5, "ungated-debug-pub"),
+    ]
+
+    ungated_cfg = _make_config(require_gated_debug_pubs=False)
+    assert audit_python_file(pub_file, ungated_cfg) == []
+
+
+def test_audit_sdf_collisions_flags_collision_mesh_and_handles_xml_errors(
+    tmp_path: Path,
+) -> None:
+    sdf_bad = tmp_path / "src" / "sim" / "models" / "rover.sdf"
+    urdf_ok = tmp_path / "src" / "robot" / "urdf" / "arm.urdf"
+    xacro_bad = tmp_path / "src" / "robot" / "urdf" / "wheel.xacro"
+    broken_sdf = tmp_path / "src" / "sim" / "models" / "broken.sdf"
+    ignored_xml = tmp_path / "src" / "robot" / "config.xml"
+
+    for path in (sdf_bad, urdf_ok, xacro_bad, broken_sdf, ignored_xml):
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    sdf_bad.write_text(
+        """<sdf version="1.7">
+  <model name="rover">
+    <link name="base">
+      <visual name="v"><geometry><mesh><uri>model://body.dae</uri></mesh></geometry></visual>
+      <collision name="c"><geometry><mesh><uri>model://body.stl</uri></mesh></geometry></collision>
+    </link>
+  </model>
+</sdf>
+""",
+        encoding="utf-8",
+    )
+    urdf_ok.write_text(
+        """<robot name="arm">
+  <link name="base">
+    <visual><geometry><mesh filename="package://arm/body.dae"/></geometry></visual>
+    <collision><geometry><box size="1 1 1"/></geometry></collision>
+  </link>
+</robot>
+""",
+        encoding="utf-8",
+    )
+    xacro_bad.write_text(
+        """<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="wheel">
+  <link name="w">
+    <collision><geometry><mesh filename="package://wheel/w.stl"/></geometry></collision>
+  </link>
+</robot>
+""",
+        encoding="utf-8",
+    )
+    broken_sdf.write_text("<sdf><unclosed></sdf>", encoding="utf-8")
+    ignored_xml.write_text("<collision><mesh/></collision>", encoding="utf-8")
+
+    violations = audit_sdf_collisions(tmp_path)
+    assert [(v.file, v.line, v.rule) for v in violations] == sorted(
+        [
+            (broken_sdf, 1, "xml-error"),
+            (sdf_bad, 1, "sdf-collision-mesh"),
+            (xacro_bad, 1, "sdf-collision-mesh"),
+        ],
+        key=lambda item: (str(item[0]), item[1], item[2]),
+    )
+
+
+def test_audit_topic_drift_checks_subsystem_package_sources(tmp_path: Path) -> None:
+    nav_py = tmp_path / "src" / "robot" / "nav_pkg" / "nav_node.py"
+    nav_pkg_xml = tmp_path / "src" / "robot" / "nav_pkg" / "package.xml"
+    perc_cpp = tmp_path / "src" / "perc_pkg" / "detector.cpp"
+    perc_yaml = tmp_path / "src" / "perc_pkg" / "config.yaml"
+    unrelated_txt = tmp_path / "src" / "robot" / "nav_pkg" / "notes.txt"
+    other_pkg_py = tmp_path / "src" / "other_pkg" / "other.py"
+
+    for path in (nav_py, nav_pkg_xml, perc_cpp, perc_yaml, unrelated_txt, other_pkg_py):
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    nav_pkg_xml.write_text("<package format='3'><name>nav_pkg</name></package>\n", encoding="utf-8")
+    nav_py.write_text("TOPIC = '/odom'\n", encoding="utf-8")
+    unrelated_txt.write_text("/cmd_vel\n", encoding="utf-8")
+    other_pkg_py.write_text("OTHER = '/cmd_vel'\n", encoding="utf-8")
+
+    perc_cpp.write_text('const char* t = "/camera/image_raw";\n', encoding="utf-8")
+    perc_yaml.write_text("output_topic: /detections\n", encoding="utf-8")
+
+    cfg = _make_config(
+        subsystems={
+            "navigation": SubsystemConfig(
+                packages=["nav_pkg"],
+                inputs=["/odom"],
+                outputs=["/cmd_vel"],
+            ),
+            "perception": SubsystemConfig(
+                packages=["perc_pkg"],
+                inputs=["/camera/image_raw"],
+                outputs=["/detections", "/missing_debug"],
+            ),
+        }
+    )
+
+    violations = audit_topic_drift(tmp_path, cfg)
+    manifest = tmp_path / "marionette.yaml"
+    assert len(violations) == 2
+    assert all(v.file == manifest and v.line == 1 and v.rule == "topic-drift" for v in violations)
+    assert any("/cmd_vel" in v.message and "navigation" in v.message for v in violations)
+    assert any("/missing_debug" in v.message and "perception" in v.message for v in violations)
+
+
+def test_audit_workspace_includes_sdf_collisions_and_topic_drift(tmp_path: Path) -> None:
+    sdf_file = tmp_path / "src" / "sim" / "world.sdf"
+    sdf_file.parent.mkdir(parents=True)
+    sdf_file.write_text(
+        "<sdf><model><link><collision><geometry><mesh/></geometry></collision></link></model></sdf>\n",
+        encoding="utf-8",
+    )
+    cfg = _make_config(
+        subsystems={
+            "nav": SubsystemConfig(packages=["nav_pkg"], inputs=["/odom"], outputs=[]),
+        }
+    )
+
+    violations = audit_workspace(tmp_path, cfg)
+    assert [(v.file, v.line, v.rule) for v in violations] == sorted(
+        [
+            (tmp_path / "marionette.yaml", 1, "topic-drift"),
+            (sdf_file, 1, "sdf-collision-mesh"),
+        ],
+        key=lambda item: (str(item[0]), item[1], item[2]),
+    )

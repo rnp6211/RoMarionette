@@ -11,7 +11,7 @@ from ruamel.yaml import YAML, YAMLError
 from romarionette.core.codegen import sync_generated
 from romarionette.core.refs import get_target_profile, sync_refs
 from romarionette.core.schema import load_workspace_config
-from romarionette.core.skills import hydrate_core_skills
+from romarionette.core.skills import hydrate_core_skills, list_core_skills
 
 GITIGNORE_START = "# >>> marionette >>>"
 GITIGNORE_END = "# <<< marionette <<<"
@@ -27,6 +27,18 @@ _GITIGNORE_ENTRIES: tuple[str, ...] = (
 )
 
 _VALID_ROLES = frozenset({"robot", "client"})
+
+_CORE_SKILL_SCOPES: dict[str, str] = {
+    "client_web.md": "Client PWA, control leases, dead-man heartbeats, and mock-agent teleop",
+    "control.md": "Closed-loop controllers, actuator state machines, and safety watchdogs",
+    "marionette_dev.md": "Contributing to Marionette core, CLI, and guardrails",
+    "missions.md": "Multi-stage autonomous missions, behavior trees, and Tier 3 sequences",
+    "models_inspo.md": "Pinned ML model artifacts, detection eval, and .marionette/refs patterns",
+    "movement.md": "Chassis kinematics, drivetrain drivers, cmd_vel bounds, and wheel odom",
+    "navigation.md": "SLAM, localization, TF trees, costmaps, and path planners",
+    "testing.md": "Deterministic wave testing, @covers, and sim-time harnesses",
+    "vision.md": "Camera, depth, point-cloud, and perception nodes/contracts",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,10 +117,12 @@ def patch_agents_md(workspace_root: Path, profile: str) -> Path:
         "",
         "| Skill | Scope | Path |",
         "| --- | --- | --- |",
-        "| `vision.md` | Camera, depth, point-cloud, and perception nodes/contracts | `.marionette/skills/core/vision.md` |",
-        "| `testing.md` | Deterministic wave testing, `@marionette.covers`, and sim-time harnesses | `.marionette/skills/core/testing.md` |",
-        "| `marionette_dev.md` | Contributing to Marionette core, CLI, and guardrails | `.marionette/skills/core/marionette_dev.md` |",
     ]
+    for skill_path in list_core_skills():
+        scope = _CORE_SKILL_SCOPES.get(skill_path.name, "Core Marionette domain guidance")
+        lines.append(
+            f"| `{skill_path.name}` | {scope} | `.marionette/skills/core/{skill_path.name}` |"
+        )
     return _patch_file(
         workspace_root / "AGENTS.md",
         AGENTS_START,

@@ -11,6 +11,9 @@ from romarionette.core.schema import MarionetteConfig
 _SKIP_DIRS = frozenset({"__pycache__", "test", "tests"})
 _DEPEND_TAGS = frozenset({"depend", "exec_depend", "build_depend", "buildtool_depend"})
 _FORBIDDEN_SIM_DEP_PREFIXES = ("ros_gz_", "gazebo_", "sim_")
+_WAIT_CALL_NAMES = frozenset({"wait_sim", "wait_until", "spin_once"})
+_COLLISION_XML_SUFFIXES = frozenset({".sdf", ".urdf", ".xacro"})
+_TOPIC_SEARCH_SUFFIXES = frozenset({".py", ".cpp", ".hpp", ".yaml"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,8 +54,41 @@ def _dotted_name(node: ast.AST) -> str | None:
     return None
 
 
+def _expr_mentions_get_subscription_count(expr: ast.expr) -> bool:
+    """Return ``True`` if ``expr`` references ``get_subscription_count``."""
+    for node in ast.walk(expr):
+        if isinstance(node, ast.Attribute) and node.attr == "get_subscription_count":
+            return True
+        if isinstance(node, ast.Name) and node.id == "get_subscription_count":
+            return True
+    return False
+
+
+def _while_body_has_exit_or_wait(body: list[ast.stmt]) -> bool:
+    """Return ``True`` if a ``while True`` body contains an exit, yield, or sim-wait call."""
+    stack: list[tuple[ast.AST, bool]] = [(stmt, False) for stmt in body]
+    while stack:
+        current, in_nested_loop = stack.pop()
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(current, ast.Break) and not in_nested_loop:
+            return True
+        if isinstance(current, (ast.Return, ast.Yield, ast.YieldFrom)):
+            return True
+        if isinstance(current, ast.Call):
+            func = current.func
+            if isinstance(func, ast.Name) and func.id in _WAIT_CALL_NAMES:
+                return True
+            if isinstance(func, ast.Attribute) and func.attr in _WAIT_CALL_NAMES:
+                return True
+        next_nested = in_nested_loop or isinstance(current, (ast.For, ast.AsyncFor, ast.While))
+        for child in ast.iter_child_nodes(current):
+            stack.append((child, next_nested))
+    return False
+
+
 class _PythonAuditVisitor(ast.NodeVisitor):
-    """AST visitor detecting wall-clock calls and forbidden runtime imports."""
+    """AST visitor detecting wall-clock calls, spin loops, ungated debug pubs, and bad imports."""
 
     def __init__(
         self,
@@ -60,18 +96,65 @@ class _PythonAuditVisitor(ast.NodeVisitor):
         *,
         forbid_wall_timers: bool,
         forbidden_runtime_imports: list[str],
+        require_gated_debug_pubs: bool,
     ) -> None:
         self.path = path
         self.forbid_wall_timers = forbid_wall_timers
         self.forbidden_runtime_imports = forbidden_runtime_imports
+        self.require_gated_debug_pubs = require_gated_debug_pubs
         self.violations: list[AuditViolation] = []
         self._module_aliases: dict[str, str] = {}
         self._symbol_aliases: dict[str, str] = {}
+        self._if_test_stack: list[ast.expr] = []
 
     def _add(self, line: int, rule: str, message: str) -> None:
         self.violations.append(
             AuditViolation(file=self.path, line=line, rule=rule, message=message)
         )
+
+    def _visit_scoped_def(self, node: ast.AST) -> None:
+        saved_stack = self._if_test_stack
+        self._if_test_stack = []
+        try:
+            self.generic_visit(node)
+        finally:
+            self._if_test_stack = saved_stack
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_scoped_def(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_scoped_def(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_scoped_def(node)
+
+    def visit_If(self, node: ast.If) -> None:
+        self.visit(node.test)
+        self._if_test_stack.append(node.test)
+        try:
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self._if_test_stack.pop()
+        for stmt in node.orelse:
+            self.visit(stmt)
+
+    def visit_While(self, node: ast.While) -> None:
+        if (
+            isinstance(node.test, ast.Constant)
+            and node.test.value is True
+            and not _while_body_has_exit_or_wait(node.body)
+        ):
+            self._add(
+                node.lineno,
+                "tight-spin-loop",
+                (
+                    "Unbounded 'while True:' loop without break, return, yield, "
+                    "or sim-wait call (wait_sim/wait_until/spin_once)."
+                ),
+            )
+        self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -104,7 +187,27 @@ class _PythonAuditVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         if self.forbid_wall_timers:
             self._check_wall_clock_call(node)
+        if self.require_gated_debug_pubs:
+            self._check_debug_publish_call(node)
         self.generic_visit(node)
+
+    def _check_debug_publish_call(self, node: ast.Call) -> None:
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr != "publish":
+            return
+        target_name = _dotted_name(func.value)
+        if target_name is None or "debug" not in target_name.lower():
+            return
+        if any(_expr_mentions_get_subscription_count(test) for test in self._if_test_stack):
+            return
+        self._add(
+            node.lineno,
+            "ungated-debug-pub",
+            (
+                f"Ungated debug publish '{target_name}.publish()'; "
+                "gate with get_subscription_count() > 0."
+            ),
+        )
 
     def _check_wall_clock_call(self, node: ast.Call) -> None:
         func = node.func
@@ -170,6 +273,7 @@ def audit_python_file(path: Path, config: MarionetteConfig) -> list[AuditViolati
         path,
         forbid_wall_timers=config.audit.forbid_wall_timers,
         forbidden_runtime_imports=config.audit.forbidden_imports.get("runtime", []),
+        require_gated_debug_pubs=config.audit.require_gated_debug_pubs,
     )
     visitor.visit(tree)
     return visitor.violations
@@ -237,13 +341,139 @@ def _iter_workspace_python_files(src_dir: Path) -> list[Path]:
     return collected
 
 
+def _xml_local_tag(tag: str) -> str:
+    """Strip any XML namespace prefix from ``tag``."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def audit_sdf_collisions(workspace_root: Path) -> list[AuditViolation]:
+    """Scan ``.sdf``, ``.urdf``, and ``.xacro`` files under ``src/`` for collision meshes."""
+    src_dir = workspace_root / "src"
+    if not src_dir.is_dir():
+        return []
+
+    violations: list[AuditViolation] = []
+    xml_files = sorted(
+        p for p in src_dir.rglob("*") if p.is_file() and p.suffix.lower() in _COLLISION_XML_SUFFIXES
+    )
+
+    for xml_path in xml_files:
+        try:
+            root = ET.parse(xml_path).getroot()
+        except ET.ParseError as exc:
+            violations.append(
+                AuditViolation(
+                    file=xml_path,
+                    line=1,
+                    rule="xml-error",
+                    message=f"Failed to parse XML file: {exc}.",
+                )
+            )
+            continue
+
+        stack: list[tuple[ET.Element, bool]] = [(root, False)]
+        while stack:
+            elem, in_collision = stack.pop()
+            tag = _xml_local_tag(elem.tag)
+            if tag == "mesh" and in_collision:
+                violations.append(
+                    AuditViolation(
+                        file=xml_path,
+                        line=1,
+                        rule="sdf-collision-mesh",
+                        message=(
+                            "Collision geometry uses <mesh>; prefer primitive shapes "
+                            "(<box>, <cylinder>, <sphere>)."
+                        ),
+                    )
+                )
+            next_in_collision = in_collision or (tag == "collision")
+            for child in reversed(list(elem)):
+                stack.append((child, next_in_collision))
+
+    return violations
+
+
+def _resolve_package_dirs(src_dir: Path, package_name: str) -> list[Path]:
+    """Locate directories under ``src_dir`` belonging to ``package_name``."""
+    if not src_dir.is_dir():
+        return []
+
+    found: dict[Path, None] = {}
+    direct = src_dir / package_name
+    if direct.is_dir():
+        found[direct] = None
+
+    for pkg_xml in sorted(src_dir.rglob("package.xml")):
+        if pkg_xml.is_file() and pkg_xml.parent.name == package_name:
+            found[pkg_xml.parent] = None
+
+    if not found and "/" not in package_name and "\\" not in package_name:
+        for bucket_child in sorted(src_dir.glob(f"*/{package_name}")):
+            if bucket_child.is_dir():
+                found[bucket_child] = None
+
+    return list(found)
+
+
+def _iter_subsystem_topic_files(src_dir: Path, packages: list[str]) -> list[Path]:
+    """Collect ``.py``, ``.cpp``, ``.hpp``, and ``.yaml`` files under ``packages``."""
+    files: dict[Path, None] = {}
+    for pkg in packages:
+        for pkg_dir in _resolve_package_dirs(src_dir, pkg):
+            for candidate in sorted(pkg_dir.rglob("*")):
+                if candidate.is_file() and candidate.suffix.lower() in _TOPIC_SEARCH_SUFFIXES:
+                    files[candidate] = None
+    return list(files)
+
+
+def audit_topic_drift(workspace_root: Path, config: MarionetteConfig) -> list[AuditViolation]:
+    """Check that subsystem ``inputs`` and ``outputs`` appear in their package source files."""
+    if not config.subsystems:
+        return []
+
+    src_dir = workspace_root / "src"
+    manifest_path = workspace_root / "marionette.yaml"
+    violations: list[AuditViolation] = []
+
+    for subsystem_name, subsystem in config.subsystems.items():
+        declared_topics = list(dict.fromkeys([*subsystem.inputs, *subsystem.outputs]))
+        if not declared_topics:
+            continue
+
+        source_files = _iter_subsystem_topic_files(src_dir, subsystem.packages)
+        contents = [
+            source_file.read_text(encoding="utf-8", errors="replace")
+            for source_file in source_files
+        ]
+
+        for topic in declared_topics:
+            if not topic:
+                continue
+            if any(topic in text for text in contents):
+                continue
+            violations.append(
+                AuditViolation(
+                    file=manifest_path,
+                    line=1,
+                    rule="topic-drift",
+                    message=(
+                        f"Declared topic '{topic}' for subsystem '{subsystem_name}' "
+                        "not found in package sources."
+                    ),
+                )
+            )
+
+    return violations
+
+
 def audit_workspace(
     workspace_root: Path,
     config: MarionetteConfig,
     *,
     paths: list[Path] | None = None,
 ) -> list[AuditViolation]:
-    """Audit workspace Python files and (when ``paths`` is ``None``) package boundaries."""
+    """Audit workspace files, package boundaries, SDF collisions, and topic drift."""
     violations: list[AuditViolation] = []
 
     if paths is not None:
@@ -259,6 +489,8 @@ def audit_workspace(
     else:
         python_files = _iter_workspace_python_files(workspace_root / "src")
         violations.extend(audit_package_boundaries(workspace_root, config))
+        violations.extend(audit_sdf_collisions(workspace_root))
+        violations.extend(audit_topic_drift(workspace_root, config))
 
     for py_file in python_files:
         violations.extend(audit_python_file(py_file, config))
@@ -271,5 +503,7 @@ __all__ = [
     "AuditViolation",
     "audit_package_boundaries",
     "audit_python_file",
+    "audit_sdf_collisions",
+    "audit_topic_drift",
     "audit_workspace",
 ]
