@@ -112,8 +112,9 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     assert AGENTS_END in ag_text
     assert "jazzy-harmonic" in ag_text
     assert ".marionette/refs/INDEX.md" in ag_text
-    for skill_name in ("vision.md", "testing.md", "marionette_dev.md"):
-        assert skill_name in ag_text
+    for skill_path in list_core_skills():
+        assert f"| `{skill_path.name}` |" in ag_text
+        assert f"`.marionette/skills/core/{skill_path.name}`" in ag_text
 
     # Re-patching is strictly idempotent.
     patch_gitignore(tmp_path)

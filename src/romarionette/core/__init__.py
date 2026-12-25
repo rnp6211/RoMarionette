@@ -6,7 +6,13 @@ from romarionette.core.audit import (
     audit_python_file,
     audit_workspace,
 )
-from romarionette.core.codegen import generate_ros_params, sync_generated
+from romarionette.core.codegen import (
+    compute_config_sha256,
+    generate_mcu_header,
+    generate_ros_params,
+    generate_ts_bindings,
+    sync_generated,
+)
 from romarionette.core.coverage import (
     TIER_ORDER,
     CoverageEntry,
@@ -132,12 +138,15 @@ __all__ = [
     "audit_workspace",
     "build_bridge_command",
     "build_index_markdown",
+    "compute_config_sha256",
     "detect_changed_packages",
     "detect_ros_packages",
     "execute_test_suite",
     "filter_by_changed_packages",
     "filter_by_tier",
+    "generate_mcu_header",
     "generate_ros_params",
+    "generate_ts_bindings",
     "get_target_profile",
     "hydrate_core_skills",
     "init_workspace",
