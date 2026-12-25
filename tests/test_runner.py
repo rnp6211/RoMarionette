@@ -1,5 +1,8 @@
-"""Unit tests for RoMarionette wave scheduling, domain allocation, filtering, and ScenarioSequence."""
+"""Unit tests for RoMarionette wave scheduling, domain allocation, filtering, and execution."""
 
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -7,12 +10,16 @@ import pytest
 from romarionette.core.runner import (
     WAVE_ORDER,
     ScenarioSequence,
+    SuiteExecutionResult,
     TestCaseSpec,
     allocate_domain_id,
+    detect_changed_packages,
+    execute_test_suite,
     filter_by_changed_packages,
     filter_by_tier,
     schedule_waves,
 )
+from romarionette.core.schema import TestSuiteConfig as SuiteConfig
 
 
 def test_allocate_domain_id_is_deterministic_and_in_range() -> None:
@@ -138,3 +145,133 @@ def test_scenario_sequence_validation_and_empty_run() -> None:
 
     with pytest.raises(ValueError, match="Stage name"):
         ScenarioSequence().stage("")
+
+
+def test_detect_changed_packages_matches_src_packages_with_package_xml(tmp_path: Path) -> None:
+    for pkg in ("nav_pkg", "perception_pkg"):
+        pkg_dir = tmp_path / "src" / pkg
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "package.xml").write_text(f"<package><name>{pkg}</name></package>\n")
+
+    nested_pkg = tmp_path / "src" / "drivers" / "lidar_driver"
+    nested_pkg.mkdir(parents=True)
+    (nested_pkg / "package.xml").write_text("<package><name>lidar_driver</name></package>\n")
+
+    non_pkg = tmp_path / "src" / "scratch_dir"
+    non_pkg.mkdir(parents=True)
+
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_runner(cmd: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+        calls.append((list(cmd), cwd))
+        stdout = (
+            "README.md\n"
+            "src/nav_pkg/nav_pkg/planner.py\n"
+            "src/drivers/lidar_driver/src/node.cpp\n"
+            "src/scratch_dir/notes.py\n"
+            "src/nav_pkg_extra/file.py\n"
+            "tests/test_nav.py\n"
+        )
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
+
+    changed = detect_changed_packages(tmp_path, base_ref="origin/main", runner=fake_runner)
+    assert changed == {"nav_pkg", "lidar_driver"}
+    assert calls == [(["git", "diff", "--name-only", "origin/main"], tmp_path)]
+
+
+def test_detect_changed_packages_raises_on_git_error_and_validates_base_ref(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="base_ref"):
+        detect_changed_packages(tmp_path, base_ref="  ")
+
+    def failing_runner(cmd: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=128, stdout="", stderr="fatal: bad revision"
+        )
+
+    with pytest.raises(RuntimeError, match="git diff failed"):
+        detect_changed_packages(tmp_path, runner=failing_runner)
+
+
+def test_execute_test_suite_supports_colcon_pytest_and_command_with_domain_id(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "src" / "rover_tests").mkdir(parents=True)
+    recorded: list[tuple[list[str], Path, dict[str, str]]] = []
+
+    def fake_runner(
+        cmd: list[str], *, cwd: Path, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        recorded.append((list(cmd), cwd, dict(env)))
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0 if cmd[0] != "false" else 1,
+            stdout=f"ok:{cmd[0]}",
+            stderr="",
+        )
+
+    colcon_suite = SuiteConfig(runner="colcon", packages=["nav_pkg", "loc_pkg"])
+    colcon_res = execute_test_suite(
+        "full_sim", colcon_suite, tmp_path, domain_id=142, runner=fake_runner
+    )
+    assert colcon_res == SuiteExecutionResult(
+        name="full_sim",
+        returncode=0,
+        stdout="ok:colcon",
+        stderr="",
+        command=["colcon", "test", "--packages-select", "nav_pkg", "loc_pkg"],
+    )
+
+    pytest_suite = SuiteConfig(runner="pytest", packages=["rover_tests", "tests/unit"])
+    pytest_res = execute_test_suite(
+        "smoke", pytest_suite, tmp_path, domain_id=143, runner=fake_runner
+    )
+    assert pytest_res.command == [
+        sys.executable,
+        "-m",
+        "pytest",
+        "src/rover_tests",
+        "tests/unit",
+    ]
+    assert pytest_res.returncode == 0
+
+    cmd_suite = SuiteConfig(runner="command", cmd='false --flag "hello world"')
+    cmd_res = execute_test_suite("custom", cmd_suite, tmp_path, domain_id=144, runner=fake_runner)
+    assert cmd_res == SuiteExecutionResult(
+        name="custom",
+        returncode=1,
+        stdout="ok:false",
+        stderr="",
+        command=["false", "--flag", "hello world"],
+    )
+
+    assert [cwd for _, cwd, _ in recorded] == [tmp_path, tmp_path, tmp_path]
+    assert [env["ROS_DOMAIN_ID"] for _, _, env in recorded] == ["142", "143", "144"]
+
+
+def test_execute_test_suite_validation_errors(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="name"):
+        execute_test_suite(
+            "",
+            SuiteConfig(runner="colcon"),
+            tmp_path,
+            domain_id=100,
+            runner=lambda *a, **k: None,
+        )
+
+    with pytest.raises(ValueError, match="domain_id"):
+        execute_test_suite(
+            "smoke",
+            SuiteConfig(runner="colcon"),
+            tmp_path,
+            domain_id=-1,
+            runner=lambda *a, **k: None,
+        )
+
+    with pytest.raises(ValueError, match="cmd"):
+        execute_test_suite(
+            "custom",
+            SuiteConfig(runner="command"),
+            tmp_path,
+            domain_id=100,
+            runner=lambda *a, **k: None,
+        )

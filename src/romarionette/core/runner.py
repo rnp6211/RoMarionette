@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+from romarionette.core.schema import TestSuiteConfig
 
 WAVE_ORDER: tuple[str, ...] = ("readonly-parallel", "mutating-fast", "mutating-slow")
 
@@ -104,11 +110,154 @@ class ScenarioSequence:
         return results
 
 
+@dataclass(frozen=True, slots=True)
+class SuiteExecutionResult:
+    """Captured result of executing a configured test suite."""
+
+    name: str
+    returncode: int
+    stdout: str
+    stderr: str
+    command: list[str]
+
+
+SubprocessRunner = Callable[..., subprocess.CompletedProcess[Any]]
+
+
+def _default_subprocess_runner(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Execute ``cmd`` in ``cwd`` without raising on non-zero exit codes."""
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=dict(env) if env is not None else None,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _coerce_output(value: str | bytes | None) -> str:
+    """Normalize captured subprocess stdout/stderr into a string."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def detect_changed_packages(
+    workspace_root: Path,
+    *,
+    base_ref: str = "HEAD",
+    runner: SubprocessRunner | None = None,
+) -> set[str]:
+    """Return ROS package names under ``src/`` touched in ``git diff --name-only <base_ref>``."""
+    if not base_ref or not base_ref.strip():
+        raise ValueError("base_ref must be a non-empty string.")
+
+    exec_runner = _default_subprocess_runner if runner is None else runner
+    proc = exec_runner(["git", "diff", "--name-only", base_ref], cwd=workspace_root)
+    if proc.returncode != 0:
+        stderr = _coerce_output(proc.stderr).strip()
+        raise RuntimeError(f"git diff failed with exit code {proc.returncode}: {stderr}")
+
+    src_dir = workspace_root / "src"
+    if not src_dir.is_dir():
+        return set()
+
+    package_dirs: list[tuple[PurePosixPath, str]] = [
+        (PurePosixPath(pkg_xml.parent.relative_to(workspace_root).as_posix()), pkg_xml.parent.name)
+        for pkg_xml in src_dir.rglob("package.xml")
+        if pkg_xml.is_file()
+    ]
+    if not package_dirs:
+        return set()
+    package_dirs.sort(key=lambda item: len(item[0].parts), reverse=True)
+
+    changed: set[str] = set()
+    for raw_line in _coerce_output(proc.stdout).splitlines():
+        cleaned = raw_line.strip().replace("\\", "/")
+        if not cleaned:
+            continue
+        changed_path = PurePosixPath(cleaned)
+        for pkg_rel, pkg_name in package_dirs:
+            if changed_path == pkg_rel or changed_path.is_relative_to(pkg_rel):
+                changed.add(pkg_name)
+                break
+    return changed
+
+
+def _build_suite_command(name: str, suite: TestSuiteConfig, workspace_root: Path) -> list[str]:
+    """Resolve a ``TestSuiteConfig`` into an argv command list."""
+    if suite.runner == "colcon":
+        cmd = shlex.split(suite.cmd) if suite.cmd and suite.cmd.strip() else ["colcon", "test"]
+        if suite.packages and "--packages-select" not in cmd:
+            cmd.extend(["--packages-select", *suite.packages])
+        return cmd
+
+    if suite.runner == "pytest":
+        cmd = (
+            shlex.split(suite.cmd)
+            if suite.cmd and suite.cmd.strip()
+            else [sys.executable, "-m", "pytest"]
+        )
+        for pkg in suite.packages:
+            cmd.append(f"src/{pkg}" if (workspace_root / "src" / pkg).is_dir() else pkg)
+        return cmd
+
+    if suite.runner == "command":
+        if suite.cmd is None or not suite.cmd.strip():
+            raise ValueError(f"Test suite {name!r} with runner='command' requires a non-empty cmd.")
+        cmd = shlex.split(suite.cmd)
+        if not cmd:
+            raise ValueError(f"Test suite {name!r} with runner='command' requires a non-empty cmd.")
+        return cmd
+
+    raise ValueError(f"Unsupported test suite runner {suite.runner!r}.")
+
+
+def execute_test_suite(
+    name: str,
+    suite: TestSuiteConfig,
+    workspace_root: Path,
+    *,
+    domain_id: int,
+    runner: SubprocessRunner | None = None,
+) -> SuiteExecutionResult:
+    """Execute a configured test suite in ``workspace_root`` with ``ROS_DOMAIN_ID`` set."""
+    if not name or not name.strip():
+        raise ValueError("Test suite name must be a non-empty string.")
+    if isinstance(domain_id, bool) or not isinstance(domain_id, int) or domain_id < 0:
+        raise ValueError(f"Invalid domain_id {domain_id!r}: must be a non-negative integer.")
+
+    command = _build_suite_command(name, suite, workspace_root)
+    env = dict(os.environ)
+    env["ROS_DOMAIN_ID"] = str(domain_id)
+
+    exec_runner = _default_subprocess_runner if runner is None else runner
+    proc = exec_runner(command, cwd=workspace_root, env=env)
+    return SuiteExecutionResult(
+        name=name,
+        returncode=int(proc.returncode),
+        stdout=_coerce_output(proc.stdout),
+        stderr=_coerce_output(proc.stderr),
+        command=list(command),
+    )
+
+
 __all__ = [
     "WAVE_ORDER",
     "ScenarioSequence",
+    "SuiteExecutionResult",
     "TestCaseSpec",
     "allocate_domain_id",
+    "detect_changed_packages",
+    "execute_test_suite",
     "filter_by_changed_packages",
     "filter_by_tier",
     "schedule_waves",
