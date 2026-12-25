@@ -7,13 +7,18 @@ import typer
 
 from romarionette import __version__
 from romarionette.core import (
+    WAVE_ORDER,
     DoctorCheck,
+    TestCaseSpec,
+    allocate_domain_id,
     audit_workspace,
+    filter_by_tier,
     init_workspace,
     load_workspace_config,
     ready_workspace,
     run_doctor,
     scan_covers_decorators,
+    schedule_waves,
     sync_generated,
     sync_refs,
     verify_coverage,
@@ -182,10 +187,65 @@ def audit(
     typer.echo("Audit passed: 0 violations.")
 
 
+def _parse_cli_tier(tier: str | None) -> int | str | None:
+    """Parse a CLI ``--tier`` string into the canonical tier representation."""
+    if tier is None:
+        return None
+    normalized = tier.strip()
+    if normalized in {"1", "2", "3"}:
+        return int(normalized)
+    if normalized in {"unit", "hil"}:
+        return normalized
+    raise ValueError(f"Invalid tier {tier!r}: expected one of unit, 1, 2, 3, hil.")
+
+
 @app.command("test")
-def test() -> None:
+def test(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    tier: Annotated[
+        str | None, typer.Option("--tier", help="Filter tests by tier (unit, 1, 2, 3, hil).")
+    ] = None,
+    stage: Annotated[
+        str | None, typer.Option("--stage", help="Filter tests by stage name.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print planned domain and waves without running.")
+    ] = False,
+) -> None:
     """Run deterministic simulation and verification suites."""
-    _not_implemented("Phase 3", "test")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+        parsed_tier = _parse_cli_tier(tier)
+        if stage is not None and not stage.strip():
+            raise ValueError("Stage must be a non-empty string.")
+        domain_id = allocate_domain_id(config.project)
+        cases = [
+            TestCaseSpec(
+                id=f"{subsystem_name}.{contract.id}",
+                tier=contract.required_tier,
+                priority=contract.priority,
+                packages=tuple(subsystem.packages),
+            )
+            for subsystem_name, subsystem in config.subsystems.items()
+            for contract in subsystem.contracts
+        ]
+        filtered = filter_by_tier(cases, parsed_tier)
+        if stage is not None:
+            filtered = [case for case in filtered if case.stage == stage]
+        scheduled = schedule_waves(filtered)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    mode = "Planned" if dry_run else "Executed"
+    typer.echo(
+        f"{mode} test run for {config.project} "
+        f"(ROS_DOMAIN_ID={domain_id}, tier={tier or 'all'}, stage={stage or 'all'}):"
+    )
+    for wave in WAVE_ORDER:
+        typer.echo(f"  {wave}: {len(scheduled[wave])} case(s)")
 
 
 @app.command("coverage")

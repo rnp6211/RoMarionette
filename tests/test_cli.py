@@ -46,9 +46,40 @@ def test_cli_version_flag() -> None:
 
 
 def test_unimplemented_stub_exits_nonzero() -> None:
-    result = runner.invoke(app, ["test"])
+    result = runner.invoke(app, ["replay"])
     assert result.exit_code == 2
-    assert "Phase 3" in result.output
+    assert "Phase 4" in result.output
+
+
+def test_cli_test_dry_run_prints_domain_and_waves(tmp_path: Path) -> None:
+    init_result = runner.invoke(app, ["init", "--path", str(tmp_path)])
+    assert init_result.exit_code == 0
+
+    dry_result = runner.invoke(app, ["test", "--path", str(tmp_path), "--dry-run"])
+    assert dry_result.exit_code == 0
+    assert "ROS_DOMAIN_ID=" in dry_result.output
+    assert "readonly-parallel" in dry_result.output
+    assert "mutating-fast" in dry_result.output
+    assert "mutating-slow" in dry_result.output
+
+
+def test_cli_test_errors_exit_one(tmp_path: Path) -> None:
+    missing_result = runner.invoke(app, ["test", "--path", str(tmp_path), "--dry-run"])
+    assert missing_result.exit_code == 1
+    assert "Error:" in missing_result.output
+
+    _write_manifest_with_contracts(tmp_path)
+    bad_tier_result = runner.invoke(
+        app, ["test", "--path", str(tmp_path), "--tier", "invalid", "--dry-run"]
+    )
+    assert bad_tier_result.exit_code == 1
+    assert "Error:" in bad_tier_result.output
+
+    run_result = runner.invoke(
+        app, ["test", "--path", str(tmp_path), "--tier", "1", "--stage", "nav"]
+    )
+    assert run_result.exit_code == 0
+    assert "ROS_DOMAIN_ID=" in run_result.output
 
 
 def test_cli_init_doctor_ready_sync_and_refs_sync(tmp_path: Path) -> None:
@@ -116,6 +147,38 @@ def test_pytest_plugin_registers_marker_without_manifest(tmp_path: Path) -> None
     )
     assert proc.returncode == 0
     assert "marionette_covers" in proc.stdout
+
+
+def test_pytest_plugin_fixtures_work_without_gazebo(
+    marionette_sim: object,
+    marionette_bag: dict[str, object],
+    marionette_assert: object,
+) -> None:
+    from romarionette.core import Pose, ScenarioSequence
+
+    assert isinstance(marionette_sim, ScenarioSequence)
+    assert marionette_bag == {"mode": "bag", "messages": []}
+    assert marionette_assert.pose_within(Pose(x=1.0, y=2.0), Pose(x=1.01, y=2.01)) is True  # type: ignore[attr-defined]
+    assert marionette_assert.pose_within(Pose(x=1.0, y=2.0), Pose(x=1.1, y=2.0)) is False  # type: ignore[attr-defined]
+
+
+def test_core_reexports_phase3_symbols() -> None:
+    from romarionette import core
+
+    expected = [
+        "WAVE_ORDER",
+        "Pose",
+        "ScenarioSequence",
+        "SimBridgeClient",
+        "TestCaseSpec",
+        "allocate_domain_id",
+        "build_bridge_command",
+        "filter_by_changed_packages",
+        "filter_by_tier",
+        "schedule_waves",
+    ]
+    for name in expected:
+        assert hasattr(core, name)
 
 
 def _write_manifest_with_contracts(workspace: Path) -> None:
