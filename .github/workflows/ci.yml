@@ -12,6 +12,7 @@ on:
       - edited
       - synchronize
       - reopened
+  workflow_dispatch:
 
 jobs:
   lint:
@@ -107,3 +108,14 @@ jobs:
                 );
               }
             }
+
+  docker-parity:
+    name: Docker Parity
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Docker parity integration tests
+        run: docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest -m integration -v

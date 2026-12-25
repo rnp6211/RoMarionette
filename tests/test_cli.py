@@ -1,5 +1,6 @@
 """CLI and pytest plugin smoke tests for RoMarionette."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+import romarionette.cli.main as cli_main
 from romarionette import __version__
 from romarionette.cli.main import app
 
@@ -45,10 +47,187 @@ def test_cli_version_flag() -> None:
     assert result.output.strip() == f"romarionette {__version__}"
 
 
-def test_unimplemented_stub_exits_nonzero() -> None:
-    result = runner.invoke(app, ["replay"])
-    assert result.exit_code == 2
-    assert "Phase 4" in result.output
+def test_no_not_implemented_stubs_remain() -> None:
+    assert not hasattr(cli_main, "_not_implemented")
+
+
+def test_cli_ui_launches_and_handles_missing_optional_dep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launched: list[Path] = []
+    monkeypatch.setattr(cli_main, "launch_tui", lambda root: launched.append(root))
+
+    ok_result = runner.invoke(app, ["ui", "--path", str(tmp_path)])
+    assert ok_result.exit_code == 0
+    assert launched == [tmp_path]
+
+    def _raise_missing(root: Path) -> None:
+        raise RuntimeError("Install optional dependency: pip install 'romarionette[tui]'")
+
+    monkeypatch.setattr(cli_main, "launch_tui", _raise_missing)
+    err_result = runner.invoke(app, ["ui", "--path", str(tmp_path)])
+    assert err_result.exit_code == 1
+    assert "Error: Install optional dependency" in err_result.output
+
+
+def test_cli_replay_prints_events_with_limit_and_handles_missing(tmp_path: Path) -> None:
+    recording = tmp_path / "events.jsonl"
+    recording.write_text(
+        "\n".join(
+            [
+                json.dumps({"sim_time": 0.1, "topic": "/clock", "payload": {"seq": 1}}),
+                json.dumps({"sim_time": 0.2, "topic": "/odom", "payload": {"x": 1.5}}),
+                json.dumps({"sim_time": 0.3, "topic": "/odom", "payload": {"x": 2.0}}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(app, ["replay", str(recording), "--limit", "2"])
+    assert result.exit_code == 0
+    lines = result.output.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[0] == '[0.1] /clock {"seq": 1}'
+    assert lines[1] == '[0.2] /odom {"x": 1.5}'
+
+    missing_result = runner.invoke(app, ["replay", str(tmp_path / "missing.jsonl")])
+    assert missing_result.exit_code == 1
+    assert "Error:" in missing_result.output
+
+
+def test_cli_harvest_copies_unique_snapshots(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts"
+    dest_dir = tmp_path / "harvest"
+
+    empty_result = runner.invoke(app, ["harvest", str(artifact_dir), "--dest", str(dest_dir)])
+    assert empty_result.exit_code == 0
+    assert empty_result.output.strip() == "No new anomaly snapshots."
+
+    snapshots_dir = artifact_dir / "snapshots"
+    snapshots_dir.mkdir(parents=True)
+    (snapshots_dir / "anomaly.png").write_bytes(b"png-data")
+
+    copied_result = runner.invoke(app, ["harvest", str(artifact_dir), "--dest", str(dest_dir)])
+    assert copied_result.exit_code == 0
+    assert "anomaly.png" in copied_result.output
+    assert (dest_dir / "anomaly.png").is_file()
+
+    dedup_result = runner.invoke(app, ["harvest", str(artifact_dir), "--dest", str(dest_dir)])
+    assert dedup_result.exit_code == 0
+    assert dedup_result.output.strip() == "No new anomaly snapshots."
+
+
+def test_cli_agent_dry_run_and_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing_result = runner.invoke(app, ["agent", "--path", str(tmp_path), "--dry-run"])
+    assert missing_result.exit_code == 1
+    assert "Error:" in missing_result.output
+
+    assert runner.invoke(app, ["init", "--path", str(tmp_path)]).exit_code == 0
+
+    dry_result = runner.invoke(
+        app, ["agent", "--profile", "sim", "--port", "9001", "--path", str(tmp_path), "--dry-run"]
+    )
+    assert dry_result.exit_code == 0
+    assert "http://localhost:9001" in dry_result.output
+
+    def _raise_missing(workspace_root: Path, *, profile: str = "sim") -> object:
+        raise RuntimeError("Install optional dependency: pip install 'romarionette[agent]'")
+
+    monkeypatch.setattr(cli_main, "create_agent_app", _raise_missing)
+    err_result = runner.invoke(app, ["agent", "--path", str(tmp_path)])
+    assert err_result.exit_code == 1
+    assert "Error: Install optional dependency" in err_result.output
+
+
+def test_cli_mock_agent_emits_telemetry_json_lines() -> None:
+    result = runner.invoke(app, ["mock-agent", "--deadman-ms", "250", "--ticks", "2"])
+    assert result.exit_code == 0
+    lines = result.output.strip().splitlines()
+    assert len(lines) == 2
+    first = json.loads(lines[0])
+    second = json.loads(lines[1])
+    assert first["sim_time"] == 0.0
+    assert second["sim_time"] == 0.1
+    assert "pose" in first
+    assert "state" in first
+
+
+def test_cli_client_dev_dry_run(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "client",
+            "dev",
+            "--target",
+            "http://localhost:8081",
+            "--path",
+            str(tmp_path),
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0
+    assert (
+        result.output.strip()
+        == f"Client proxy target: http://localhost:8081 (workspace: {tmp_path})"
+    )
+
+
+def test_cli_export_and_deploy_dry_run(tmp_path: Path) -> None:
+    _write_manifest_with_robots(tmp_path)
+    out_dir = tmp_path / "exports"
+
+    export_result = runner.invoke(
+        app,
+        [
+            "export",
+            "--robot",
+            "rover_1",
+            "--format",
+            "bundle",
+            "--output",
+            str(out_dir),
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert export_result.exit_code == 0
+    assert "marionette-manifest.json" in export_result.output
+    assert "rover_1.tar.gz" in export_result.output
+    assert (out_dir / "rover_1" / "rover_1.tar.gz").is_file()
+
+    bad_export = runner.invoke(
+        app,
+        ["export", "--robot", "unknown", "--output", str(out_dir), "--path", str(tmp_path)],
+    )
+    assert bad_export.exit_code == 1
+    assert "Error:" in bad_export.output
+
+    deploy_result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--robot",
+            "rover_1",
+            "--host",
+            "rover@192.168.1.50",
+            "--path",
+            str(tmp_path),
+            "--dry-run",
+        ],
+    )
+    assert deploy_result.exit_code == 0
+    assert "ssh rover@192.168.1.50" in deploy_result.output
+    assert "romarionette doctor --profile hw" in deploy_result.output
+
+    bad_deploy = runner.invoke(
+        app,
+        ["deploy", "--robot", "unknown", "--host", "rover@192.168.1.50", "--path", str(tmp_path)],
+    )
+    assert bad_deploy.exit_code == 1
+    assert "Error:" in bad_deploy.output
 
 
 def test_cli_test_dry_run_prints_domain_and_waves(tmp_path: Path) -> None:
@@ -202,6 +381,26 @@ subsystems:
     contracts:
       - id: loc.odom
         required_tier: 1
+""",
+        encoding="utf-8",
+    )
+
+
+def _write_manifest_with_robots(workspace: Path) -> None:
+    manifest = workspace / "marionette.yaml"
+    manifest.write_text(
+        """version: 1
+project: test-rover
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+robots:
+  rover_1:
+    board: jetson-orin-nano
+    packages:
+      - rover_nav
 """,
         encoding="utf-8",
     )

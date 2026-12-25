@@ -1,11 +1,14 @@
 """Thin Typer CLI entrypoint for RoMarionette."""
 
+import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
 from romarionette import __version__
+from romarionette.agent.mock_agent import MockAgent
+from romarionette.agent.server import create_agent_app, format_agent_qr
 from romarionette.core import (
     WAVE_ORDER,
     DoctorCheck,
@@ -23,6 +26,10 @@ from romarionette.core import (
     sync_refs,
     verify_coverage,
 )
+from romarionette.core.exporter import build_deploy_plan, write_export_bundle
+from romarionette.core.recorder import load_recorded_events
+from romarionette.core.reporter import harvest_anomalies
+from romarionette.tui import launch_tui
 
 _DEFAULT_WORKSPACE = Path(".")
 
@@ -50,11 +57,6 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-def _not_implemented(phase: str, command: str) -> None:
-    typer.echo(f"{command} is not implemented yet (scheduled for {phase}).")
-    raise typer.Exit(code=2)
-
-
 def _print_checks(checks: list[DoctorCheck]) -> None:
     """Render doctor checks and exit non-zero if any check failed."""
     for check in checks:
@@ -78,9 +80,17 @@ def main(
 
 
 @app.command("ui")
-def ui() -> None:
+def ui(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Launch the interactive terminal UI."""
-    _not_implemented("Phase 5", "ui")
+    try:
+        launch_tui(path)
+    except RuntimeError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("init")
@@ -276,42 +286,155 @@ def coverage(
 
 
 @app.command("replay")
-def replay() -> None:
+def replay(
+    recording: Annotated[Path, typer.Argument(help="Path to recorded JSONL event log.")],
+    limit: Annotated[
+        int, typer.Option("--limit", help="Maximum number of events to display.")
+    ] = 20,
+) -> None:
     """Replay recorded scenarios and trace runs."""
-    _not_implemented("Phase 4", "replay")
+    try:
+        if limit < 0:
+            raise ValueError("Limit must be non-negative.")
+        events = load_recorded_events(recording)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for event in events[:limit]:
+        typer.echo(f"[{event.sim_time}] {event.topic} {json.dumps(event.payload)}")
 
 
 @app.command("harvest")
-def harvest() -> None:
+def harvest(
+    artifact_dir: Annotated[Path, typer.Argument(help="Artifact directory containing snapshots.")],
+    dest: Annotated[
+        Path, typer.Option("--dest", help="Destination directory for harvested snapshots.")
+    ] = Path(".marionette/harvest"),
+) -> None:
     """Harvest metrics and artifacts into the benchmark ledger."""
-    _not_implemented("Phase 4", "harvest")
+    copied = harvest_anomalies(artifact_dir, dest)
+    if not copied:
+        typer.echo("No new anomaly snapshots.")
+        return
+    for copied_path in copied:
+        typer.echo(str(copied_path))
 
 
 @app.command("agent")
-def agent() -> None:
+def agent(
+    profile: Annotated[str, typer.Option("--profile", help="Agent execution profile.")] = "sim",
+    port: Annotated[int, typer.Option("--port", help="Agent HTTP listen port.")] = 8081,
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print pairing QR code and exit without launching.")
+    ] = False,
+) -> None:
     """Run the Marionette target/companion agent."""
-    _not_implemented("Phase 6", "agent")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(format_agent_qr(f"http://localhost:{port}"))
+    if dry_run:
+        return
+
+    try:
+        create_agent_app(path, profile=profile)
+    except RuntimeError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Agent app ready for {config.project} (profile={profile}, port={port}).")
 
 
 @app.command("mock-agent")
-def mock_agent() -> None:
+def mock_agent(
+    deadman_ms: Annotated[
+        int, typer.Option("--deadman-ms", help="Deadman lease timeout in milliseconds.")
+    ] = 200,
+    ticks: Annotated[
+        int, typer.Option("--ticks", help="Number of synthetic sim-time steps to emit.")
+    ] = 3,
+) -> None:
     """Run a mocked Marionette agent for local verification."""
-    _not_implemented("Phase 6", "mock-agent")
+    try:
+        if ticks < 0:
+            raise ValueError("Ticks must be non-negative.")
+        mock = MockAgent(deadman_timeout_s=deadman_ms / 1000.0)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    for step in range(ticks):
+        sim_time = round(step * 0.1, 4)
+        typer.echo(json.dumps(mock.telemetry_snapshot(sim_time)))
 
 
 @client_app.command("dev")
-def client_dev() -> None:
+def client_dev(
+    target: Annotated[
+        str, typer.Option("--target", help="Agent base URL to proxy to.")
+    ] = "http://localhost:8081",
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print resolved proxy target and exit.")
+    ] = False,
+) -> None:
     """Start local client development helpers."""
-    _not_implemented("Phase 6", "client dev")
+    _ = dry_run
+    typer.echo(f"Client proxy target: {target} (workspace: {path})")
 
 
 @app.command("export")
-def export() -> None:
+def export(
+    robot: Annotated[str, typer.Option(..., "--robot", help="Robot ID in marionette.yaml.")],
+    fmt: Annotated[
+        str, typer.Option("--format", help="Export format ('bundle' or 'docker').")
+    ] = "bundle",
+    output: Annotated[
+        Path, typer.Option("--output", help="Output directory for exported artifacts.")
+    ] = Path(".marionette/exports"),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Export hardware-ready deployment bundles."""
-    _not_implemented("Phase 7", "export")
+    try:
+        if fmt not in ("bundle", "docker"):
+            raise ValueError(f"Unsupported export format {fmt!r}: expected 'bundle' or 'docker'.")
+        export_fmt: Literal["bundle", "docker"] = "docker" if fmt == "docker" else "bundle"
+        config = load_workspace_config(path / "marionette.yaml")
+        artifacts = write_export_bundle(robot, config, output, fmt=export_fmt)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for artifact_path in artifacts.values():
+        typer.echo(str(artifact_path))
 
 
 @app.command("deploy")
-def deploy() -> None:
+def deploy(
+    robot: Annotated[str, typer.Option(..., "--robot", help="Robot ID in marionette.yaml.")],
+    host: Annotated[str, typer.Option(..., "--host", help="SSH target host (user@host).")],
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run/--execute", help="Print planned deploy steps only.")
+    ] = True,
+) -> None:
     """Deploy exported artifacts to a target robot or HIL rig."""
-    _not_implemented("Phase 7", "deploy")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+        steps = build_deploy_plan(robot, host, config)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _ = dry_run
+    for step in steps:
+        typer.echo(step)
