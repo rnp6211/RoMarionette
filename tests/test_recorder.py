@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from romarionette.core.recorder import MARKER_TOPIC, RecordedEvent, RollingRingBuffer
+from romarionette.core.recorder import (
+    MARKER_TOPIC,
+    RecordedEvent,
+    RollingRingBuffer,
+    load_recorded_events,
+)
 
 
 def test_recorded_event_is_frozen_and_stores_fields() -> None:
@@ -131,3 +136,40 @@ def test_flush_jsonl_empty_buffer_writes_empty_file(tmp_path: Path) -> None:
 
     assert returned == output_path
     assert output_path.read_text(encoding="utf-8") == ""
+
+
+def test_load_recorded_events_round_trip(tmp_path: Path) -> None:
+    buf = RollingRingBuffer(window_s=10.0)
+    ev1 = RecordedEvent(sim_time=1.0, topic="/odom", payload={"x": 1.5, "y": -0.2})
+    ev2 = RecordedEvent(sim_time=2.5, topic="/scan", payload={"ranges": [1.0, 2.0]})
+    buf.push(ev1)
+    buf.push(ev2)
+    buf.mark(sim_time=3.0, label="fault_injected", metadata={"code": 7})
+
+    output_path = tmp_path / "run" / "events.jsonl"
+    buf.flush_jsonl(output_path)
+
+    loaded = load_recorded_events(output_path)
+    assert loaded == buf.events()
+
+
+def test_load_recorded_events_skips_blank_lines_and_handles_empty(tmp_path: Path) -> None:
+    jsonl_path = tmp_path / "with_blanks.jsonl"
+    jsonl_path.write_text(
+        '\n   \n{"sim_time": 1.5, "topic": "/clock", "payload": {"seq": 1}}\n\t\n',
+        encoding="utf-8",
+    )
+
+    assert load_recorded_events(jsonl_path) == [
+        RecordedEvent(sim_time=1.5, topic="/clock", payload={"seq": 1}),
+    ]
+
+    empty_path = tmp_path / "empty.jsonl"
+    empty_path.write_text("", encoding="utf-8")
+    assert load_recorded_events(empty_path) == []
+
+
+def test_load_recorded_events_raises_file_not_found_when_missing(tmp_path: Path) -> None:
+    missing = tmp_path / "does_not_exist.jsonl"
+    with pytest.raises(FileNotFoundError):
+        load_recorded_events(missing)

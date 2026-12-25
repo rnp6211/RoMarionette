@@ -2,8 +2,16 @@
 
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
 
 from romarionette.core.schema import NodeBudgetConfig, PerformanceBudgetsConfig
+
+_DEEP_PROFILE_COMMANDS: dict[str, tuple[str, ...]] = {
+    "py-spy": ("py-spy", "record", "--pid", "{pid}", "--output", "{output}"),
+    "memray": ("memray", "attach", "--output", "{output}", "{pid}"),
+    "ros2_tracing": ("ros2", "trace", "--path", "{output}"),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,8 +217,55 @@ def evaluate_budgets(
     return breaches
 
 
+def _validate_pid(pid: int) -> int:
+    """Validate that ``pid`` is a positive integer (excluding booleans)."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ValueError(f"Invalid pid {pid!r}: must be a positive integer.")
+    return pid
+
+
+def build_deep_profile_command(
+    tool: Literal["py-spy", "memray", "ros2_tracing"],
+    pid: int,
+    output_path: Path,
+) -> list[str]:
+    """Build a deterministic deep-profiling command for an external profiler tool."""
+    validated_pid = _validate_pid(pid)
+    template = _DEEP_PROFILE_COMMANDS.get(tool)
+    if template is None:
+        supported = ", ".join(sorted(_DEEP_PROFILE_COMMANDS))
+        raise ValueError(f"Unsupported deep profiling tool {tool!r}. Expected one of: {supported}.")
+
+    replacements = {
+        "{pid}": str(validated_pid),
+        "{output}": str(Path(output_path)),
+    }
+    return [replacements.get(token, token) for token in template]
+
+
+def sample_process_metrics(pid: int) -> dict[str, float]:
+    """Sample RSS memory (MB) and CPU percentage for ``pid`` using optional ``psutil``."""
+    validated_pid = _validate_pid(pid)
+    try:
+        import psutil
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install optional dependency: pip install 'romarionette[profiler]'"
+        ) from exc
+
+    process = psutil.Process(validated_pid)
+    rss_mb = float(process.memory_info().rss) / (1024.0 * 1024.0)
+    cpu_pct = float(process.cpu_percent(interval=None))
+    return {
+        "rss_mb": rss_mb,
+        "cpu_pct": cpu_pct,
+    }
+
+
 __all__ = [
     "BudgetBreach",
     "TelemetrySample",
+    "build_deep_profile_command",
     "evaluate_budgets",
+    "sample_process_metrics",
 ]
