@@ -1,0 +1,28 @@
+services:
+  dev:
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: ${DOCKER_TARGET:-dev}
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    tty: true
+    stdin_open: true
+
+  ros:
+    profiles: ["ros"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile.ros
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-50}
+      - ROS_LOCALHOST_ONLY=1
+    cap_add:
+      - SYS_PTRACE
+
+volumes:
+  uv_cache:

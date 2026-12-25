@@ -1,0 +1,22 @@
+FROM ros:humble-ros-base
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+ENV UV_CACHE_DIR=/opt/uv_cache \
+    UV_LINK_MODE=copy \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git \
+        ros-humble-ros-gz-sim \
+        ros-humble-ros-gz-bridge \
+        python3-colcon-common-extensions \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /workspace
+
+CMD ["bash"]
