@@ -1,0 +1,287 @@
+"""Workspace discovery, managed-block patching, initialization, and readiness checks."""
+
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+from ruamel.yaml import YAML, YAMLError
+
+from romarionette.core.codegen import sync_generated
+from romarionette.core.refs import get_target_profile, sync_refs
+from romarionette.core.schema import load_workspace_config
+from romarionette.core.skills import hydrate_core_skills
+
+GITIGNORE_START = "# >>> marionette >>>"
+GITIGNORE_END = "# <<< marionette <<<"
+AGENTS_START = "<!-- MARIONETTE:START -->"
+AGENTS_END = "<!-- MARIONETTE:END -->"
+
+_GITIGNORE_ENTRIES: tuple[str, ...] = (
+    ".marionette/refs/",
+    ".marionette/skills/core/",
+    ".marionette/generated/",
+    ".marionette/artifacts/",
+    ".marionette/client_dist/",
+)
+
+_VALID_ROLES = frozenset({"robot", "client"})
+
+
+@dataclass(frozen=True, slots=True)
+class DoctorCheck:
+    """Result of a single workspace or environment health check."""
+
+    name: str
+    ok: bool
+    detail: str
+
+
+def _find_marker_span(text: str, start_marker: str, end_marker: str) -> tuple[int, int] | None:
+    """Return ``(start_idx, end_idx)`` if both markers appear with start before end."""
+    start_idx = text.find(start_marker)
+    if start_idx == -1:
+        return None
+    end_idx = text.find(end_marker, start_idx + len(start_marker))
+    if end_idx == -1:
+        return None
+    return start_idx, end_idx
+
+
+def patch_managed_block(
+    existing: str,
+    start_marker: str,
+    end_marker: str,
+    block_body: str,
+) -> str:
+    """Insert or replace a marker-delimited block while preserving all outside content."""
+    body = block_body.strip("\r\n")
+    managed_block = (
+        f"{start_marker}\n{body}\n{end_marker}" if body else f"{start_marker}\n{end_marker}"
+    )
+
+    span = _find_marker_span(existing, start_marker, end_marker)
+    if span is not None:
+        start_idx, end_idx = span
+        return f"{existing[:start_idx]}{managed_block}{existing[end_idx + len(end_marker) :]}"
+
+    if not existing:
+        return f"{managed_block}\n"
+    if existing.endswith("\n\n"):
+        separator = ""
+    elif existing.endswith("\n"):
+        separator = "\n"
+    else:
+        separator = "\n\n"
+    return f"{existing}{separator}{managed_block}\n"
+
+
+def _patch_file(path: Path, start_marker: str, end_marker: str, block_body: str) -> Path:
+    """Read, patch a managed block, and write ``path`` back if changed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    updated = patch_managed_block(existing, start_marker, end_marker, block_body)
+    if updated != existing or not path.exists():
+        path.write_text(updated, encoding="utf-8")
+    return path
+
+
+def patch_gitignore(workspace_root: Path) -> Path:
+    """Write or update the Marionette managed block in ``.gitignore``."""
+    block_body = "\n".join(_GITIGNORE_ENTRIES)
+    return _patch_file(workspace_root / ".gitignore", GITIGNORE_START, GITIGNORE_END, block_body)
+
+
+def patch_agents_md(workspace_root: Path, profile: str) -> Path:
+    """Write or update the Marionette managed block in ``AGENTS.md``."""
+    lines = [
+        "## Marionette Workspace Context",
+        "",
+        f"- **Active Target Profile:** `{profile}`",
+        "- **Reference Index:** `.marionette/refs/INDEX.md`",
+        "",
+        "### Skill Routing Table",
+        "",
+        "| Skill | Scope | Path |",
+        "| --- | --- | --- |",
+        "| `vision.md` | Camera, depth, point-cloud, and perception nodes/contracts | `.marionette/skills/core/vision.md` |",
+        "| `testing.md` | Deterministic wave testing, `@marionette.covers`, and sim-time harnesses | `.marionette/skills/core/testing.md` |",
+        "| `marionette_dev.md` | Contributing to Marionette core, CLI, and guardrails | `.marionette/skills/core/marionette_dev.md` |",
+    ]
+    return _patch_file(
+        workspace_root / "AGENTS.md",
+        AGENTS_START,
+        AGENTS_END,
+        "\n".join(lines),
+    )
+
+
+def detect_ros_packages(workspace_root: Path) -> list[str]:
+    """Return sorted ROS package directory names found under ``<workspace_root>/src``."""
+    src_dir = workspace_root / "src"
+    if not src_dir.is_dir():
+        return []
+    packages = {
+        pkg_xml.parent.name for pkg_xml in src_dir.rglob("package.xml") if pkg_xml.is_file()
+    }
+    return sorted(packages)
+
+
+def _write_yaml_if_missing(path: Path, payload: dict[str, Any]) -> None:
+    """Write ``payload`` as YAML to ``path`` only when the file does not yet exist."""
+    if path.exists():
+        return
+    yaml = YAML()
+    yaml.default_flow_style = False
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    with path.open("w", encoding="utf-8") as handle:
+        yaml.dump(payload, handle)
+
+
+def init_workspace(
+    workspace_root: Path,
+    *,
+    role: str = "robot",
+    target_profile: str = "humble-fortress",
+) -> Path:
+    """Initialize a robot or client Marionette workspace and patch host files."""
+    if role not in _VALID_ROLES:
+        supported = ", ".join(sorted(_VALID_ROLES))
+        raise ValueError(f"Invalid workspace role {role!r}. Expected one of: {supported}.")
+
+    spec = get_target_profile(target_profile)
+    workspace_root.mkdir(parents=True, exist_ok=True)
+
+    if role == "robot":
+        manifest_path = workspace_root / "marionette.yaml"
+        payload: dict[str, Any] = {
+            "version": 1,
+            "project": workspace_root.name,
+            "target": {
+                "profile": spec.profile,
+                "ubuntu": spec.ubuntu,
+                "ros_distro": spec.ros_distro,
+                "gazebo": spec.gazebo,
+            },
+        }
+    else:
+        manifest_path = workspace_root / "marionette-client.yaml"
+        payload = {
+            "version": 1,
+            "role": "client",
+            "contract_source": "../marionette.yaml",
+            "generated_ts_dir": "src/generated",
+            "dist_dir": "dist",
+        }
+
+    _write_yaml_if_missing(manifest_path, payload)
+    patch_gitignore(workspace_root)
+    patch_agents_md(workspace_root, target_profile)
+    return manifest_path
+
+
+def _check_managed_file(
+    path: Path,
+    check_name: str,
+    start_marker: str,
+    end_marker: str,
+) -> DoctorCheck:
+    """Verify that ``path`` exists and contains a well-ordered managed block."""
+    if not path.is_file():
+        return DoctorCheck(name=check_name, ok=False, detail=f"Missing {path.name}.")
+    text = path.read_text(encoding="utf-8")
+    if _find_marker_span(text, start_marker, end_marker) is None:
+        return DoctorCheck(
+            name=check_name,
+            ok=False,
+            detail=f"{path.name} is missing Marionette managed markers.",
+        )
+    return DoctorCheck(name=check_name, ok=True, detail=f"{path.name} contains managed block.")
+
+
+def run_doctor(workspace_root: Path, *, profile: str = "sim") -> list[DoctorCheck]:
+    """Run workspace manifest, Python, and managed-file health checks."""
+    _ = profile
+    robot_manifest = workspace_root / "marionette.yaml"
+    client_manifest = workspace_root / "marionette-client.yaml"
+
+    found_manifests = [path.name for path in (robot_manifest, client_manifest) if path.is_file()]
+    checks: list[DoctorCheck] = [
+        DoctorCheck(
+            name="manifest_exists",
+            ok=bool(found_manifests),
+            detail=(
+                f"Found {', '.join(found_manifests)}."
+                if found_manifests
+                else "Missing marionette.yaml or marionette-client.yaml."
+            ),
+        ),
+        DoctorCheck(
+            name="python_version",
+            ok=sys.version_info >= (3, 10),
+            detail=(
+                f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+            ),
+        ),
+        _check_managed_file(
+            workspace_root / ".gitignore",
+            "gitignore_managed",
+            GITIGNORE_START,
+            GITIGNORE_END,
+        ),
+        _check_managed_file(
+            workspace_root / "AGENTS.md",
+            "agents_md_managed",
+            AGENTS_START,
+            AGENTS_END,
+        ),
+    ]
+
+    if robot_manifest.is_file():
+        try:
+            config = load_workspace_config(robot_manifest)
+        except (OSError, ValidationError, ValueError, YAMLError) as exc:
+            checks.append(DoctorCheck(name="manifest_valid", ok=False, detail=str(exc)))
+        else:
+            checks.append(
+                DoctorCheck(
+                    name="manifest_valid",
+                    ok=True,
+                    detail=f"Valid marionette.yaml for project {config.project!r}.",
+                )
+            )
+
+    return checks
+
+
+def ready_workspace(
+    workspace_root: Path,
+    *,
+    ci: bool = False,
+    with_client: bool = False,
+) -> list[DoctorCheck]:
+    """Hydrate workspace refs, skills, and generated ROS params, then run doctor checks."""
+    _ = with_client
+    config = load_workspace_config(workspace_root / "marionette.yaml")
+    if not ci:
+        sync_refs(workspace_root, config.target.profile)
+        hydrate_core_skills(workspace_root)
+    sync_generated(config, workspace_root)
+    return run_doctor(workspace_root)
+
+
+__all__ = [
+    "AGENTS_END",
+    "AGENTS_START",
+    "GITIGNORE_END",
+    "GITIGNORE_START",
+    "DoctorCheck",
+    "detect_ros_packages",
+    "init_workspace",
+    "patch_agents_md",
+    "patch_gitignore",
+    "patch_managed_block",
+    "ready_workspace",
+    "run_doctor",
+]

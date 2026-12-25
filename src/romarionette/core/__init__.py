@@ -1,5 +1,14 @@
 """Core domain logic and manifest schemas for Marionette."""
 
+from romarionette.core.codegen import generate_ros_params, sync_generated
+from romarionette.core.refs import (
+    INDEX_FILENAME,
+    TARGET_PROFILES,
+    TargetProfileSpec,
+    build_index_markdown,
+    get_target_profile,
+    sync_refs,
+)
 from romarionette.core.schema import (
     DEFAULT_PRIORITY,
     PRIORITY_ALIASES,
@@ -25,13 +34,42 @@ from romarionette.core.schema import (
     load_workspace_config,
     parse_priority,
 )
+from romarionette.core.skills import (
+    CORE_SKILLS_DIR,
+    hydrate_core_skills,
+    list_core_skills,
+    list_local_skills,
+    resolve_skills,
+)
+from romarionette.core.workspace import (
+    AGENTS_END,
+    AGENTS_START,
+    GITIGNORE_END,
+    GITIGNORE_START,
+    DoctorCheck,
+    detect_ros_packages,
+    init_workspace,
+    patch_agents_md,
+    patch_gitignore,
+    patch_managed_block,
+    ready_workspace,
+    run_doctor,
+)
 
 __all__ = [
+    "AGENTS_END",
+    "AGENTS_START",
+    "CORE_SKILLS_DIR",
     "DEFAULT_PRIORITY",
+    "GITIGNORE_END",
+    "GITIGNORE_START",
+    "INDEX_FILENAME",
     "PRIORITY_ALIASES",
+    "TARGET_PROFILES",
     "AuditConfig",
     "ClientEndpointsConfig",
     "ContractSpec",
+    "DoctorCheck",
     "MarionetteClientConfig",
     "MarionetteConfig",
     "ModelArtifactConfig",
@@ -45,9 +83,26 @@ __all__ = [
     "SubsystemConfig",
     "TargetConfig",
     "TargetProfileName",
+    "TargetProfileSpec",
     "TestSuiteConfig",
     "TestTier",
+    "build_index_markdown",
+    "detect_ros_packages",
+    "generate_ros_params",
+    "get_target_profile",
+    "hydrate_core_skills",
+    "init_workspace",
+    "list_core_skills",
+    "list_local_skills",
     "load_client_config",
     "load_workspace_config",
     "parse_priority",
+    "patch_agents_md",
+    "patch_gitignore",
+    "patch_managed_block",
+    "ready_workspace",
+    "resolve_skills",
+    "run_doctor",
+    "sync_generated",
+    "sync_refs",
 ]
