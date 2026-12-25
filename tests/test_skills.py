@@ -10,7 +10,7 @@ from romarionette.core.skills import (
     resolve_skills,
 )
 
-EXPECTED_CORE_SKILLS = ["marionette_dev.md", "testing.md", "vision.md"]
+EXPECTED_CORE_SKILLS = ["client_web.md", "marionette_dev.md", "testing.md", "vision.md"]
 REQUIRED_HEADINGS = [
     "## Trigger Scope",
     "## Hard Constraints (Do / Don't)",
