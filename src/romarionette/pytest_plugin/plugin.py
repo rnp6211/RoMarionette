@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from romarionette.core.runner import ScenarioSequence
+from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
 
 
 def _extract_xyz(pose: Any) -> tuple[float, float, float]:
@@ -41,15 +41,15 @@ def pytest_configure(config: Any) -> None:
 
 
 @pytest.fixture
-def marionette_sim() -> ScenarioSequence:
-    """Provide a fresh, side-effect-free ``ScenarioSequence`` helper."""
-    return ScenarioSequence()
+def marionette_sim() -> MarionetteSimHelper:
+    """Provide a fresh, Gazebo-free ``MarionetteSimHelper`` backed by ``FakeSimBackend``."""
+    return MarionetteSimHelper(FakeSimBackend())
 
 
 @pytest.fixture
-def marionette_bag() -> dict[str, Any]:
-    """Provide a minimal placeholder bag recording structure."""
-    return {"mode": "bag", "messages": []}
+def marionette_bag() -> MarionetteBagHelper:
+    """Provide a fresh, in-memory ``MarionetteBagHelper``."""
+    return MarionetteBagHelper()
 
 
 @pytest.fixture

@@ -151,13 +151,19 @@ def test_pytest_plugin_registers_marker_without_manifest(tmp_path: Path) -> None
 
 def test_pytest_plugin_fixtures_work_without_gazebo(
     marionette_sim: object,
-    marionette_bag: dict[str, object],
+    marionette_bag: object,
     marionette_assert: object,
 ) -> None:
-    from romarionette.core import Pose, ScenarioSequence
+    from romarionette.core import Pose
+    from romarionette.core.harness import MarionetteBagHelper, MarionetteSimHelper
 
-    assert isinstance(marionette_sim, ScenarioSequence)
-    assert marionette_bag == {"mode": "bag", "messages": []}
+    assert isinstance(marionette_sim, MarionetteSimHelper)
+    assert isinstance(marionette_bag, MarionetteBagHelper)
+    assert marionette_sim.teleport("rover", Pose(x=1.0, y=2.0)) is True
+    assert marionette_sim.wait_sim(0.25) == pytest.approx(0.25)
+    assert marionette_bag.events() == []
+    assert marionette_bag.markers() == []
+    assert marionette_bag.sim_duration_s() == 0.0
     assert marionette_assert.pose_within(Pose(x=1.0, y=2.0), Pose(x=1.01, y=2.01)) is True  # type: ignore[attr-defined]
     assert marionette_assert.pose_within(Pose(x=1.0, y=2.0), Pose(x=1.1, y=2.0)) is False  # type: ignore[attr-defined]
 

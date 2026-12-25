@@ -2,26 +2,67 @@
 
 ## Trigger Scope
 
-Activate when writing, organizing, or debugging unit, simulation, or HIL tests under Marionette's wave scheduler and `@marionette.covers` contract matrix.
+Activate when writing, organizing, or debugging unit, simulation, or HIL tests under Marionette's wave scheduler and `@covers(subsystem=..., contract=..., tier=..., priority=...)` contract matrix.
 
 ## Hard Constraints (Do / Don't)
 
 - **Do** write a failing test first before implementing new behavior or bug fixes.
-- **Do** bind every test to its contract with `@marionette.covers("<contract_id>")` and choose the right wave (`readonly-parallel`, `mutating-fast`, `mutating-slow`).
-- **Do** mock subprocess and ROS/Gazebo calls in `RoMarionette`'s own tests so the suite runs in seconds without Gazebo.
-- **Don't** use `time.sleep()` in tests or harnesses; synchronize exclusively via `/clock` sim-time.
-- **Don't** use `priority` to skip or filter tests (`priority` orders within a wave only); never weaken or skip assertions to pass CI.
+- **Do** bind every test with `@covers(subsystem=..., contract=..., tier=..., priority=...)` (e.g. `priority="P1"` or `10`; orders within a wave only, never filters).
+- **Do** mock subprocess and ROS/Gazebo calls in `RoMarionette`'s own tests so the suite runs without Gazebo.
+- **Don't** use `time.sleep()` in tests or harnesses; synchronize exclusively via `/clock` sim-time (`marionette_sim.wait_sim` / `wait_until`).
 
 ## Reference Boilerplate
 
+### Tier 1 (bag/mock, zero Gazebo)
+
 ```python
-from pathlib import Path
-from unittest.mock import MagicMock
+from romarionette.core import Pose
+from romarionette.pytest_plugin.markers import covers
 
 
-def test_contract_execution_mocked(tmp_path: Path) -> None:
-    runner = MagicMock(return_value=0)
-    assert runner(tmp_path) == 0
+@covers(subsystem="localization", contract="loc.odom", tier=1, priority="P0")
+def test_odom_bag(marionette_bag, marionette_assert):
+    assert marionette_bag.sim_duration_s() >= 0.0
+    assert marionette_assert.pose_within(Pose(1.0, 2.0), Pose(1.01, 2.0), tol_m=0.03)
+```
+
+### Tier 2 (warm headless Gazebo checkpoint teleport)
+
+```python
+from romarionette.core import Pose
+from romarionette.pytest_plugin.markers import covers
+
+
+@covers(subsystem="navigation", contract="nav.recover", tier=2, priority="P1")
+def test_recover_checkpoint(marionette_sim, marionette_assert):
+    assert marionette_sim.teleport("rover", Pose(x=5.0, y=-2.0, yaw=1.57))
+    marionette_sim.wait_until(lambda: marionette_sim.sim_time() >= 0.2, sim_timeout_s=5.0)
+    snap = marionette_sim.capture_forensics(["rover"])
+    assert marionette_assert.pose_within(snap["poses"]["rover"], Pose(5.0, -2.0))
+```
+
+### Tier 3 (full-stack `ScenarioSequence` + budgets)
+
+```python
+from romarionette.core import PerformanceBudgetsConfig
+from romarionette.core.profiler import TelemetrySample, evaluate_budgets
+from romarionette.pytest_plugin.markers import covers
+
+
+@covers(subsystem="system", contract="sys.mission", tier=3, priority="P2")
+def test_mission_budgets(marionette_sim):
+    timings = (
+        marionette_sim.sequence()
+        .stage("nav")
+        .step("drive", lambda: marionette_sim.wait_sim(1.0))
+        .run(marionette_sim.sim_time)
+    )
+    marionette_sim.record_metric("nav_sim_s", float(timings[0]["sim_time_s"]))
+    breaches = evaluate_budgets(
+        [TelemetrySample(sim_time=1.0, wall_time=1.0, stage="nav", rtf=0.95)],
+        PerformanceBudgetsConfig(min_rtf=0.8),
+    )
+    assert breaches == []
 ```
 
 ## Required Verification Command
