@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - edited
+      - synchronize
+      - reopened
+
+jobs:
+  lint:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.11
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Run ruff check
+        run: uv run ruff check src tests
+
+      - name: Run ruff format check
+        run: uv run ruff format --check src tests
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Run pytest
+        run: uv run pytest -v
+
+      - name: Verify romarionette CLI
+        run: uv run romarionette --help
+
+      - name: Verify rmar CLI alias
+        run: uv run rmar --help
+
+  pr-check:
+    name: PR Convention Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate PR title and body
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const title = pr.title || '';
+            const titlePattern = /^(feat|fix|docs|chore|refactor|test|ci|build|perf)\([a-z0-9_-]+\): .+/;
+
+            if (!titlePattern.test(title)) {
+              core.setFailed(
+                `PR title "${title}" must match "<type>(<scope>): <summary>" ` +
+                `with a lowercase scope (allowed types: feat, fix, docs, chore, refactor, test, ci, build, perf).`
+              );
+            }
+
+            const body = (pr.body || '').replace(/\r\n/g, '\n');
+            if (!body.trim()) {
+              core.setFailed('PR description must not be empty. Please complete the PR template.');
+              return;
+            }
+
+            const requiredHeadings = ['Summary', 'Scope', 'Verification Evidence'];
+            for (const heading of requiredHeadings) {
+              const sectionRegex = new RegExp(
+                `^##\\s+${heading}\\s*$([\\s\\S]*?)(?=^##\\s+|(?![\\s\\S]))`,
+                'm'
+              );
+              const match = body.match(sectionRegex);
+              if (!match) {
+                core.setFailed(`PR description is missing required heading: "## ${heading}".`);
+                continue;
+              }
+              const content = match[1].replace(/<!--[\s\S]*?-->/g, '').trim();
+              if (!content) {
+                core.setFailed(
+                  `PR description section "## ${heading}" must contain non-whitespace content.`
+                );
+              }
+            }
