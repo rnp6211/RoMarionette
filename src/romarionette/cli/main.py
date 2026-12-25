@@ -8,12 +8,15 @@ import typer
 from romarionette import __version__
 from romarionette.core import (
     DoctorCheck,
+    audit_workspace,
     init_workspace,
     load_workspace_config,
     ready_workspace,
     run_doctor,
+    scan_covers_decorators,
     sync_generated,
     sync_refs,
+    verify_coverage,
 )
 
 _DEFAULT_WORKSPACE = Path(".")
@@ -160,9 +163,23 @@ def refs_sync(
 
 
 @app.command("audit")
-def audit() -> None:
+def audit(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Audit workspace contracts, dependencies, and harness configuration."""
-    _not_implemented("Phase 2", "audit")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+        violations = audit_workspace(path, config)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if violations:
+        for violation in violations:
+            typer.echo(violation.format())
+        raise typer.Exit(code=1)
+    typer.echo("Audit passed: 0 violations.")
 
 
 @app.command("test")
@@ -172,9 +189,30 @@ def test() -> None:
 
 
 @app.command("coverage")
-def coverage() -> None:
+def coverage(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    tests_dir: Annotated[
+        Path | None, typer.Option("--tests-dir", help="Tests directory to scan for markers.")
+    ] = None,
+) -> None:
     """Inspect contract coverage matrix and orphan tests."""
-    _not_implemented("Phase 2", "coverage")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+        entries = scan_covers_decorators(tests_dir or (path / "tests"))
+        gaps = verify_coverage(config, entries)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if gaps:
+        for gap in gaps:
+            typer.echo(
+                f"[GAP] {gap.subsystem}.{gap.contract}: {gap.reason} "
+                f"(required={gap.required_tier}, found={gap.found_tiers})"
+            )
+        raise typer.Exit(code=1)
+    typer.echo(f"Coverage passed: {len(entries)} test marker(s) checked.")
 
 
 @app.command("replay")

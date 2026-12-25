@@ -46,9 +46,9 @@ def test_cli_version_flag() -> None:
 
 
 def test_unimplemented_stub_exits_nonzero() -> None:
-    result = runner.invoke(app, ["audit"])
+    result = runner.invoke(app, ["test"])
     assert result.exit_code == 2
-    assert "Phase 2" in result.output
+    assert "Phase 3" in result.output
 
 
 def test_cli_init_doctor_ready_sync_and_refs_sync(tmp_path: Path) -> None:
@@ -116,3 +116,93 @@ def test_pytest_plugin_registers_marker_without_manifest(tmp_path: Path) -> None
     )
     assert proc.returncode == 0
     assert "marionette_covers" in proc.stdout
+
+
+def _write_manifest_with_contracts(workspace: Path) -> None:
+    manifest = workspace / "marionette.yaml"
+    manifest.write_text(
+        """version: 1
+project: test-rover
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+subsystems:
+  localization:
+    contracts:
+      - id: loc.odom
+        required_tier: 1
+""",
+        encoding="utf-8",
+    )
+
+
+def test_cli_audit_clean_and_violation(tmp_path: Path) -> None:
+    init_result = runner.invoke(app, ["init", "--path", str(tmp_path)])
+    assert init_result.exit_code == 0
+
+    src_dir = tmp_path / "src" / "pkg"
+    src_dir.mkdir(parents=True)
+    node_file = src_dir / "node.py"
+    node_file.write_text("def step(dt: float) -> float:\n    return dt\n", encoding="utf-8")
+
+    clean_result = runner.invoke(app, ["audit", "--path", str(tmp_path)])
+    assert clean_result.exit_code == 0
+    assert clean_result.output.strip() == "Audit passed: 0 violations."
+
+    node_file.write_text("import time\n\ntime.sleep(1.0)\n", encoding="utf-8")
+    violation_result = runner.invoke(app, ["audit", "--path", str(tmp_path)])
+    assert violation_result.exit_code == 1
+    assert f"{node_file}:3:" in violation_result.output
+
+
+def test_cli_audit_missing_manifest_exits_one(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["audit", "--path", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "Error:" in result.output
+
+
+def test_cli_coverage_pass_missing_and_over_tiered(tmp_path: Path) -> None:
+    _write_manifest_with_contracts(tmp_path)
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    test_file = tests_dir / "test_loc.py"
+
+    missing_result = runner.invoke(app, ["coverage", "--path", str(tmp_path)])
+    assert missing_result.exit_code == 1
+    assert "[GAP] localization.loc.odom: missing" in missing_result.output
+
+    test_file.write_text(
+        """@marionette.covers("localization", "loc.odom", 2)
+def test_odom_slow():
+    pass
+""",
+        encoding="utf-8",
+    )
+    over_tiered_result = runner.invoke(app, ["coverage", "--path", str(tmp_path)])
+    assert over_tiered_result.exit_code == 1
+    assert "[GAP] localization.loc.odom: over_tiered" in over_tiered_result.output
+    assert "required=1, found=[2]" in over_tiered_result.output
+
+    custom_tests = tmp_path / "custom_tests"
+    custom_tests.mkdir()
+    (custom_tests / "test_odom.py").write_text(
+        """@marionette.covers("localization", "loc.odom", 1)
+def test_odom_fast():
+    pass
+""",
+        encoding="utf-8",
+    )
+    pass_result = runner.invoke(
+        app,
+        ["coverage", "--path", str(tmp_path), "--tests-dir", str(custom_tests)],
+    )
+    assert pass_result.exit_code == 0
+    assert pass_result.output.strip() == "Coverage passed: 1 test marker(s) checked."
+
+
+def test_cli_coverage_missing_manifest_exits_one(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["coverage", "--path", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "Error:" in result.output

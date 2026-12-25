@@ -1,6 +1,19 @@
 """Core domain logic and manifest schemas for Marionette."""
 
+from romarionette.core.audit import (
+    AuditViolation,
+    audit_package_boundaries,
+    audit_python_file,
+    audit_workspace,
+)
 from romarionette.core.codegen import generate_ros_params, sync_generated
+from romarionette.core.coverage import (
+    TIER_ORDER,
+    CoverageEntry,
+    CoverageGap,
+    scan_covers_decorators,
+    verify_coverage,
+)
 from romarionette.core.refs import (
     INDEX_FILENAME,
     TARGET_PROFILES,
@@ -66,9 +79,13 @@ __all__ = [
     "INDEX_FILENAME",
     "PRIORITY_ALIASES",
     "TARGET_PROFILES",
+    "TIER_ORDER",
     "AuditConfig",
+    "AuditViolation",
     "ClientEndpointsConfig",
     "ContractSpec",
+    "CoverageEntry",
+    "CoverageGap",
     "DoctorCheck",
     "MarionetteClientConfig",
     "MarionetteConfig",
@@ -86,6 +103,9 @@ __all__ = [
     "TargetProfileSpec",
     "TestSuiteConfig",
     "TestTier",
+    "audit_package_boundaries",
+    "audit_python_file",
+    "audit_workspace",
     "build_index_markdown",
     "detect_ros_packages",
     "generate_ros_params",
@@ -103,6 +123,8 @@ __all__ = [
     "ready_workspace",
     "resolve_skills",
     "run_doctor",
+    "scan_covers_decorators",
     "sync_generated",
     "sync_refs",
+    "verify_coverage",
 ]
