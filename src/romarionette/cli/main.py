@@ -1,8 +1,22 @@
 """Thin Typer CLI entrypoint for RoMarionette."""
 
+from pathlib import Path
+from typing import Annotated
+
 import typer
 
 from romarionette import __version__
+from romarionette.core import (
+    DoctorCheck,
+    init_workspace,
+    load_workspace_config,
+    ready_workspace,
+    run_doctor,
+    sync_generated,
+    sync_refs,
+)
+
+_DEFAULT_WORKSPACE = Path(".")
 
 app = typer.Typer(
     name="romarionette",
@@ -33,6 +47,15 @@ def _not_implemented(phase: str, command: str) -> None:
     raise typer.Exit(code=2)
 
 
+def _print_checks(checks: list[DoctorCheck]) -> None:
+    """Render doctor checks and exit non-zero if any check failed."""
+    for check in checks:
+        status = "OK" if check.ok else "FAIL"
+        typer.echo(f"[{status}] {check.name}: {check.detail}")
+    if any(not check.ok for check in checks):
+        raise typer.Exit(code=1)
+
+
 @app.callback()
 def main(
     version: bool = typer.Option(
@@ -53,33 +76,87 @@ def ui() -> None:
 
 
 @app.command("init")
-def init() -> None:
+def init(
+    role: str = typer.Option("robot", "--role", help="Workspace role (robot or client)."),
+    target: str = typer.Option("humble-fortress", "--target", help="Target LTS profile."),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Initialize marionette.yaml and workspace scaffolding."""
-    _not_implemented("Phase 1", "init")
+    try:
+        manifest_path = init_workspace(path, role=role, target_profile=target)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Initialized {manifest_path}")
 
 
 @app.command("ready")
-def ready() -> None:
+def ready(
+    ci: bool = typer.Option(False, "--ci", help="Skip network/ref hydration for CI checks."),
+    with_client: bool = typer.Option(False, "--with-client", help="Include client checks."),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Check workspace and simulation readiness."""
-    _not_implemented("Phase 1", "ready")
+    try:
+        checks = ready_workspace(path, ci=ci, with_client=with_client)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _print_checks(checks)
 
 
 @app.command("doctor")
-def doctor() -> None:
+def doctor(
+    profile: str = typer.Option("sim", "--profile", help="Execution profile to diagnose."),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Diagnose environment, manifest, and toolchain health."""
-    _not_implemented("Phase 1", "doctor")
+    _print_checks(run_doctor(path, profile=profile))
 
 
 @app.command("sync")
-def sync() -> None:
+def sync(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Synchronize managed blocks and generated workspace files."""
-    _not_implemented("Phase 1", "sync")
+    try:
+        config = load_workspace_config(path / "marionette.yaml")
+        generated = sync_generated(config, path)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for generated_path in generated:
+        typer.echo(str(generated_path))
 
 
 @refs_app.command("sync")
-def refs_sync() -> None:
+def refs_sync(
+    target: str | None = typer.Option(None, "--target", help="Target LTS profile override."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print target refs directory only."),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
     """Synchronize external reference repositories."""
-    _not_implemented("Phase 1", "refs sync")
+    try:
+        profile = (
+            target
+            if target is not None
+            else load_workspace_config(path / "marionette.yaml").target.profile
+        )
+        refs_dir = sync_refs(path, profile, dry_run=dry_run)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(str(refs_dir))
 
 
 @app.command("audit")
