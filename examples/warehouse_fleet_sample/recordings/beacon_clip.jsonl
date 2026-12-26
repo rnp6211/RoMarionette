@@ -1,4 +1,12 @@
 {"sim_time": 0.0, "topic": "/clock", "payload": {"sec": 0}}
-{"sim_time": 0.1, "topic": "/vision/beacons", "payload": {"x": 1.2, "y": 0.4, "z": 0.5, "confidence": 0.92}}
-{"sim_time": 0.2, "topic": "/marionette/marker", "payload": {"label": "beacon_locked", "metadata": {"track_id": 1}}}
-{"sim_time": 0.3, "topic": "/vision/beacons", "payload": {"x": 1.25, "y": 0.42, "z": 0.5, "confidence": 0.95}}
+{"sim_time": 0.1, "topic": "/odom", "payload": {"x": 0.0, "y": 0.0, "yaw": 0.0}}
+{"sim_time": 0.2, "topic": "/vision/beacons", "payload": {"x": 1.0, "y": 0.2, "z": 0.5, "confidence": 0.94}}
+{"sim_time": 0.3, "topic": "/odom", "payload": {"x": 0.1, "y": 0.02, "yaw": 0.0}}
+{"sim_time": 0.4, "topic": "/vision/beacons", "payload": {"x": 1.05, "y": 0.22, "z": 0.5, "confidence": 0.95}}
+{"sim_time": 0.5, "topic": "/marionette/marker", "payload": {"label": "occlusion_start", "metadata": {"track_id": 1}}}
+{"sim_time": 0.6, "topic": "/odom", "payload": {"x": 0.2, "y": 0.04, "yaw": 0.0}}
+{"sim_time": 0.7, "topic": "/odom", "payload": {"x": 0.3, "y": 0.06, "yaw": 0.0}}
+{"sim_time": 0.8, "topic": "/marionette/marker", "payload": {"label": "occlusion_end", "metadata": {"track_id": 1}}}
+{"sim_time": 0.9, "topic": "/vision/beacons", "payload": {"x": 1.15, "y": 0.26, "z": 0.5, "confidence": 0.93}}
+{"sim_time": 1.0, "topic": "/odom", "payload": {"x": 0.4, "y": 0.08, "yaw": 0.0}}
+{"sim_time": 1.1, "topic": "/clock", "payload": {"sec": 1}}

@@ -1,0 +1,13 @@
+{
+  "project": "warehouse_fleet_sample",
+  "metrics": {
+    "tier1_vision": {
+      "sim_time_s": 1.0,
+      "rtf_mean": 0.95
+    },
+    "tier2_control": {
+      "sim_time_s": 2.0,
+      "rtf_mean": 0.90
+    }
+  }
+}

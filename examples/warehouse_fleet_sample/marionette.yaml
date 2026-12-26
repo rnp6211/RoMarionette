@@ -50,11 +50,11 @@ subsystems:
 test_suites:
   tier1_vision:
     runner: pytest
-    packages: ["beacon_vision"]
+    packages: ["tests/test_tier1_vision.py"]
     priority: P0
   tier2_control:
     runner: pytest
-    packages: ["dock_control"]
+    packages: ["tests/test_tier2_control.py"]
     priority: P1
 
 models:

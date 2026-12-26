@@ -1,6 +1,7 @@
 FROM python:3.11-slim AS ci
 
 ENV UV_CACHE_DIR=/opt/uv_cache \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
