@@ -1,0 +1,15 @@
+{
+  "name": "warehouse-client-sample",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist',{recursive:true}); fs.copyFileSync('index.html','dist/index.html'); fs.copyFileSync('public/manifest.webmanifest','dist/manifest.webmanifest');\"",
+    "watch": "npm run build && tsc --watch --preserveWatchOutput",
+    "typecheck": "tsc --noEmit",
+    "test:contract": "node --test tests/client_contract.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

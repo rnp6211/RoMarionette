@@ -567,8 +567,68 @@ def audit_workspace(
     return violations
 
 
+def audit_client_workspace(
+    workspace_root: Path,
+    client_config: object,
+) -> list[AuditViolation]:
+    """Audit a Client PWA workspace for generated TS freshness, manifest, and safety hooks."""
+    from romarionette.core.codegen import check_client_generated_freshness
+
+    violations: list[AuditViolation] = []
+    manifest_candidates = [
+        workspace_root / "public" / "manifest.webmanifest",
+        workspace_root / getattr(client_config, "dist_dir", "dist") / "manifest.webmanifest",
+    ]
+    if not any(p.is_file() for p in manifest_candidates):
+        violations.append(
+            AuditViolation(
+                file=manifest_candidates[0],
+                line=1,
+                rule="client-manifest-missing",
+                message="PWA manifest.webmanifest is missing from public/ or dist_dir.",
+            )
+        )
+
+    entry_candidates = [
+        workspace_root / "src" / "main.ts",
+        workspace_root / getattr(client_config, "dist_dir", "dist") / "app.js",
+    ]
+    entry_file = next((p for p in entry_candidates if p.is_file()), None)
+    if entry_file is not None:
+        text = entry_file.read_text(encoding="utf-8", errors="ignore")
+        if "visibilitychange" not in text or "blur" not in text:
+            violations.append(
+                AuditViolation(
+                    file=entry_file,
+                    line=1,
+                    rule="client-safety-stop-missing",
+                    message=(
+                        f"Client {entry_file.name} must bind 'blur' and 'visibilitychange' "
+                        "to zero velocity."
+                    ),
+                )
+            )
+
+    try:
+        fresh = check_client_generated_freshness(client_config, workspace_root)  # type: ignore[arg-type]
+    except (FileNotFoundError, ValueError):
+        fresh = False
+    if not fresh:
+        ts_dir = workspace_root / getattr(client_config, "generated_ts_dir", "src/generated")
+        violations.append(
+            AuditViolation(
+                file=ts_dir / "marionette.client.ts",
+                line=1,
+                rule="client-codegen-stale",
+                message="Generated TS client bindings are missing or stale vs contract_source.",
+            )
+        )
+    return violations
+
+
 __all__ = [
     "AuditViolation",
+    "audit_client_workspace",
     "audit_idle_cpu",
     "audit_package_boundaries",
     "audit_python_file",

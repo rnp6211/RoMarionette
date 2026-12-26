@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from launch import LaunchDescription
-from launch.actions import ExecuteProcess
+from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
 def generate_launch_description() -> LaunchDescription:
     pkg_root = Path(__file__).resolve().parents[1]
     world_sdf = str(pkg_root / "worlds" / "warehouse_arena.sdf")
+    enable_autonomy_arg = DeclareLaunchArgument("enable_autonomy", default_value="true")
 
     gazebo = ExecuteProcess(
         cmd=["ign", "gazebo", "-s", "-r", "--headless-rendering", world_sdf],
@@ -43,7 +46,8 @@ def generate_launch_description() -> LaunchDescription:
         package="dock_control",
         executable="dock_control_node",
         parameters=[{"use_sim_time": True}],
+        condition=IfCondition(LaunchConfiguration("enable_autonomy")),
         output="screen",
     )
 
-    return LaunchDescription([gazebo, bridge, vision, controller])
+    return LaunchDescription([enable_autonomy_arg, gazebo, bridge, vision, controller])
