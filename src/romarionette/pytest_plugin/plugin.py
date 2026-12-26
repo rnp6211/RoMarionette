@@ -3,15 +3,62 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
+from romarionette.core.orchestrator import CaseReport, render_junit_xml
+from romarionette.core.profiler import evaluate_budgets
+from romarionette.core.reporter import RunSummary, write_artifact_bundle
 from romarionette.core.runner import WAVE_ORDER
 from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
+
+_HELPERS_KEY = "_marionette_helpers"
+_CASES_KEY = "_marionette_cases"
+
+
+def _progress_enabled(config: Any) -> bool:
+    mode = str(config.getoption("--marionette-progress", default="auto") or "auto").strip().lower()
+    if mode == "on":
+        return True
+    if mode == "off":
+        return False
+    backend = (
+        str(
+            config.getoption("--marionette-backend", default=None)
+            or os.environ.get("MARIONETTE_SIM_BACKEND")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    return backend == "ros2" or os.environ.get("MARIONETTE_LIVE_PROGRESS") == "1"
+
+
+def make_pytest_progress_fn(config: Any) -> Callable[[str], None] | None:
+    """Return an unbuffered stderr writer when live progress is enabled."""
+    if not _progress_enabled(config):
+        return None
+
+    def _write(line: str) -> None:
+        sys.stderr.write(f"{line}\n")
+        sys.stderr.flush()
+
+    return _write
+
+
+def register_sim_helper(node: Any, helper: MarionetteSimHelper) -> None:
+    """Attach a test's ``MarionetteSimHelper`` to the session collector for artifact export."""
+    store = getattr(node.config, _HELPERS_KEY, None)
+    if store is None:
+        store = {}
+        setattr(node.config, _HELPERS_KEY, store)
+    store[node.nodeid] = helper
 
 
 def _extract_xyz(pose: Any) -> tuple[float, float, float]:
@@ -211,6 +258,19 @@ def pytest_addoption(parser: Any) -> None:
         default=None,
         help="Simulation backend for marionette_sim (fake or ros2; env MARIONETTE_SIM_BACKEND).",
     )
+    group.addoption(
+        "--marionette-progress",
+        action="store",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Stream live sim-time progress lines to stderr during Tier 2/3 tests.",
+    )
+    group.addoption(
+        "--marionette-artifact-dir",
+        action="store",
+        default=None,
+        help="Directory to write Marionette forensic artifact bundle at session end.",
+    )
 
 
 def pytest_configure(config: Any) -> None:
@@ -261,10 +321,108 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
 
 @pytest.fixture
+def marionette_config(request: pytest.FixtureRequest) -> MarionetteConfig | None:
+    """Return the loaded ``MarionetteConfig`` manifest if present."""
+    return _load_optional_manifest(request.config)
+
+
+@pytest.fixture
+def marionette_topics(marionette_config: MarionetteConfig | None) -> dict[str, str]:
+    """Return the SSoT ``topics`` map from ``marionette.yaml`` (empty dict if absent)."""
+    return dict(marionette_config.topics) if marionette_config is not None else {}
+
+
+def pytest_runtest_setup(item: Any) -> None:
+    fn = make_pytest_progress_fn(item.config)
+    if fn is not None:
+        fn(f"[marionette] > {item.nodeid}")
+
+
+def pytest_runtest_makereport(item: Any, call: Any) -> None:
+    if call.when != "call":
+        return
+    cases = getattr(item.config, _CASES_KEY, None)
+    if cases is None:
+        cases = []
+        setattr(item.config, _CASES_KEY, cases)
+
+    status = "passed" if call.excinfo is None else "failed"
+    message = str(call.excinfo.value) if call.excinfo is not None else ""
+    helpers = getattr(item.config, _HELPERS_KEY, {})
+    helper = helpers.get(item.nodeid)
+    metrics = dict(helper.metrics) if helper is not None else {}
+    sim_t = float(helper.sim_time()) if helper is not None else 0.0
+    cases.append(
+        CaseReport(
+            full_name=item.nodeid,
+            suite=item.parent.name if item.parent else "pytest",
+            status=status,
+            sim_time_s=sim_t,
+            wall_time_s=float(call.duration),
+            message=message,
+            metrics=metrics,
+        )
+    )
+    fn = make_pytest_progress_fn(item.config)
+    if fn is not None:
+        icon = "PASS" if status == "passed" else "FAIL"
+        fn(f"[marionette] [{icon}] {item.nodeid} (wall={call.duration:.2f}s, sim={sim_t:.2f}s)")
+
+
+def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
+    raw_dir = session.config.getoption("--marionette-artifact-dir", default=None)
+    if not raw_dir:
+        return
+    artifact_dir = Path(raw_dir)
+    helpers: dict[str, MarionetteSimHelper] = getattr(session.config, _HELPERS_KEY, {})
+    cases: list[CaseReport] = getattr(session.config, _CASES_KEY, [])
+    manifest = _load_optional_manifest(session.config)
+
+    all_timeline: list[dict[str, object]] = []
+    all_telemetry: list[Any] = []
+    metrics_by_test: dict[str, object] = {}
+    forensics_by_test: dict[str, object] = {}
+    for nodeid, helper in helpers.items():
+        for entry in helper.timeline:
+            all_timeline.append({"test": nodeid, **entry})
+        all_telemetry.extend(helper.telemetry_samples)
+        metrics_by_test[nodeid] = dict(helper.metrics)
+        forensics_by_test[nodeid] = helper.capture_forensics()
+
+    breaches = (
+        evaluate_budgets(all_telemetry, manifest.performance_budgets)
+        if manifest is not None and all_telemetry
+        else []
+    )
+    passed = exitstatus == 0 and not breaches
+    failed_msgs = [c.message for c in cases if c.status != "passed" and c.message]
+    summary = RunSummary(
+        suite=manifest.project if manifest is not None else "pytest",
+        passed=passed,
+        git_commit=os.environ.get("GIT_COMMIT", "unknown"),
+        sim_time_s=max((c.sim_time_s for c in cases), default=0.0),
+        failure_reason="; ".join(failed_msgs) if failed_msgs else None,
+        last_transitions=[str(e.get("message", "")) for e in all_timeline[-5:]],
+    )
+    write_artifact_bundle(
+        artifact_dir,
+        summary,
+        all_timeline,
+        metrics=metrics_by_test,
+        forensics=forensics_by_test,
+        telemetry=all_telemetry,
+        budget_breaches=breaches,
+    )
+    (artifact_dir / "junit.xml").write_text(
+        render_junit_xml(summary.suite, cases), encoding="utf-8"
+    )
+    sys.stderr.write(f"[marionette] Artifacts written to: {artifact_dir}\n")
+    sys.stderr.flush()
+
+
+@pytest.fixture
 def marionette_sim(request: pytest.FixtureRequest) -> Any:
     """Provide ``MarionetteSimHelper`` backed by ``FakeSimBackend`` or live ``Ros2SimBackend``."""
-    import os
-
     backend_name = (
         (
             request.config.getoption("--marionette-backend", default=None)
@@ -274,6 +432,7 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
         .strip()
         .lower()
     )
+    progress_fn = make_pytest_progress_fn(request.config)
     if backend_name == "ros2":
         from romarionette.core.ros_backend import Ros2SimBackend
 
@@ -284,12 +443,16 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
             )
         domain_id = request.config.getoption("--marionette-domain-id", default=None)
         backend = Ros2SimBackend(manifest, domain_id=domain_id)
+        helper = MarionetteSimHelper(backend, progress_fn=progress_fn)
+        register_sim_helper(request.node, helper)
         try:
-            yield MarionetteSimHelper(backend)
+            yield helper
         finally:
             backend.close()
         return
-    yield MarionetteSimHelper(FakeSimBackend())
+    helper = MarionetteSimHelper(FakeSimBackend(), progress_fn=progress_fn)
+    register_sim_helper(request.node, helper)
+    yield helper
 
 
 @pytest.fixture

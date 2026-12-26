@@ -71,10 +71,21 @@ class WarehouseSimBackend(FakeSimBackend):
 
 
 @pytest.fixture
+def marionette_topics() -> dict[str, str]:
+    """Return SSoT topics from ``examples/warehouse_fleet_sample/marionette.yaml``."""
+    from romarionette.core.schema import load_workspace_config
+
+    return dict(load_workspace_config(_SAMPLE_ROOT / "marionette.yaml").topics)
+
+
+@pytest.fixture
 def marionette_sim(request: pytest.FixtureRequest):
     """Provide ``WarehouseSimBackend`` offline, or defer to live ``Ros2SimBackend`` when requested."""
     import os
 
+    from romarionette.pytest_plugin.plugin import make_pytest_progress_fn, register_sim_helper
+
+    progress_fn = make_pytest_progress_fn(request.config)
     backend_name = (
         (
             request.config.getoption("--marionette-backend", default=None)
@@ -91,9 +102,13 @@ def marionette_sim(request: pytest.FixtureRequest):
         cfg = load_workspace_config(_SAMPLE_ROOT / "marionette.yaml")
         domain_id = request.config.getoption("--marionette-domain-id", default=None)
         backend = Ros2SimBackend(cfg, domain_id=domain_id)
+        helper = MarionetteSimHelper(backend, progress_fn=progress_fn)
+        register_sim_helper(request.node, helper)
         try:
-            yield MarionetteSimHelper(backend)
+            yield helper
         finally:
             backend.close()
         return
-    yield MarionetteSimHelper(WarehouseSimBackend())
+    helper = MarionetteSimHelper(WarehouseSimBackend(), progress_fn=progress_fn)
+    register_sim_helper(request.node, helper)
+    yield helper

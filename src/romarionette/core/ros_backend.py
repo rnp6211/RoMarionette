@@ -63,22 +63,33 @@ class Ros2SimBackend:
         self._prev_clock: tuple[float, float] | None = None
         self._poses: dict[str, Pose] = {}
 
+        self.topics: dict[str, str] = dict(config.topics)
+        self._topic_clock = self.topics.get("clock", "/clock")
+        self._topic_odom = self.topics.get("odom", "/odom")
+        self._topic_alpha_odom = self.topics.get("rover_alpha_odom", "/rover_alpha/odom")
+        self._topic_beacons = self.topics.get("beacons", "/vision/beacons")
+        self._topic_cmd_vel = self.topics.get("cmd_vel", "/cmd_vel")
+
         self._twist_cls = Twist
-        self._node.create_subscription(Clock, "/clock", self._on_clock, qos_profile_sensor_data)
-        self._node.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
+        self._node.create_subscription(
+            Clock, self._topic_clock, self._on_clock, qos_profile_sensor_data
+        )
+        self._node.create_subscription(
+            Odometry, self._topic_odom, self._on_odom, qos_profile_sensor_data
+        )
         self._node.create_subscription(
             Odometry,
-            "/rover_alpha/odom",
+            self._topic_alpha_odom,
             self._on_alpha_odom,
             qos_profile_sensor_data,
         )
         self._node.create_subscription(
             PointStamped,
-            "/vision/beacons",
+            self._topic_beacons,
             self._on_beacon,
             qos_profile_sensor_data,
         )
-        self._cmd_vel_pub = self._node.create_publisher(Twist, "/cmd_vel", 10)
+        self._cmd_vel_pub = self._node.create_publisher(Twist, self._topic_cmd_vel, 10)
         self._messages: dict[str, tuple[float, Any]] = {}
         self.topic_hz: dict[str, float] = {}
         self._robot_entity = "rover_beta"
@@ -89,10 +100,10 @@ class Ros2SimBackend:
     def sync_clock(self, wall_timeout_s: float = 5.0) -> bool:
         """Pump ``rclpy.spin_once`` until at least one ``/clock`` sample arrives."""
         deadline = time.monotonic() + max(0.0, wall_timeout_s)
-        while self._counts.get("/clock", 0) == 0 and time.monotonic() < deadline:
+        while self._counts.get(self._topic_clock, 0) == 0 and time.monotonic() < deadline:
             self._rclpy.spin_once(self._node, timeout_sec=0.05)
         self._epoch_sim_t = self._sim_t
-        return self._counts.get("/clock", 0) > 0
+        return self._counts.get(self._topic_clock, 0) > 0
 
     def _record_odom(self, entity: str, topic: str, msg: Any) -> None:
         pos = msg.pose.pose.position
@@ -107,18 +118,26 @@ class Ros2SimBackend:
             self.topic_hz[topic] = 1.0 / (self._sim_t - prev)
 
     def _on_odom(self, msg: Any) -> None:
-        self._record_odom(self._robot_entity, "/odom", msg)
+        self._record_odom(self._robot_entity, self._topic_odom, msg)
 
     def _on_alpha_odom(self, msg: Any) -> None:
-        self._record_odom("rover_alpha", "/rover_alpha/odom", msg)
+        self._record_odom("rover_alpha", self._topic_alpha_odom, msg)
 
     def _on_beacon(self, msg: Any) -> None:
-        prev = self._last_rx.get("/vision/beacons")
-        self._last_rx["/vision/beacons"] = self._sim_t
-        self._counts["/vision/beacons"] = self._counts.get("/vision/beacons", 0) + 1
-        self._messages["/vision/beacons"] = (self._sim_t, msg.point)
+        prev = self._last_rx.get(self._topic_beacons)
+        self._last_rx[self._topic_beacons] = self._sim_t
+        self._counts[self._topic_beacons] = self._counts.get(self._topic_beacons, 0) + 1
+        self._messages[self._topic_beacons] = (self._sim_t, msg.point)
         if prev is not None and self._sim_t > prev:
-            self.topic_hz["/vision/beacons"] = 1.0 / (self._sim_t - prev)
+            self.topic_hz[self._topic_beacons] = 1.0 / (self._sim_t - prev)
+
+    def all_poses(self) -> dict[str, Pose]:
+        """Return a shallow snapshot of all known entity poses."""
+        return dict(self._poses)
+
+    def topic_counts(self) -> dict[str, int]:
+        """Return a shallow snapshot of observed message counts per topic."""
+        return dict(self._counts)
 
     def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
         twist = self._twist_cls()

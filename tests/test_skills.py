@@ -14,6 +14,7 @@ EXPECTED_CORE_SKILLS = [
     "client_web.md",
     "control.md",
     "marionette_dev.md",
+    "marionette_guide.md",
     "missions.md",
     "models_inspo.md",
     "movement.md",
@@ -41,7 +42,10 @@ def test_list_core_skills_includes_initial_skills_with_uniform_sections() -> Non
     for skill_path in core_skills:
         text = skill_path.read_text(encoding="utf-8")
         lines = text.splitlines()
-        assert len(lines) <= 80, f"{skill_path.name} exceeds 80 lines ({len(lines)})"
+        max_lines = 350 if skill_path.name == "marionette_guide.md" else 80
+        assert len(lines) <= max_lines, (
+            f"{skill_path.name} exceeds {max_lines} lines ({len(lines)})"
+        )
         for heading in REQUIRED_HEADINGS:
             assert heading in lines, f"{skill_path.name} missing heading {heading!r}"
 

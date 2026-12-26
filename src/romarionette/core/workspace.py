@@ -38,6 +38,7 @@ _CORE_SKILL_SCOPES: dict[str, str] = {
     "client_web.md": "Client PWA, control leases, dead-man heartbeats, and mock-agent teleop",
     "control.md": "Closed-loop controllers, actuator state machines, and safety watchdogs",
     "marionette_dev.md": "Contributing to Marionette core, CLI, and guardrails",
+    "marionette_guide.md": "Comprehensive Marionette adoption guide (SSoT, testing, artifacts, CLI)",
     "missions.md": "Multi-stage autonomous missions, behavior trees, and Tier 3 sequences",
     "models_inspo.md": "Pinned ML model artifacts, detection eval, and .marionette/refs patterns",
     "movement.md": "Chassis kinematics, drivetrain drivers, cmd_vel bounds, and wheel odom",

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import html
 import json
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 _HASH_CHUNK_SIZE = 65536
 
@@ -73,17 +75,63 @@ def _render_html_report(summary: RunSummary, timeline_count: int) -> str:
     )
 
 
+def _write_telemetry_profiles(output_dir: Path, telemetry: list[Any]) -> dict[str, Path]:
+    """Write ``profiles/telemetry.csv`` and ``profiles/summary.json``."""
+    profiles_dir = output_dir / "profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = profiles_dir / "telemetry.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["sim_time", "wall_time", "stage", "rtf", "rss_mb", "topic_hz"])
+        for sample in telemetry:
+            rss_mb = sample.node_rss_mb.get("pytest", "") if sample.node_rss_mb else ""
+            hz_str = json.dumps(sample.node_hz, sort_keys=True) if sample.node_hz else "{}"
+            writer.writerow(
+                [
+                    f"{sample.sim_time:.4f}",
+                    f"{sample.wall_time:.4f}",
+                    sample.stage,
+                    f"{sample.rtf:.4f}" if sample.rtf is not None else "",
+                    f"{rss_mb:.2f}" if isinstance(rss_mb, (int, float)) else "",
+                    hz_str,
+                ]
+            )
+
+    rtf_vals = [s.rtf for s in telemetry if s.rtf is not None]
+    rss_vals = [v for s in telemetry for v in s.node_rss_mb.values()]
+    summary_data: dict[str, object] = {
+        "sample_count": len(telemetry),
+        "rtf_min": min(rtf_vals) if rtf_vals else None,
+        "rtf_mean": (sum(rtf_vals) / len(rtf_vals)) if rtf_vals else None,
+        "peak_rss_mb": max(rss_vals) if rss_vals else None,
+    }
+    summary_path = profiles_dir / "summary.json"
+    summary_path.write_text(json.dumps(summary_data, indent=2) + "\n", encoding="utf-8")
+    return {
+        "profiles/telemetry.csv": csv_path,
+        "profiles/summary.json": summary_path,
+    }
+
+
 def write_artifact_bundle(
     output_dir: Path,
     summary: RunSummary,
     timeline: list[dict[str, object]],
     perception: dict[str, object] | None = None,
+    *,
+    metrics: dict[str, object] | None = None,
+    forensics: dict[str, object] | None = None,
+    telemetry: list[Any] | None = None,
+    budget_breaches: list[Any] | None = None,
 ) -> dict[str, Path]:
-    """Write ``summary.json``, ``timeline.jsonl``, ``report.html``, and optional perception eval."""
+    """Write self-contained artifact bundle including optional metrics, forensics, and profiles."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    summary_payload = asdict(summary)
+    if budget_breaches is not None:
+        summary_payload["budget_breaches"] = [asdict(b) for b in budget_breaches]
     summary_path = output_dir / "summary.json"
-    summary_path.write_text(json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8")
+    summary_path.write_text(json.dumps(summary_payload, indent=2) + "\n", encoding="utf-8")
 
     timeline_path = output_dir / "timeline.jsonl"
     timeline_content = "\n".join(json.dumps(entry) for entry in timeline)
@@ -103,6 +151,16 @@ def write_artifact_bundle(
         perception_path = output_dir / "perception_eval.json"
         perception_path.write_text(json.dumps(perception, indent=2) + "\n", encoding="utf-8")
         artifacts["perception_eval.json"] = perception_path
+    if metrics is not None:
+        metrics_path = output_dir / "metrics.json"
+        metrics_path.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+        artifacts["metrics.json"] = metrics_path
+    if forensics is not None:
+        forensics_path = output_dir / "forensics.json"
+        forensics_path.write_text(json.dumps(forensics, indent=2) + "\n", encoding="utf-8")
+        artifacts["forensics.json"] = forensics_path
+    if telemetry:
+        artifacts.update(_write_telemetry_profiles(output_dir, telemetry))
 
     return artifacts
 

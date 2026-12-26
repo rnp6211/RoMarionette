@@ -19,6 +19,15 @@ readiness:
   tf_frames: [["odom", "base_link"]]
   sim_timeout_s: 20.0
 
+topics:
+  clock: "/clock"
+  odom: "/odom"
+  rover_alpha_odom: "/rover_alpha/odom"
+  beacons: "/vision/beacons"
+  beacons_debug: "/vision/beacons/debug"
+  cmd_vel: "/cmd_vel"
+  camera_raw: "/camera/image_raw"
+
 subsystems:
   vision:
     packages: ["beacon_vision"]
