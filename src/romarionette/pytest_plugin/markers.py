@@ -2,22 +2,30 @@
 
 import pytest
 
-from romarionette.core.schema import DEFAULT_PRIORITY, parse_priority
+from romarionette.core.runner import WAVE_ORDER
+from romarionette.core.schema import parse_priority
 
 
 def covers(
     subsystem: str,
     contract: str,
-    tier: int | str,
-    priority: int | str = DEFAULT_PRIORITY,
+    tier: int | str | None = None,
+    priority: int | str | None = None,
+    *,
+    wave: str | None = None,
+    stage: str | None = None,
 ) -> pytest.MarkDecorator:
-    """Declare contract coverage metadata and ordering priority on a pytest test."""
-    parsed_priority = parse_priority(priority)
+    """Declare contract coverage metadata (inheriting omitted fields from marionette.yaml)."""
+    parsed_priority = parse_priority(priority) if priority is not None else None
+    if wave is not None and wave not in WAVE_ORDER:
+        raise ValueError(f"Unknown wave {wave!r}: expected one of {WAVE_ORDER}.")
     return pytest.mark.marionette_covers(
         subsystem=subsystem,
         contract=contract,
         tier=tier,
         priority=parsed_priority,
+        wave=wave,
+        stage=stage,
     )
 
 

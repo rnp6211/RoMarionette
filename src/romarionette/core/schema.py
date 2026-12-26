@@ -45,6 +45,8 @@ class ContractSpec(_StrictModel):
     id: str
     required_tier: TestTier
     priority: Priority = DEFAULT_PRIORITY
+    wave: Literal["readonly-parallel", "mutating-fast", "mutating-slow"] = "mutating-fast"
+    stage: str | None = None
 
 
 class SubsystemConfig(_StrictModel):
