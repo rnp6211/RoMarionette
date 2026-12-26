@@ -8,6 +8,7 @@ from typing import Any, ClassVar, Protocol
 from romarionette.core.workspace import detect_workspace_role
 from romarionette.tui import client_tabs
 from romarionette.tui.tabs import artifacts, control, dev_refs, profiler, tests
+from romarionette.tui.theme import build_cockpit_css
 
 
 class TabViewModel(Protocol):
@@ -118,38 +119,33 @@ HelpScreen {
 
 _ROBOT_HELP_TEXT = (
     "Navigation\n"
-    "  1-5       Switch tabs (Control, Tests, Profiler, Artifacts, Dev & Refs)\n"
-    "  [ / ]     Previous / next tab\n"
-    "  j / k     Move table row down / up\n"
-    "  /         Focus timeline filter (Artifacts tab)\n"
-    "  Esc       Leave input box back to table\n"
-    "  Enter     Inspect selected Artifact run or Skill\n\n"
+    "  1-5         Switch tabs (Control, Tests, Profiler, Artifacts, Dev & Refs)\n"
+    "  [ / ]       Previous / next tab\n"
+    "  Tab/Sh+Tab  Cycle panels within active tab (never stuck in header)\n"
+    "  b           Focus active tab's toolbar buttons\n"
+    "  h/l, <-/->  Move across toolbar buttons\n"
+    "  j/k, Up/Dn  Move table row or scroll focused log/preview\n"
+    "  /           Focus timeline filter (Artifacts tab)\n"
+    "  Esc         Return focus from input to table\n"
+    "  Enter       Activate button or inspect Artifact/Skill\n\n"
     "Actions\n"
-    "  r         Ready workspace (romarionette ready)\n"
-    "  s         Sync robot configs (romarionette sync)\n"
-    "  a         Static audit (romarionette audit)\n"
-    "  c         Coverage check (romarionette coverage)\n"
-    "  t         Dry-run test plan (romarionette test --dry-run)\n"
-    "  f         Sync refs (romarionette refs sync)\n"
-    "  g         Toggle Profiler auto-refresh\n"
-    "  Ctrl+R    Refresh active tab\n"
-    "  ?         Open/close this help overlay\n"
-    "  q         Quit cockpit"
+    "  r  Ready    s  Sync     a  Audit    d  Doctor   e  Soft E-Stop\n"
+    "  t  Dry-Run  c  Coverage m  --changed x Run All  n  Sample Now\n"
+    "  g  Auto-Ref f  RefsSync i  INDEX.md  ?  Help    q  Quit"
 )
 
 _CLIENT_HELP_TEXT = (
     "Navigation\n"
-    "  1-4       Switch tabs (Control, Endpoints, TS & Dist, Dev & Skills)\n"
-    "  [ / ]     Previous / next tab\n"
-    "  j / k     Move table row down / up\n"
-    "  Enter     Preview selected TS/Dist file or Skill\n\n"
+    "  1-4         Switch tabs (Control, Endpoints, TS & Dist, Dev & Skills)\n"
+    "  [ / ]       Previous / next tab\n"
+    "  Tab/Sh+Tab  Cycle panels within active tab\n"
+    "  b           Focus active tab's toolbar buttons\n"
+    "  h/l, <-/->  Move across toolbar buttons\n"
+    "  j/k, Up/Dn  Move table row or scroll preview\n"
+    "  Enter       Activate button or preview TS/Skill file\n\n"
     "Actions\n"
-    "  r         Ready client workspace\n"
-    "  s         Sync TypeScript bindings (romarionette sync)\n"
-    "  p         Probe all endpoint /health URLs\n"
-    "  Ctrl+R    Refresh active tab\n"
-    "  ?         Open/close this help overlay\n"
-    "  q         Quit cockpit"
+    "  r  Ready    s  Sync TS  d  Doctor   p  Probe /health\n"
+    "  Ctrl+R      Refresh active tab      ?  Help     q  Quit"
 )
 
 
@@ -196,7 +192,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             with Vertical(id="help-dialog"):
                 yield Static("Marionette Robot Cockpit — Controls & Keys", id="help-title")
                 yield Static(_ROBOT_HELP_TEXT)
-                yield Button("Close [Esc]", id="btn-close-help", variant="primary")
+                yield Button("Close [Esc]", id="btn-close-help", classes="cmd-btn")
 
         def on_button_pressed(self, event: Button.Pressed) -> None:
             if event.button.id == "btn-close-help":
@@ -210,11 +206,42 @@ def _build_robot_app(workspace_root: Path) -> Any:
         "dev_refs": "#dev-audit-table",
     }
 
+    _FOCUS_RING: dict[str, tuple[str, ...]] = {
+        "control": ("#btn-ready", "#control-table", "#control-log"),
+        "tests": ("#btn-test-dry", "#tests-table", "#tests-log"),
+        "profiler": ("#btn-prof-sample", "#profiler-table"),
+        "artifacts": (
+            "#artifacts-runs-table",
+            "#timeline-filter",
+            "#artifacts-timeline-table",
+            "#artifact-preview-scroll",
+        ),
+        "dev_refs": (
+            "#btn-refs-sync",
+            "#dev-audit-table",
+            "#dev-skills-table",
+            "#dev-preview-scroll",
+        ),
+    }
+    _TOOLBAR_BUTTONS: dict[str, tuple[str, ...]] = {
+        "control": (
+            "#btn-ready",
+            "#btn-sync",
+            "#btn-audit",
+            "#btn-doctor",
+            "#btn-estop",
+            "#btn-help",
+        ),
+        "tests": ("#btn-test-dry", "#btn-coverage", "#btn-test-changed", "#btn-test-all"),
+        "profiler": ("#btn-prof-sample", "#btn-prof-auto"),
+        "dev_refs": ("#btn-refs-sync", "#btn-show-index", "#btn-dev-refresh"),
+    }
+
     class MarionetteCockpitApp(App[None]):
-        """Snappy 5-tab Robot cockpit with lazy background workers and vim-style navigation."""
+        """Snappy 5-tab Robot cockpit with lazy background workers and 100% keyboard nav."""
 
         TITLE = "Marionette Robot Cockpit"
-        CSS = _COCKPIT_CSS
+        CSS = build_cockpit_css("robot")
         BINDINGS: ClassVar[list[Binding]] = [
             *(
                 Binding(str(index), f"select_tab('{tab.TAB_ID}')", tab.TAB_TITLE)
@@ -222,16 +249,30 @@ def _build_robot_app(workspace_root: Path) -> Any:
             ),
             Binding("[", "prev_tab", "Prev Tab", show=False),
             Binding("]", "next_tab", "Next Tab", show=False),
+            Binding("tab", "next_panel", "Next Panel", show=False, priority=True),
+            Binding("shift+tab", "prev_panel", "Prev Panel", show=False, priority=True),
+            Binding("b", "focus_toolbar", "Toolbar", show=False),
+            Binding("h", "toolbar_prev", "Btn Prev", show=False),
+            Binding("l", "toolbar_next", "Btn Next", show=False),
+            Binding("left", "toolbar_prev", "Btn Prev", show=False),
+            Binding("right", "toolbar_next", "Btn Next", show=False),
             Binding("j", "cursor_down", "Down", show=False),
             Binding("k", "cursor_up", "Up", show=False),
+            Binding("down", "toolbar_down", "Table", show=False),
             Binding("/", "focus_filter", "Filter", show=False),
             Binding("escape", "blur_input", "Back", show=False),
             Binding("r", "run_action('ready')", "Ready"),
             Binding("s", "run_action('sync')", "Sync"),
             Binding("a", "run_action('audit')", "Audit"),
+            Binding("d", "run_action('doctor')", "Doctor", show=False),
+            Binding("e", "run_action('estop')", "E-Stop", show=False),
             Binding("c", "run_action('coverage')", "Coverage"),
             Binding("t", "run_action('test_dry')", "Test"),
+            Binding("m", "run_action('test_changed')", "--changed", show=False),
+            Binding("x", "run_action('test_all')", "Run All", show=False),
+            Binding("n", "refresh_active", "Sample", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
+            Binding("i", "show_index", "INDEX", show=False),
             Binding("g", "toggle_auto_refresh", "Auto", show=False),
             Binding("ctrl+r", "refresh_active", "Refresh"),
             Binding("?", "toggle_help", "Help"),
@@ -258,12 +299,12 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[r] Ready", id="btn-ready", variant="primary")
-                        yield Button("[s] Sync", id="btn-sync", variant="success")
-                        yield Button("[a] Audit", id="btn-audit", variant="warning")
-                        yield Button("Doctor", id="btn-doctor")
-                        yield Button("Soft E-Stop", id="btn-estop", variant="error")
-                        yield Button("[?] Help", id="btn-help")
+                        yield Button("[r] Ready", id="btn-ready", classes="cmd-btn")
+                        yield Button("[s] Sync", id="btn-sync", classes="cmd-btn")
+                        yield Button("[a] Audit", id="btn-audit", classes="cmd-btn")
+                        yield Button("[d] Doctor", id="btn-doctor", classes="cmd-btn")
+                        yield Button("[e] E-Stop", id="btn-estop", classes="cmd-btn cmd-btn-danger")
+                        yield Button("[?] Help", id="btn-help", classes="cmd-btn")
                     yield Static("Doctor Checks", classes="panel-title")
                     yield DataTable(id="control-table", cursor_type="row")
                     yield Static("Action Output", classes="panel-title")
@@ -275,10 +316,10 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[t] Dry-Run", id="btn-test-dry", variant="primary")
-                        yield Button("[c] Coverage", id="btn-coverage")
-                        yield Button("Run --changed", id="btn-test-changed", variant="success")
-                        yield Button("Run All", id="btn-test-all", variant="warning")
+                        yield Button("[t] Dry-Run", id="btn-test-dry", classes="cmd-btn")
+                        yield Button("[c] Coverage", id="btn-coverage", classes="cmd-btn")
+                        yield Button("[m] --changed", id="btn-test-changed", classes="cmd-btn")
+                        yield Button("[x] Run All", id="btn-test-all", classes="cmd-btn")
                     yield Static("Contracts & Coverage", classes="panel-title")
                     yield DataTable(id="tests-table", cursor_type="row")
                     yield Static("Test Runner Output", classes="panel-title")
@@ -290,8 +331,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("Sample Now", id="btn-prof-sample", variant="primary")
-                        yield Button("[g] Auto-Refresh: OFF", id="btn-prof-auto")
+                        yield Button("[n] Sample Now", id="btn-prof-sample", classes="cmd-btn")
+                        yield Button("[g] Auto: OFF", id="btn-prof-auto", classes="cmd-btn")
                     yield Static("Budgets & Live Sparklines", classes="panel-title")
                     yield Static(
                         "Loading profiler snapshot...", id="profiler-spark", classes="spark-box"
@@ -312,24 +353,24 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     )
                     yield DataTable(id="artifacts-timeline-table", cursor_type="row")
                     yield Static("Perception / Summary", classes="panel-title")
-                    with VerticalScroll(classes="preview-box"):
+                    with VerticalScroll(id="artifact-preview-scroll", classes="preview-box"):
                         yield Static("Select a run to inspect summary.json.", id="artifact-preview")
 
                 with TabPane(dev_refs.TAB_TITLE, id=dev_refs.TAB_ID):
                     yield Static(
-                        "Audit violations, refs & skills  •  [f] Refs Sync  Enter Preview Skill",
+                        "Audit violations, refs & skills  •  [f] Refs Sync  [i] INDEX  Tab Panels",
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[f] Refs Sync", id="btn-refs-sync", variant="primary")
-                        yield Button("Show INDEX.md", id="btn-show-index")
-                        yield Button("Re-run Audit", id="btn-dev-refresh", variant="warning")
+                        yield Button("[f] Refs Sync", id="btn-refs-sync", classes="cmd-btn")
+                        yield Button("[i] INDEX.md", id="btn-show-index", classes="cmd-btn")
+                        yield Button("[Ctrl+R] Audit", id="btn-dev-refresh", classes="cmd-btn")
                     yield Static("Audit Violations", classes="panel-title")
                     yield DataTable(id="dev-audit-table", cursor_type="row")
                     yield Static("Skills", classes="panel-title")
                     yield DataTable(id="dev-skills-table", cursor_type="row")
                     yield Static("INDEX.md / Skill Preview", classes="panel-title")
-                    with VerticalScroll(classes="preview-box"):
+                    with VerticalScroll(id="dev-preview-scroll", classes="preview-box"):
                         yield Static("", id="dev-preview")
 
             with Horizontal(id="status-row"):
@@ -498,10 +539,64 @@ def _build_robot_app(workspace_root: Path) -> Any:
         def action_cursor_down(self) -> None:
             if isinstance(self.focused, DataTable):
                 self.focused.action_cursor_down()
+            elif isinstance(self.focused, Button):
+                self._focus_active_table(self._active_tab_id())
+            elif hasattr(self.focused, "scroll_down"):
+                self.focused.scroll_down(animate=False)
 
         def action_cursor_up(self) -> None:
             if isinstance(self.focused, DataTable):
                 self.focused.action_cursor_up()
+            elif hasattr(self.focused, "scroll_up"):
+                self.focused.scroll_up(animate=False)
+
+        def action_next_panel(self) -> None:
+            ring = _FOCUS_RING.get(self._active_tab_id(), ())
+            if not ring:
+                return
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                cur_id = ring[0]
+            idx = ring.index(cur_id) if cur_id in ring else -1
+            self.query_one(ring[(idx + 1) % len(ring)]).focus()
+
+        def action_prev_panel(self) -> None:
+            ring = _FOCUS_RING.get(self._active_tab_id(), ())
+            if not ring:
+                return
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                cur_id = ring[0]
+            idx = ring.index(cur_id) if cur_id in ring else 0
+            self.query_one(ring[(idx - 1) % len(ring)]).focus()
+
+        def action_focus_toolbar(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            if toolbar:
+                self.query_one(toolbar[0], Button).focus()
+
+        def action_toolbar_next(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                idx = toolbar.index(cur_id)
+                self.query_one(toolbar[(idx + 1) % len(toolbar)], Button).focus()
+
+        def action_toolbar_prev(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                idx = toolbar.index(cur_id)
+                self.query_one(toolbar[(idx - 1) % len(toolbar)], Button).focus()
+
+        def action_toolbar_down(self) -> None:
+            if isinstance(self.focused, Button):
+                self._focus_active_table(self._active_tab_id())
+
+        def action_show_index(self) -> None:
+            self.query_one("#dev-preview", Static).update(self._refs_index_text)
 
         def action_focus_filter(self) -> None:
             if self._active_tab_id() == "artifacts":
@@ -671,7 +766,7 @@ def _build_client_app(workspace_root: Path) -> Any:
         """Dedicated 4-tab cockpit for Marionette Client (PWA) workspaces."""
 
         TITLE = "Marionette Client Cockpit"
-        CSS = _COCKPIT_CSS
+        CSS = build_cockpit_css("client")
         BINDINGS: ClassVar[list[Binding]] = [
             *(
                 Binding(str(i), f"select_tab('{tid}')", title)
@@ -679,10 +774,19 @@ def _build_client_app(workspace_root: Path) -> Any:
             ),
             Binding("[", "prev_tab", "Prev Tab", show=False),
             Binding("]", "next_tab", "Next Tab", show=False),
+            Binding("tab", "next_panel", "Next Panel", show=False, priority=True),
+            Binding("shift+tab", "prev_panel", "Prev Panel", show=False, priority=True),
+            Binding("b", "focus_toolbar", "Toolbar", show=False),
+            Binding("h", "toolbar_prev", "Btn Prev", show=False),
+            Binding("l", "toolbar_next", "Btn Next", show=False),
+            Binding("left", "toolbar_prev", "Btn Prev", show=False),
+            Binding("right", "toolbar_next", "Btn Next", show=False),
             Binding("j", "cursor_down", "Down", show=False),
             Binding("k", "cursor_up", "Up", show=False),
+            Binding("down", "toolbar_down", "Table", show=False),
             Binding("r", "run_action('ready')", "Ready"),
             Binding("s", "run_action('sync')", "Sync TS"),
+            Binding("d", "run_action('doctor')", "Doctor", show=False),
             Binding("p", "probe_endpoints", "Probe"),
             Binding("ctrl+r", "refresh_active", "Refresh"),
             Binding("?", "toggle_help", "Help"),
@@ -704,10 +808,10 @@ def _build_client_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[r] Ready", id="btn-c-ready", variant="primary")
-                        yield Button("[s] Sync TS", id="btn-c-sync", variant="success")
-                        yield Button("Doctor", id="btn-c-doctor")
-                        yield Button("[?] Help", id="btn-c-help")
+                        yield Button("[r] Ready", id="btn-c-ready", classes="cmd-btn")
+                        yield Button("[s] Sync TS", id="btn-c-sync", classes="cmd-btn")
+                        yield Button("[d] Doctor", id="btn-c-doctor", classes="cmd-btn")
+                        yield Button("[?] Help", id="btn-c-help", classes="cmd-btn")
                     yield Static("Client Doctor Checks", classes="panel-title")
                     yield DataTable(id="c-control-table", cursor_type="row")
                     yield Static("Action Output", classes="panel-title")
@@ -719,7 +823,7 @@ def _build_client_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[p] Probe /health", id="btn-c-probe", variant="primary")
+                        yield Button("[p] Probe /health", id="btn-c-probe", classes="cmd-btn")
                     yield DataTable(id="c-endpoints-table", cursor_type="row")
 
                 with TabPane("TS & Dist", id="client_generated"):
@@ -811,10 +915,64 @@ def _build_client_app(workspace_root: Path) -> Any:
         def action_cursor_down(self) -> None:
             if isinstance(self.focused, DataTable):
                 self.focused.action_cursor_down()
+            elif isinstance(self.focused, Button):
+                self._focus_active_table(self._active_tab_id())
+            elif hasattr(self.focused, "scroll_down"):
+                self.focused.scroll_down(animate=False)
 
         def action_cursor_up(self) -> None:
             if isinstance(self.focused, DataTable):
                 self.focused.action_cursor_up()
+            elif hasattr(self.focused, "scroll_up"):
+                self.focused.scroll_up(animate=False)
+
+        def action_next_panel(self) -> None:
+            ring = _FOCUS_RING.get(self._active_tab_id(), ())
+            if not ring:
+                return
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                cur_id = ring[0]
+            idx = ring.index(cur_id) if cur_id in ring else -1
+            self.query_one(ring[(idx + 1) % len(ring)]).focus()
+
+        def action_prev_panel(self) -> None:
+            ring = _FOCUS_RING.get(self._active_tab_id(), ())
+            if not ring:
+                return
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                cur_id = ring[0]
+            idx = ring.index(cur_id) if cur_id in ring else 0
+            self.query_one(ring[(idx - 1) % len(ring)]).focus()
+
+        def action_focus_toolbar(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            if toolbar:
+                self.query_one(toolbar[0], Button).focus()
+
+        def action_toolbar_next(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                idx = toolbar.index(cur_id)
+                self.query_one(toolbar[(idx + 1) % len(toolbar)], Button).focus()
+
+        def action_toolbar_prev(self) -> None:
+            toolbar = _TOOLBAR_BUTTONS.get(self._active_tab_id(), ())
+            cur_id = f"#{self.focused.id}" if self.focused is not None and self.focused.id else ""
+            if cur_id in toolbar:
+                idx = toolbar.index(cur_id)
+                self.query_one(toolbar[(idx - 1) % len(toolbar)], Button).focus()
+
+        def action_toolbar_down(self) -> None:
+            if isinstance(self.focused, Button):
+                self._focus_active_table(self._active_tab_id())
+
+        def action_show_index(self) -> None:
+            self.query_one("#dev-preview", Static).update(self._refs_index_text)
 
         def action_toggle_help(self) -> None:
             self.push_screen(ClientHelpScreen())

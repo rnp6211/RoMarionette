@@ -74,3 +74,49 @@ def test_pilot_artifacts_timeline_filter_updates_table(tmp_path: Path) -> None:
             assert table.row_count == 1
 
     asyncio.run(_run())
+
+
+def test_pilot_robot_toolbar_keyboard_navigation_and_panel_cycling(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("b")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "btn-ready"
+
+            await pilot.press("l")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "btn-sync"
+
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "control-table"
+
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "control-log"
+
+    asyncio.run(_run())
+
+
+def test_pilot_help_modal_opens_and_closes_with_keyboard(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("?")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+    asyncio.run(_run())

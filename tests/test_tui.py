@@ -239,3 +239,14 @@ def test_dev_refs_snapshot_loads_index_skills_and_audit(tmp_path: Path) -> None:
     snap = dev_refs.load_dev_refs_snapshot(tmp_path, include_audit=True)
     assert "# Index" in snap.refs_index_text
     assert any(v.rule == "wall-clock/sleep" for v in snap.violations)
+
+
+def test_theme_uses_distinct_role_accents() -> None:
+    from romarionette.tui.theme import build_cockpit_css
+
+    robot_css = build_cockpit_css("robot")
+    client_css = build_cockpit_css("client")
+    assert "#38bdf8" in robot_css
+    assert "#a78bfa" in client_css
+    assert "cmd-btn" in robot_css
+    assert "cmd-btn-danger" in robot_css
