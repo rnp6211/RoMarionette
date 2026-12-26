@@ -477,3 +477,43 @@ def test_audit_workspace_includes_sdf_collisions_and_topic_drift(tmp_path: Path)
         ],
         key=lambda item: (str(item[0]), item[1], item[2]),
     )
+
+
+def test_audit_flags_non_best_effort_sensor_subscription(tmp_path: Path) -> None:
+    from romarionette.core.audit import audit_python_file
+    from romarionette.core.schema import MarionetteConfig, TargetConfig
+
+    cfg = MarionetteConfig(
+        version=1,
+        project="qos_demo",
+        target=TargetConfig(
+            profile="humble-fortress", ubuntu="22.04", ros_distro="humble", gazebo="fortress"
+        ),
+    )
+    bad = tmp_path / "bad_sub.py"
+    bad.write_text(
+        'self.create_subscription(Image, "/camera/image_raw", self.cb, 10)\n',
+        encoding="utf-8",
+    )
+    violations = audit_python_file(bad, cfg)
+    assert any(v.rule == "sensor-qos-best-effort" for v in violations)
+
+    good = tmp_path / "good_sub.py"
+    good.write_text(
+        'self.create_subscription(Image, "/camera/image_raw", self.cb, qos_profile_sensor_data)\n',
+        encoding="utf-8",
+    )
+    assert not any(v.rule == "sensor-qos-best-effort" for v in audit_python_file(good, cfg))
+
+
+def test_audit_idle_cpu_flags_breach() -> None:
+    from romarionette.core.audit import audit_idle_cpu
+    from romarionette.core.profiler import TelemetrySample
+
+    samples = [
+        TelemetrySample(sim_time=1.0, wall_time=1.0, stage="IDLE", node_cpu_pct={"vision": 22.5}),
+        TelemetrySample(sim_time=2.0, wall_time=2.0, stage="ACTIVE", node_cpu_pct={"vision": 85.0}),
+    ]
+    violations = audit_idle_cpu(samples, max_idle_cpu_pct=10.0)
+    assert len(violations) == 1
+    assert violations[0].rule == "idle-cpu-budget"

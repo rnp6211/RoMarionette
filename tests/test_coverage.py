@@ -34,6 +34,56 @@ def _make_config(subsystems: dict[str, SubsystemConfig]) -> MarionetteConfig:
     )
 
 
+def test_scan_covers_accepts_omitted_tier_and_wave_stage(tmp_path: Path) -> None:
+    test_file = tmp_path / "test_ssot.py"
+    test_file.write_text(
+        """@covers("vision", "occlusion_recovery", wave="readonly-parallel", stage="detect")
+def test_occlusion():
+    pass
+""",
+        encoding="utf-8",
+    )
+    entries = scan_covers_decorators(tmp_path)
+    assert len(entries) == 1
+    assert entries[0].subsystem == "vision"
+    assert entries[0].contract == "occlusion_recovery"
+    assert entries[0].tier is None
+    assert entries[0].wave == "readonly-parallel"
+    assert entries[0].stage == "detect"
+
+
+def test_verify_coverage_inherits_tier_from_manifest() -> None:
+    cfg = _make_config(
+        {
+            "vision": SubsystemConfig(
+                contracts=[ContractSpec(id="occlusion_recovery", required_tier=1)]
+            )
+        }
+    )
+    entries = [
+        CoverageEntry(
+            subsystem="vision",
+            contract="occlusion_recovery",
+            tier=None,
+            priority=None,
+            wave="readonly-parallel",
+            stage="detect",
+            file=Path("test_ssot.py"),
+            line=1,
+        )
+    ]
+    assert verify_coverage(cfg, entries) == []
+
+
+def test_no_pytest_collection_warnings_on_schema_and_orchestrator() -> None:
+    from romarionette.core.orchestrator import TestRunConfig, TestRunOutcome
+    from romarionette.core.schema import TestSuiteConfig
+
+    assert TestRunConfig.__test__ is False
+    assert TestRunOutcome.__test__ is False
+    assert TestSuiteConfig.__test__ is False
+
+
 def test_covers_returns_mark_with_normalized_priority() -> None:
     default_mark = covers("localization", "loc.odom", 1)
     assert isinstance(default_mark, pytest.MarkDecorator)
@@ -174,7 +224,7 @@ def test_scan_covers_decorators_handles_missing_or_empty_dir(tmp_path: Path) -> 
         '@covers("loc", "c1", True)\ndef test_bool_tier(): pass\n',
         '@covers("loc", "c1", "unknown_tier")\ndef test_bad_tier(): pass\n',
         '@covers(dynamic_var, "c1", 1)\ndef test_non_literal(): pass\n',
-        '@covers("loc", "c1")\ndef test_missing_tier(): pass\n',
+        '@covers("loc")\ndef test_missing_contract(): pass\n',
     ],
 )
 def test_scan_covers_decorators_rejects_invalid_decorators(tmp_path: Path, source: str) -> None:

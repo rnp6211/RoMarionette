@@ -16,8 +16,8 @@ _COVER_DECORATOR_NAMES: frozenset[tuple[str, ...]] = frozenset(
         ("pytest", "mark", "marionette_covers"),
     }
 )
-_PARAM_NAMES: tuple[str, ...] = ("subsystem", "contract", "tier", "priority")
-_REQUIRED_PARAMS: tuple[str, ...] = ("subsystem", "contract", "tier")
+_PARAM_NAMES: tuple[str, ...] = ("subsystem", "contract", "tier", "priority", "wave", "stage")
+_REQUIRED_PARAMS: tuple[str, ...] = ("subsystem", "contract")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,10 +26,12 @@ class CoverageEntry:
 
     subsystem: str
     contract: str
-    tier: int | str
-    priority: int
+    tier: int | str | None
+    priority: int | None
     file: Path
     line: int
+    wave: str | None = None
+    stage: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +107,10 @@ def _parse_covers_call(call: ast.Call, file_path: Path) -> CoverageEntry:
 
     subsystem = bound["subsystem"]
     contract = bound["contract"]
-    tier = bound["tier"]
+    tier = bound.get("tier")
     raw_priority = bound.get("priority", DEFAULT_PRIORITY)
+    wave = bound.get("wave")
+    stage = bound.get("stage")
 
     if not isinstance(subsystem, str):
         raise TypeError(
@@ -117,18 +121,26 @@ def _parse_covers_call(call: ast.Call, file_path: Path) -> CoverageEntry:
             f"Invalid contract {contract!r} at {file_path}:{call.lineno}: expected str."
         )
     # Exclude bool before checking TIER_ORDER because bool subclasses int (True == 1).
-    if isinstance(tier, bool) or not isinstance(tier, (int, str)) or tier not in TIER_ORDER:
+    if tier is not None and (
+        isinstance(tier, bool) or not isinstance(tier, (int, str)) or tier not in TIER_ORDER
+    ):
         raise ValueError(
             f"Invalid tier {tier!r} at {file_path}:{call.lineno}: "
             f"expected one of {list(TIER_ORDER)}."
         )
+    if wave is not None and not isinstance(wave, str):
+        raise TypeError(f"Invalid wave {wave!r} at {file_path}:{call.lineno}: expected str.")
+    if stage is not None and not isinstance(stage, str):
+        raise TypeError(f"Invalid stage {stage!r} at {file_path}:{call.lineno}: expected str.")
 
-    parsed_priority = parse_priority(raw_priority)
+    parsed_priority = None if raw_priority is None else parse_priority(raw_priority)
     return CoverageEntry(
         subsystem=subsystem,
         contract=contract,
         tier=tier,
         priority=parsed_priority,
+        wave=wave,
+        stage=stage,
         file=file_path,
         line=call.lineno,
     )
@@ -156,7 +168,7 @@ def scan_covers_decorators(tests_dir: Path) -> list[CoverageEntry]:
     return sorted(
         entries,
         key=lambda entry: (
-            entry.priority,
+            entry.priority if entry.priority is not None else DEFAULT_PRIORITY,
             entry.subsystem,
             entry.contract,
             str(entry.file),
@@ -187,10 +199,13 @@ def verify_coverage(config: MarionetteConfig, entries: list[CoverageEntry]) -> l
                 )
                 continue
 
-            min_found_order = min(TIER_ORDER[entry.tier] for entry in matching)
+            resolved_tiers = [
+                entry.tier if entry.tier is not None else spec.required_tier for entry in matching
+            ]
+            min_found_order = min(TIER_ORDER[tier] for tier in resolved_tiers)
             if min_found_order > TIER_ORDER[spec.required_tier]:
                 sorted_tiers = sorted(
-                    {entry.tier for entry in matching},
+                    set(resolved_tiers),
                     key=lambda tier: TIER_ORDER[tier],
                 )
                 gaps.append(

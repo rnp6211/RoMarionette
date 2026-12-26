@@ -13,7 +13,6 @@ from romarionette.core import (
     WAVE_ORDER,
     DoctorCheck,
     TestCaseSpec,
-    allocate_domain_id,
     audit_workspace,
     filter_by_tier,
     init_workspace,
@@ -27,6 +26,12 @@ from romarionette.core import (
     verify_coverage,
 )
 from romarionette.core.exporter import build_deploy_plan, write_export_bundle
+from romarionette.core.orchestrator import (
+    TestRunConfig,
+    compare_baseline_only,
+    format_trend_report,
+    run_test_session,
+)
 from romarionette.core.recorder import load_recorded_events
 from romarionette.core.reporter import harvest_anomalies
 from romarionette.tui import launch_tui
@@ -182,11 +187,14 @@ def audit(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
+    changed: Annotated[
+        bool, typer.Option("--changed", help="Audit only packages modified in git diff.")
+    ] = False,
 ) -> None:
     """Audit workspace contracts, dependencies, and harness configuration."""
     try:
         config = load_workspace_config(path / "marionette.yaml")
-        violations = audit_workspace(path, config)
+        violations = audit_workspace(path, config, changed_only=changed)
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -220,6 +228,39 @@ def test(
     stage: Annotated[
         str | None, typer.Option("--stage", help="Filter tests by stage name.")
     ] = None,
+    suite: Annotated[
+        str | None, typer.Option("--suite", help="Run only the named test suite.")
+    ] = None,
+    changed: Annotated[
+        bool, typer.Option("--changed", help="Run only suites impacted by git diff.")
+    ] = False,
+    attach: Annotated[
+        bool, typer.Option("--attach", help="Attach to an already running simulation.")
+    ] = False,
+    fail_fast: Annotated[
+        bool, typer.Option("--fail-fast", help="Stop on the first failing suite.")
+    ] = False,
+    retries: Annotated[
+        int, typer.Option("--retries", help="Number of retries for failed suites.")
+    ] = 0,
+    profile: Annotated[
+        str | None, typer.Option("--profile", help="Profiler mode (e.g. deep).")
+    ] = None,
+    baseline: Annotated[
+        Path | None, typer.Option("--baseline", help="Baseline JSON for regression comparison.")
+    ] = None,
+    save_baseline: Annotated[
+        Path | None, typer.Option("--save-baseline", help="Write metrics baseline JSON on pass.")
+    ] = None,
+    compare_only: Annotated[
+        bool, typer.Option("--compare-only", help="Compare --output against --baseline only.")
+    ] = False,
+    trend: Annotated[
+        bool, typer.Option("--trend", help="Print recent benchmark ledger trends and exit.")
+    ] = False,
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Artifact directory or summary JSON path.")
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print planned domain and waves without running.")
     ] = False,
@@ -230,7 +271,49 @@ def test(
         parsed_tier = _parse_cli_tier(tier)
         if stage is not None and not stage.strip():
             raise ValueError("Stage must be a non-empty string.")
-        domain_id = allocate_domain_id(config.project)
+        if trend:
+            typer.echo(format_trend_report(path))
+            return
+        if compare_only:
+            if baseline is None or output is None:
+                raise ValueError("--compare-only requires both --baseline and --output.")
+            regressions = compare_baseline_only(output, baseline)
+            if regressions:
+                for diff in regressions:
+                    typer.echo(
+                        f"[REGRESSION] {diff.test_name}.{diff.metric}: "
+                        f"{diff.baseline} -> {diff.candidate}"
+                    )
+                raise typer.Exit(code=3)
+            typer.echo("Baseline comparison passed: 0 regressions.")
+            return
+
+        run_cfg = TestRunConfig(
+            suite=suite,
+            tier=parsed_tier,
+            stage=stage,
+            changed=changed,
+            attach=attach,
+            fail_fast=fail_fast,
+            retries=retries,
+            profile=profile,
+            baseline_path=baseline,
+            save_baseline_path=save_baseline,
+            output_dir=output,
+            dry_run=dry_run,
+        )
+        outcome = run_test_session(path, config, run_cfg)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    mode = "Planned" if dry_run else "Executed"
+    typer.echo(
+        f"{mode} test run for {config.project} "
+        f"(ROS_DOMAIN_ID={outcome.domain_id}, tier={tier or 'all'}, stage={stage or 'all'}): "
+        f"{len(outcome.cases)} suite(s), exit={outcome.exit_code}"
+    )
+    if dry_run:
         cases = [
             TestCaseSpec(
                 id=f"{subsystem_name}.{contract.id}",
@@ -245,17 +328,12 @@ def test(
         if stage is not None:
             filtered = [case for case in filtered if case.stage == stage]
         scheduled = schedule_waves(filtered)
-    except (FileNotFoundError, ValueError) as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
-
-    mode = "Planned" if dry_run else "Executed"
-    typer.echo(
-        f"{mode} test run for {config.project} "
-        f"(ROS_DOMAIN_ID={domain_id}, tier={tier or 'all'}, stage={stage or 'all'}):"
-    )
-    for wave in WAVE_ORDER:
-        typer.echo(f"  {wave}: {len(scheduled[wave])} case(s)")
+        for wave in WAVE_ORDER:
+            typer.echo(f"  {wave}: {len(scheduled[wave])} case(s)")
+    if outcome.root_cause_card:
+        typer.echo(outcome.root_cause_card)
+    if outcome.exit_code != 0:
+        raise typer.Exit(code=outcome.exit_code)
 
 
 @app.command("coverage")
@@ -331,6 +409,10 @@ def agent(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print pairing QR code and exit without launching.")
     ] = False,
+    client_dist: Annotated[
+        Path | None,
+        typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
+    ] = None,
 ) -> None:
     """Run the Marionette target/companion agent."""
     try:
@@ -344,7 +426,10 @@ def agent(
         return
 
     try:
-        asgi_app = create_agent_app(path, profile=profile)
+        agent_kwargs: dict[str, object] = {"profile": profile}
+        if client_dist is not None:
+            agent_kwargs["client_dist_dir"] = client_dist
+        asgi_app = create_agent_app(path, **agent_kwargs)
         typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
         serve_agent(asgi_app, host=host, port=port)
     except RuntimeError as exc:
@@ -371,6 +456,10 @@ def mock_agent(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
+    client_dist: Annotated[
+        Path | None,
+        typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
+    ] = None,
 ) -> None:
     """Run a mocked Marionette agent for local verification."""
     if serve:
@@ -381,6 +470,7 @@ def mock_agent(
                 profile="mock",
                 deadman_timeout_s=deadman_ms / 1000.0,
                 bag_path=bag,
+                client_dist_dir=client_dist,
             )
             serve_agent(asgi_app, host=host, port=port)
         except (FileNotFoundError, RuntimeError, ValueError) as exc:

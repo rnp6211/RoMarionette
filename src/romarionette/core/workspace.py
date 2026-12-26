@@ -1,5 +1,6 @@
 """Workspace discovery, managed-block patching, initialization, and readiness checks."""
 
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Any
 from pydantic import ValidationError
 from ruamel.yaml import YAML, YAMLError
 
-from romarionette.core.codegen import sync_generated
+from romarionette.core.codegen import check_generated_freshness, sync_generated
 from romarionette.core.refs import get_target_profile, sync_refs
 from romarionette.core.schema import load_workspace_config
 from romarionette.core.skills import hydrate_core_skills, list_core_skills
@@ -316,6 +317,20 @@ def run_doctor(workspace_root: Path, *, profile: str = "sim") -> list[DoctorChec
                     detail=f"Valid marionette.yaml for project {config.project!r}.",
                 )
             )
+            generated_dir = workspace_root / ".marionette" / "generated"
+            if generated_dir.exists():
+                is_fresh = check_generated_freshness(config, workspace_root)
+                checks.append(
+                    DoctorCheck(
+                        name="generated-ssot-freshness",
+                        ok=is_fresh,
+                        detail=(
+                            "Generated SSoT files are up to date."
+                            if is_fresh
+                            else "Generated SSoT files are stale; run `romarionette sync`."
+                        ),
+                    )
+                )
 
     return checks
 
@@ -325,14 +340,19 @@ def ready_workspace(
     *,
     ci: bool = False,
     with_client: bool = False,
+    client_dist_source: Path | None = None,
 ) -> list[DoctorCheck]:
     """Hydrate workspace refs, skills, and generated ROS params, then run doctor checks."""
-    _ = with_client
     config = load_workspace_config(workspace_root / "marionette.yaml")
     if not ci:
         sync_refs(workspace_root, config.target.profile)
         hydrate_core_skills(workspace_root)
     sync_generated(config, workspace_root)
+    if with_client and client_dist_source is not None and client_dist_source.is_dir():
+        dest = workspace_root / ".marionette" / "client_dist"
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(client_dist_source, dest)
     return run_doctor(workspace_root)
 
 

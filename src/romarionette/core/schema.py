@@ -62,6 +62,8 @@ class SubsystemConfig(_StrictModel):
 class TestSuiteConfig(_StrictModel):
     """Configuration for a runnable test suite."""
 
+    __test__ = False
+
     runner: Literal["colcon", "command", "pytest"]
     packages: list[str] = Field(default_factory=list)
     cmd: str | None = None
