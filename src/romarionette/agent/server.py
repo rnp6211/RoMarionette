@@ -1,7 +1,5 @@
 """Optional FastAPI HTTP + WebSocket server and QR pairing helper for the on-robot agent."""
 
-from __future__ import annotations
-
 import io
 import time
 from pathlib import Path
@@ -168,6 +166,8 @@ def create_agent_app(
         try:
             while True:
                 incoming = await websocket.receive()
+                if incoming.get("type") == "websocket.disconnect":
+                    break
                 if incoming.get("text") is not None:
                     msg = decode_frame(incoming["text"])
                     resp = handler.handle_message(msg, now=time.monotonic())
