@@ -1,21 +1,151 @@
-"""Control tab view-model delegating to workspace doctor checks."""
+"""Control tab view-model delegating to workspace doctor and core actions."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.workspace import run_doctor
+from romarionette.core.audit import audit_workspace
+from romarionette.core.codegen import sync_generated
+from romarionette.core.workspace import DoctorCheck, ready_workspace, run_doctor
+from romarionette.tui.tabs._shared import load_optional_config
 
 TAB_ID = "control"
 TAB_TITLE = "Control"
 DEFAULT_CLI_COMMAND = "romarionette doctor"
 
 
+@dataclass(frozen=True, slots=True)
+class ActionResult:
+    """Structured result returned by a TUI action runner."""
+
+    ok: bool
+    cli_command: str
+    title: str
+    output: str
+
+
+@dataclass(frozen=True, slots=True)
+class ControlSnapshot:
+    """Structured workspace health snapshot for the Control tab."""
+
+    workspace: Path
+    project: str
+    target_profile: str
+    checks: list[DoctorCheck]
+
+
+def load_control_snapshot(workspace_root: Path) -> ControlSnapshot:
+    """Load workspace metadata and doctor checks."""
+    config, _error = load_optional_config(workspace_root)
+    project = config.project if config is not None else workspace_root.name
+    profile = config.target.profile if config is not None else "unconfigured"
+    checks = run_doctor(workspace_root)
+    return ControlSnapshot(
+        workspace=workspace_root,
+        project=project,
+        target_profile=profile,
+        checks=checks,
+    )
+
+
+def run_control_action(workspace_root: Path, action: str) -> ActionResult:
+    """Execute a Control tab action by delegating strictly to ``romarionette.core``."""
+    if action == "doctor":
+        checks = run_doctor(workspace_root)
+        ok = all(c.ok for c in checks)
+        lines = [f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks]
+        return ActionResult(
+            ok=ok,
+            cli_command="romarionette doctor",
+            title="Doctor Check",
+            output="\n".join(lines),
+        )
+    if action == "ready":
+        try:
+            checks = ready_workspace(workspace_root)
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette ready",
+                title="Ready",
+                output=f"Error: {exc}",
+            )
+        ok = all(c.ok for c in checks)
+        lines = [f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks]
+        return ActionResult(
+            ok=ok,
+            cli_command="romarionette ready",
+            title="Ready",
+            output="\n".join(lines),
+        )
+    if action == "sync":
+        config, error = load_optional_config(workspace_root)
+        if config is None:
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette sync",
+                title="Sync Generated",
+                output=f"Error: {error or 'Missing marionette.yaml'}",
+            )
+        try:
+            written = sync_generated(config, workspace_root)
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette sync",
+                title="Sync Generated",
+                output=f"Error: {exc}",
+            )
+        return ActionResult(
+            ok=True,
+            cli_command="romarionette sync",
+            title="Sync Generated",
+            output=f"Synced {len(written)} generated file(s).",
+        )
+    if action == "audit":
+        config, error = load_optional_config(workspace_root)
+        if config is None:
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette audit",
+                title="Audit",
+                output=f"Error: {error or 'Missing marionette.yaml'}",
+            )
+        violations = audit_workspace(workspace_root, config)
+        if not violations:
+            return ActionResult(
+                ok=True,
+                cli_command="romarionette audit",
+                title="Audit",
+                output="Audit passed: 0 violations.",
+            )
+        return ActionResult(
+            ok=False,
+            cli_command="romarionette audit",
+            title="Audit",
+            output="\n".join(v.format() for v in violations),
+        )
+    if action == "estop":
+        return ActionResult(
+            ok=True,
+            cli_command="romarionette agent --profile sim",
+            title="Soft E-Stop",
+            output="SOFT E-STOP requested (no live agent connected in local TUI session).",
+        )
+    return ActionResult(
+        ok=False,
+        cli_command="romarionette doctor",
+        title="Unknown Action",
+        output=f"Unknown control action: {action!r}",
+    )
+
+
 def build_summary(workspace_root: Path) -> str:
     """Render workspace health and readiness summary from ``run_doctor``."""
-    checks = run_doctor(workspace_root)
-    lines = [f"Workspace: {workspace_root}"]
-    for check in checks:
+    snapshot = load_control_snapshot(workspace_root)
+    lines = [f"Workspace: {snapshot.workspace}"]
+    for check in snapshot.checks:
         status = "OK" if check.ok else "FAIL"
         lines.append(f"[{status}] {check.name}: {check.detail}")
     return "\n".join(lines)
