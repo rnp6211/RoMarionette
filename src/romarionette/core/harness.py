@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import os
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from types import TracebackType
 from typing import Any, Protocol, runtime_checkable
@@ -126,6 +127,36 @@ class FakeSimBackend:
         _validate_non_empty_str(entity, "entity")
         self.poses[entity] = pose
         return True
+
+    def clear_topic_cache(self) -> None:
+        """Clear cached topic ages/messages in memory."""
+        self.topic_ages.clear()
+        if hasattr(self, "messages"):
+            self.messages.clear()
+
+    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
+        """Record the last commanded velocity tuple in memory."""
+        self.last_cmd_vel = (float(vx), float(vy), float(wz))
+        return True
+
+    def latest_message(self, topic: str) -> tuple[float, Any] | None:
+        """Return ``(stamp_sim_s, payload)`` for ``topic``, or ``None`` if unseen."""
+        msgs = getattr(self, "messages", {})
+        return msgs.get(topic)
+
+    def lifecycle_state(self, node: str) -> str | None:
+        """Return configured lifecycle state string for ``node``, or ``None``."""
+        states = getattr(self, "lifecycle_states", {})
+        return states.get(node)
+
+    def tf_available(self, parent: str, child: str) -> bool:
+        """Return whether the TF transform ``(parent, child)`` is marked available."""
+        tfs = getattr(self, "tfs", set())
+        return (parent, child) in tfs
+
+    def log_lines(self) -> list[str]:
+        """Return in-memory simulation log lines."""
+        return list(getattr(self, "logs", []))
 
 
 class MarionetteSimHelper:
@@ -286,6 +317,303 @@ class MarionetteSimHelper:
             "metrics": dict(self.metrics),
             "poses": poses,
         }
+
+    def zero_cmd_vel(self) -> bool:
+        """Publish zero velocity command if supported by the backend."""
+        fn = getattr(self._backend, "publish_cmd_vel", None)
+        if callable(fn):
+            return bool(fn(0.0, 0.0, 0.0))
+        return False
+
+    def reset_topic_cache(self) -> float:
+        """Clear cached topic messages on the backend and return current ``sim_time`` cutoff."""
+        fn = getattr(self._backend, "clear_topic_cache", None)
+        if callable(fn):
+            fn()
+        return self.sim_time()
+
+    @contextmanager
+    def isolation_scope(
+        self,
+        entity_poses: dict[str, Pose] | None = None,
+        *,
+        zero_vel: bool = True,
+    ) -> Iterator[float]:
+        """4-layer warm-sim reset context: zero vel -> pause -> teleport -> clear cache -> unpause."""
+        if zero_vel:
+            self.zero_cmd_vel()
+        self._backend.pause()
+        if entity_poses:
+            for entity, pose in entity_poses.items():
+                self._backend.set_entity_pose(entity, pose)
+        cutoff = self.reset_topic_cache()
+        self._backend.unpause()
+        try:
+            yield cutoff
+        finally:
+            if zero_vel:
+                self.zero_cmd_vel()
+            self.reset_topic_cache()
+            self._backend.unpause()
+
+    def wait_for_topic(self, topic: str, timeout_s: float) -> float:
+        """Wait in sim-time until ``topic`` has been seen on the backend."""
+        _validate_non_empty_str(topic, "topic")
+        timeout = _validate_non_negative_finite(timeout_s, "timeout_s")
+        target_t = self.sim_time() + timeout
+        self._spin_until(
+            target_t=target_t,
+            predicate=lambda: self._backend.topic_age_s(topic) is not None,
+            on_stall=lambda now: TimeoutError(f"Topic {topic!r} not seen at sim_time={now:.3f}."),
+        )
+        if self._backend.topic_age_s(topic) is None:
+            raise TimeoutError(f"Timed out waiting for topic {topic!r} after {timeout:.3f}s sim.")
+        return self.sim_time()
+
+    def wait_for_fresh_message(
+        self,
+        topic: str,
+        *,
+        after_sim_s: float,
+        timeout_s: float,
+    ) -> Any:
+        """Wait in sim-time until a message newer than ``after_sim_s`` arrives on ``topic``."""
+        _validate_non_empty_str(topic, "topic")
+        timeout = _validate_non_negative_finite(timeout_s, "timeout_s")
+        latest_fn = getattr(self._backend, "latest_message", None)
+        if not callable(latest_fn):
+            raise NotImplementedError("Backend does not support latest_message().")
+
+        def _is_fresh() -> bool:
+            item = latest_fn(topic)
+            return item is not None and float(item[0]) > after_sim_s
+
+        target_t = self.sim_time() + timeout
+        self._spin_until(
+            target_t=target_t,
+            predicate=_is_fresh,
+            on_stall=lambda now: TimeoutError(
+                f"No fresh message on {topic!r} > {after_sim_s:.3f}s at sim_time={now:.3f}."
+            ),
+        )
+        item = latest_fn(topic)
+        if item is None or float(item[0]) <= after_sim_s:
+            raise TimeoutError(f"Timed out waiting for fresh message on {topic!r}.")
+        return item[1]
+
+    def wait_for_ready(
+        self,
+        readiness: Any,
+        *,
+        abort_check: Callable[[], str | None] | None = None,
+    ) -> float:
+        """Wait in sim-time for configured readiness topics, TF frames, and optional abort check."""
+        timeout = _validate_non_negative_finite(
+            float(getattr(readiness, "sim_timeout_s", 20.0)), "sim_timeout_s"
+        )
+        topics = list(getattr(readiness, "topics", ()))
+        tf_frames = list(getattr(readiness, "tf_frames", ()))
+        tf_fn = getattr(self._backend, "tf_available", None)
+
+        def _ready() -> bool:
+            if abort_check is not None:
+                reason = abort_check()
+                if reason:
+                    raise RuntimeError(f"Readiness aborted: {reason}")
+            if any(self._backend.topic_age_s(topic) is None for topic in topics):
+                return False
+            if tf_frames and callable(tf_fn):
+                for pair in tf_frames:
+                    if not tf_fn(pair[0], pair[1]):
+                        return False
+            return True
+
+        target_t = self.sim_time() + timeout
+        self._spin_until(
+            target_t=target_t,
+            predicate=_ready,
+            on_stall=lambda now: TimeoutError(f"Readiness stalled at sim_time={now:.3f}."),
+        )
+        if not _ready():
+            raise TimeoutError(f"Readiness timed out after {timeout:.3f}s sim-time.")
+        return self.sim_time()
+
+    def assert_topic_hz(self, topic: str, min_hz: float, *, window_s: float = 2.0) -> float:
+        """Assert ``topic`` rate meets ``min_hz`` based on observed backend message rates."""
+        rates = getattr(self._backend, "topic_hz", {})
+        actual = float(rates.get(topic, 0.0))
+        self.metrics[f"{topic}.hz"] = actual
+        if actual < min_hz:
+            raise AssertionError(
+                f"Topic {topic!r} Hz {actual:.2f} < min_hz {min_hz:.2f} over {window_s:.1f}s."
+            )
+        return actual
+
+    def assert_latency_within(self, topic: str, max_ms: float) -> float:
+        """Assert latest age/latency on ``topic`` is within ``max_ms`` milliseconds."""
+        age_s = self._backend.topic_age_s(topic)
+        if age_s is None:
+            raise AssertionError(f"Topic {topic!r} has no observed messages.")
+        latency_ms = age_s * 1000.0
+        self.metrics[f"{topic}.latency_ms"] = latency_ms
+        if latency_ms > max_ms:
+            raise AssertionError(
+                f"Topic {topic!r} latency {latency_ms:.2f}ms > max_ms {max_ms:.2f}ms."
+            )
+        return latency_ms
+
+    def assert_lifecycle_active(self, node: str, *, timeout_s: float = 5.0) -> None:
+        """Assert managed lifecycle ``node`` reaches the ``active`` state within ``timeout_s``."""
+        fn = getattr(self._backend, "lifecycle_state", None)
+        if not callable(fn):
+            raise NotImplementedError("Backend does not support lifecycle_state().")
+        target_t = self.sim_time() + _validate_non_negative_finite(timeout_s, "timeout_s")
+        self._spin_until(
+            target_t=target_t,
+            predicate=lambda: fn(node) == "active",
+            on_stall=lambda now: TimeoutError(f"Lifecycle {node!r} stalled at {now:.3f}s."),
+        )
+        if fn(node) != "active":
+            raise AssertionError(f"Node {node!r} lifecycle state is {fn(node)!r}, expected active.")
+
+    def assert_pose_within(
+        self,
+        entity: str,
+        target: Pose,
+        *,
+        xy_tol: float,
+        yaw_tol: float | None = None,
+    ) -> Pose:
+        """Assert ``entity`` pose is within ``xy_tol`` (and optional ``yaw_tol``) of ``target``."""
+        pose = self._backend.pose(entity)
+        if pose is None:
+            raise AssertionError(f"Pose unavailable for entity {entity!r}.")
+        dist = math.hypot(pose.x - target.x, pose.y - target.y)
+        if dist > xy_tol:
+            raise AssertionError(f"{entity!r} XY error {dist:.4f}m > tol {xy_tol:.4f}m.")
+        if yaw_tol is not None:
+            dyaw = abs(math.atan2(math.sin(pose.yaw - target.yaw), math.cos(pose.yaw - target.yaw)))
+            if dyaw > yaw_tol:
+                raise AssertionError(f"{entity!r} yaw error {dyaw:.4f}rad > tol {yaw_tol:.4f}rad.")
+        return pose
+
+    def assert_no_drift(self, entity: str, *, duration_s: float, max_drift_m: float) -> float:
+        """Assert ``entity`` moves no more than ``max_drift_m`` over ``duration_s`` sim-time."""
+        start = self._backend.pose(entity)
+        if start is None:
+            raise AssertionError(f"Pose unavailable for entity {entity!r}.")
+        self.wait_sim(duration_s)
+        end = self._backend.pose(entity)
+        if end is None:
+            raise AssertionError(f"Pose unavailable for entity {entity!r} after wait.")
+        drift = math.hypot(end.x - start.x, end.y - start.y)
+        self.metrics[f"{entity}.drift_m"] = drift
+        if drift > max_drift_m:
+            raise AssertionError(f"{entity!r} drifted {drift:.4f}m > {max_drift_m:.4f}m.")
+        return drift
+
+    def assert_no_slip(
+        self, entity: str, expected_dist_m: float, *, max_slip_ratio: float
+    ) -> float:
+        """Assert distance delta on ``entity`` stays within ``max_slip_ratio`` of expected."""
+        actual = self.metrics.get(f"{entity}.distance_m", expected_dist_m)
+        if expected_dist_m <= 0.0:
+            raise ValueError("expected_dist_m must be > 0.")
+        slip_ratio = abs(expected_dist_m - actual) / expected_dist_m
+        self.metrics[f"{entity}.slip_ratio"] = slip_ratio
+        if slip_ratio > max_slip_ratio:
+            raise AssertionError(f"{entity!r} slip ratio {slip_ratio:.3f} > {max_slip_ratio:.3f}.")
+        return slip_ratio
+
+    def assert_moving(self, entity: str, *, duration_s: float, min_dist_m: float) -> float:
+        """Assert ``entity`` moves at least ``min_dist_m`` over ``duration_s`` sim-time."""
+        start = self._backend.pose(entity)
+        if start is None:
+            raise AssertionError(f"Pose unavailable for entity {entity!r}.")
+        self.wait_sim(duration_s)
+        end = self._backend.pose(entity)
+        if end is None:
+            raise AssertionError(f"Pose unavailable for entity {entity!r} after wait.")
+        dist = math.hypot(end.x - start.x, end.y - start.y)
+        self.metrics[f"{entity}.distance_m"] = dist
+        if dist < min_dist_m:
+            raise AssertionError(f"{entity!r} moved {dist:.4f}m < min_dist_m {min_dist_m:.4f}m.")
+        return dist
+
+    def assert_separation(self, entity_a: str, entity_b: str, *, min_dist_m: float) -> float:
+        """Assert Euclidean XY separation between two entities is at least ``min_dist_m``."""
+        pose_a = self._backend.pose(entity_a)
+        pose_b = self._backend.pose(entity_b)
+        if pose_a is None or pose_b is None:
+            raise AssertionError(f"Pose unavailable for {entity_a!r} or {entity_b!r}.")
+        dist = math.hypot(pose_a.x - pose_b.x, pose_a.y - pose_b.y)
+        if dist < min_dist_m:
+            raise AssertionError(
+                f"Separation between {entity_a!r} and {entity_b!r} is {dist:.4f}m < {min_dist_m:.4f}m."
+            )
+        return dist
+
+    def assert_holds_for(
+        self, predicate: Callable[[], bool], *, duration_s: float, message: str = ""
+    ) -> None:
+        """Assert ``predicate()`` remains ``True`` for the entire ``duration_s`` sim-time."""
+        end_t = self.sim_time() + _validate_non_negative_finite(duration_s, "duration_s")
+        dt = self._step_dt()
+        while True:
+            if not predicate():
+                raise AssertionError(
+                    message or f"Predicate failed at sim_time={self.sim_time():.3f}s."
+                )
+            if self.sim_time() >= end_t - _SIM_EPS:
+                return
+            self._backend.spin_once(min(dt, end_t - self.sim_time()))
+
+    def assert_rtf_above(self, min_rtf: float, *, samples: Sequence[float]) -> float:
+        """Assert the minimum real-time factor sample meets ``min_rtf``."""
+        if not samples:
+            raise ValueError("samples must not be empty.")
+        min_observed = min(float(v) for v in samples)
+        self.metrics["rtf_min"] = min_observed
+        if min_observed < min_rtf:
+            raise AssertionError(f"RTF {min_observed:.3f} < min_rtf {min_rtf:.3f}.")
+        return min_observed
+
+    def record_series_metrics(self, prefix: str, values: Sequence[float]) -> dict[str, float]:
+        """Compute and record ``min``, ``max``, ``mean``, and ``p95`` under ``prefix.*``."""
+        if not values:
+            raise ValueError("values must not be empty.")
+        ordered = sorted(float(v) for v in values)
+        n = len(ordered)
+        p95_idx = min(n - 1, max(0, math.ceil(0.95 * n) - 1))
+        stats = {
+            f"{prefix}.min": ordered[0],
+            f"{prefix}.max": ordered[-1],
+            f"{prefix}.mean": sum(ordered) / n,
+            f"{prefix}.p95": ordered[p95_idx],
+        }
+        self.metrics.update(stats)
+        return stats
+
+    def sim_log_text(self) -> str:
+        """Return joined simulation log text if supported by the backend."""
+        fn = getattr(self._backend, "log_lines", None)
+        if not callable(fn):
+            return ""
+        return "\n".join(fn())
+
+    def assert_log_absent(self, pattern: str) -> None:
+        """Assert substring ``pattern`` does not appear in simulation logs."""
+        text = self.sim_log_text()
+        if pattern in text:
+            raise AssertionError(f"Unexpected log pattern found: {pattern!r}")
+
+    def note_event(self, label: str, metadata: dict[str, object] | None = None) -> RecordedEvent:
+        """Create and return a ``/marionette/marker`` event tagged at current ``sim_time``."""
+        _validate_non_empty_str(label, "label")
+        payload: dict[str, object] = {"label": label}
+        if metadata is not None:
+            payload["metadata"] = dict(metadata)
+        return RecordedEvent(sim_time=self.sim_time(), topic=MARKER_TOPIC, payload=payload)
 
 
 class MarionetteBagHelper:

@@ -380,3 +380,69 @@ def test_attached_sim_session_never_signals_or_kills_external_processes(
 
     with pytest.raises(ValueError, match="domain_id"):
         AttachedSimSession(domain_id=-5)
+
+
+def test_isolation_scope_resets_and_restores_on_exception() -> None:
+    backend = FakeSimBackend(sim_t=1.0, poses={"bot": Pose(0.0, 0.0, 0.0, 0.0)})
+    backend.topic_ages["/odom"] = 0.2
+    helper = MarionetteSimHelper(backend)
+
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        helper.isolation_scope({"bot": Pose(2.0, 3.0, 0.0, 0.5)}) as cutoff,
+    ):
+        assert cutoff == pytest.approx(1.0)
+        assert backend.poses["bot"] == Pose(2.0, 3.0, 0.0, 0.5)
+        assert backend.topic_ages == {}
+        assert not backend.paused
+        raise RuntimeError("boom")
+
+    assert not backend.paused
+    assert backend.last_cmd_vel == (0.0, 0.0, 0.0)
+
+
+def test_wait_for_ready_and_fresh_message() -> None:
+    from romarionette.core.schema import ReadinessConfig
+
+    backend = FakeSimBackend(sim_t=0.0, dt=0.1)
+    backend.topic_ages["/odom"] = 0.0
+    backend.tfs = {("odom", "base_link")}
+    backend.messages = {"/odom": (0.5, {"x": 1.0})}
+    helper = MarionetteSimHelper(backend)
+
+    ready_cfg = ReadinessConfig(
+        topics=["/odom"], tf_frames=[["odom", "base_link"]], sim_timeout_s=2.0
+    )
+    assert helper.wait_for_ready(ready_cfg) >= 0.0
+    assert helper.wait_for_fresh_message("/odom", after_sim_s=0.1, timeout_s=1.0) == {"x": 1.0}
+    with pytest.raises(TimeoutError):
+        helper.wait_for_fresh_message("/odom", after_sim_s=0.9, timeout_s=0.5)
+
+
+def test_robotics_motion_and_log_assertions() -> None:
+    backend = FakeSimBackend(
+        sim_t=0.0,
+        dt=0.1,
+        poses={"a": Pose(0.0, 0.0, 0.0, 0.0), "b": Pose(2.0, 0.0, 0.0, 0.0)},
+        topic_ages={"/odom": 0.01},
+    )
+    backend.topic_hz = {"/odom": 20.0}
+    backend.lifecycle_states = {"planner": "active"}
+    backend.logs = ["INFO: started"]
+    helper = MarionetteSimHelper(backend)
+
+    assert helper.assert_topic_hz("/odom", 15.0) == pytest.approx(20.0)
+    assert helper.assert_latency_within("/odom", 50.0) == pytest.approx(10.0)
+    helper.assert_lifecycle_active("planner", timeout_s=0.5)
+    helper.assert_pose_within("a", Pose(0.0, 0.0, 0.0, 0.0), xy_tol=0.1, yaw_tol=0.1)
+    assert helper.assert_no_drift("a", duration_s=0.2, max_drift_m=0.05) == pytest.approx(0.0)
+    assert helper.assert_separation("a", "b", min_dist_m=1.5) == pytest.approx(2.0)
+    helper.assert_holds_for(lambda: True, duration_s=0.2)
+    assert helper.assert_rtf_above(0.5, samples=[0.8, 0.9, 1.0]) == pytest.approx(0.8)
+    stats = helper.record_series_metrics("lat", [1.0, 2.0, 3.0, 4.0])
+    assert stats["lat.mean"] == pytest.approx(2.5)
+    helper.assert_log_absent("FATAL")
+    with pytest.raises(AssertionError):
+        helper.assert_log_absent("INFO")
+    ev = helper.note_event("dock_reached", {"ok": True})
+    assert ev.topic == "/marionette/marker"
