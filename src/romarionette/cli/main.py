@@ -426,7 +426,10 @@ def agent(
         return
 
     try:
-        asgi_app = create_agent_app(path, profile=profile, client_dist_dir=client_dist)
+        agent_kwargs: dict[str, object] = {"profile": profile}
+        if client_dist is not None:
+            agent_kwargs["client_dist_dir"] = client_dist
+        asgi_app = create_agent_app(path, **agent_kwargs)
         typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
         serve_agent(asgi_app, host=host, port=port)
     except RuntimeError as exc:
