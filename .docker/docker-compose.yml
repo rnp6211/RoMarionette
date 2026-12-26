@@ -18,7 +18,7 @@ services:
     volumes:
       - ..:/workspace
       - uv_cache:/opt/uv_cache
-    command: ["sh", "-c", "uv sync --extra dev --extra agent && uv run pytest -m integration -v"]
+    command: ["sh", "-c", "uv sync --extra dev --extra agent --extra tui && uv run pytest -m integration -v && uv run pytest tests/test_tui_pilot.py -v"]
 
   mock-agent:
     profiles: ["e2e"]

@@ -131,3 +131,99 @@ def test_launch_tui_raises_clear_runtime_error_when_textual_missing(
 
     with pytest.raises(RuntimeError, match=r"romarionette\[tui\]"):
         launch_tui(tmp_path)
+
+
+def test_control_snapshot_and_actions(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    snap = control.load_control_snapshot(tmp_path)
+    assert snap.project == tmp_path.name
+    assert snap.target_profile == "humble-fortress"
+    assert any(c.name == "manifest_exists" and c.ok for c in snap.checks)
+
+    assert control.run_control_action(tmp_path, "sync").cli_command == "romarionette sync"
+    assert control.run_control_action(tmp_path, "audit").cli_command == "romarionette audit"
+    assert control.run_control_action(tmp_path, "doctor").cli_command == "romarionette doctor"
+    assert control.run_control_action(tmp_path, "estop").ok is True
+
+
+def test_control_actions_handle_missing_manifest_gracefully(tmp_path: Path) -> None:
+    assert control.run_control_action(tmp_path, "sync").ok is False
+    assert control.run_control_action(tmp_path, "audit").ok is False
+
+
+def test_tests_snapshot_computes_coverage_badges(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    (tmp_path / "marionette.yaml").write_text(
+        """version: 1
+project: cov_demo
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+subsystems:
+  vision:
+    contracts:
+      - id: detect_target
+        required_tier: 1
+      - id: occlusion_recovery
+        required_tier: 1
+""",
+        encoding="utf-8",
+    )
+    tdir = tmp_path / "tests"
+    tdir.mkdir()
+    (tdir / "test_v.py").write_text(
+        '@covers("vision", "detect_target", 1)\ndef test_d(): pass\n',
+        encoding="utf-8",
+    )
+    snap = tests.load_tests_snapshot(tmp_path)
+    status_by_id = {r.contract: r.coverage_status for r in snap.rows}
+    assert status_by_id["detect_target"] == "COVERED"
+    assert status_by_id["occlusion_recovery"] == "MISSING"
+    assert (
+        tests.run_tests_action(tmp_path, dry_run=True).cli_command == "romarionette test --dry-run"
+    )
+
+
+def test_profiler_snapshot_reads_budgets_and_sparklines(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    prof_dir = tmp_path / ".marionette" / "artifacts" / "run1" / "profiles"
+    prof_dir.mkdir(parents=True)
+    (prof_dir / "metrics.csv").write_text("rtf,rss_mb\n0.5,100\n0.9,120\n", encoding="utf-8")
+    snap = profiler.load_profiler_snapshot(tmp_path)
+    assert len(snap.rtf_sparkline) == 2
+    assert len(snap.rss_sparkline) == 2
+
+
+def test_artifacts_list_detail_and_timeline_filter(tmp_path: Path) -> None:
+    run_dir = tmp_path / ".marionette" / "artifacts" / "20260101_demo"
+    run_dir.mkdir(parents=True)
+    (run_dir / "summary.json").write_text('{"passed": false, "suite": "demo"}', encoding="utf-8")
+    (run_dir / "timeline.jsonl").write_text(
+        '{"sim_time": 1.0, "topic": "/marionette/marker", "payload": {"label": "start"}}\n'
+        '{"sim_time": 2.0, "topic": "/marionette/estop", "payload": {"reason": "manual"}}\n',
+        encoding="utf-8",
+    )
+    (run_dir / "failure_clip.jsonl").write_text("", encoding="utf-8")
+
+    runs = artifacts.list_artifact_runs(tmp_path)
+    assert len(runs) == 1
+    detail = artifacts.load_artifact_detail(run_dir)
+    assert detail.run.passed is False
+    assert len(artifacts.filter_timeline_events(detail.timeline, query="estop")) == 1
+    assert "failure_clip.jsonl" in detail.replay_command
+
+
+def test_dev_refs_snapshot_loads_index_skills_and_audit(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    refs_dir = tmp_path / ".marionette" / "refs"
+    refs_dir.mkdir(parents=True)
+    (refs_dir / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "bad.py").write_text("import time\ntime.sleep(1)\n", encoding="utf-8")
+
+    snap = dev_refs.load_dev_refs_snapshot(tmp_path, include_audit=True)
+    assert "# Index" in snap.refs_index_text
+    assert any(v.rule == "wall-clock/sleep" for v in snap.violations)
