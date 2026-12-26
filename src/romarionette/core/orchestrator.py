@@ -110,9 +110,14 @@ class TestRunConfig:
     __test__ = False
 
     suite: str | None = None
+    tier: int | str | None = None
+    stage: str | None = None
     changed: bool = False
+    attach: bool = False
     fail_fast: bool = False
     retries: int = 0
+    profile: str | None = None
+    compare_only: bool = False
     baseline_path: Path | None = None
     save_baseline_path: Path | None = None
     output_dir: Path | None = None
@@ -296,10 +301,44 @@ def run_test_session(
     )
 
 
+def compare_baseline_only(summary_path: Path, baseline_path: Path) -> list[MetricDiff]:
+    """Compare a candidate summary JSON against a saved baseline JSON without running tests."""
+    baseline_payload: dict[str, Any] = json.loads(baseline_path.read_text(encoding="utf-8"))
+    candidate_payload: dict[str, Any] = json.loads(summary_path.read_text(encoding="utf-8"))
+    diffs = BaselineDiff.compare(
+        baseline_payload.get("metrics", {}),
+        candidate_payload.get("metrics", {}),
+    )
+    return [d for d in diffs if d.status == "regressed"]
+
+
+def format_trend_report(workspace_root: Path, limit: int = 10) -> str:
+    """Format recent benchmark ledger entries as a concise text trend summary."""
+    ledger_path = workspace_root / ".marionette" / "benchmark_ledger.jsonl"
+    if not ledger_path.is_file():
+        return "No ledger entries recorded yet."
+    records: list[dict[str, Any]] = []
+    for raw_line in ledger_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if line:
+            records.append(json.loads(line))
+    if not records:
+        return "No ledger entries recorded yet."
+    lines: list[str] = []
+    for rec in records[-limit:]:
+        ts = rec.get("timestamp_utc", "unknown")
+        passed = "PASS" if rec.get("passed") else "FAIL"
+        commit = rec.get("git_commit", "unknown")
+        lines.append(f"[{ts}] {passed} commit={commit} cases={len(rec.get('cases', {}))}")
+    return "\n".join(lines)
+
+
 __all__ = [
     "CaseReport",
     "TestRunConfig",
     "TestRunOutcome",
+    "compare_baseline_only",
+    "format_trend_report",
     "parse_junit_xml",
     "render_junit_xml",
     "run_test_session",
