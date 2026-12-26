@@ -89,9 +89,25 @@ def load_recorded_events(path: Path) -> list[RecordedEvent]:
     return events
 
 
+def build_bag_play_command(
+    bag_path: Path,
+    *,
+    rate: float = 1.0,
+    clock: bool = True,
+) -> list[str]:
+    """Build a ``ros2 bag play`` command list for Tier 1 MCAP/rosbag2 replay."""
+    if rate <= 0.0:
+        raise ValueError(f"rate must be positive, got {rate!r}.")
+    cmd = ["ros2", "bag", "play", str(bag_path), "--rate", str(rate)]
+    if clock:
+        cmd.append("--clock")
+    return cmd
+
+
 __all__ = [
     "MARKER_TOPIC",
     "RecordedEvent",
     "RollingRingBuffer",
+    "build_bag_play_command",
     "load_recorded_events",
 ]

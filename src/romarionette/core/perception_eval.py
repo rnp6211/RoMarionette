@@ -147,3 +147,79 @@ def evaluate_detections(
             id_switches=id_switches,
         )
     return results
+
+
+@dataclass(frozen=True, slots=True)
+class CameraIntrinsics:
+    """Pinhole camera intrinsic parameters for 3D-to-2D ground-truth projection."""
+
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    width: int
+    height: int
+
+
+def project_3d_box_to_2d(
+    center_cam: tuple[float, float, float],
+    size_xyz: tuple[float, float, float],
+    intrinsics: CameraIntrinsics,
+    *,
+    cls: str = "object",
+) -> BoundingBox | None:
+    """Project an axis-aligned 3D box in camera coordinates into a clipped 2D ``BoundingBox``."""
+    x, y, z = center_cam
+    sx, sy, _sz = size_xyz
+    if z <= 0.0:
+        return None
+    u_min = (intrinsics.fx * (x - sx * 0.5) / z) + intrinsics.cx
+    u_max = (intrinsics.fx * (x + sx * 0.5) / z) + intrinsics.cx
+    v_min = (intrinsics.fy * (y - sy * 0.5) / z) + intrinsics.cy
+    v_max = (intrinsics.fy * (y + sy * 0.5) / z) + intrinsics.cy
+    x1 = max(0.0, min(float(intrinsics.width), u_min))
+    x2 = max(0.0, min(float(intrinsics.width), u_max))
+    y1 = max(0.0, min(float(intrinsics.height), v_min))
+    y2 = max(0.0, min(float(intrinsics.height), v_max))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, cls=cls)
+
+
+def render_annotated_snapshot_svg(
+    width: int,
+    height: int,
+    gt_boxes: list[BoundingBox],
+    pred_boxes: list[BoundingBox],
+    *,
+    sim_time: float,
+    title: str = "",
+) -> str:
+    """Render a lightweight pure-Python SVG snapshot comparing GT (green) vs pred (red) boxes."""
+    parts = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}">'
+        ),
+        f'<rect width="{width}" height="{height}" fill="#111827"/>',
+        (
+            f'<text x="8" y="18" fill="#f9fafb" font-size="12" font-family="monospace">'
+            f"sim_time={sim_time:.3f}s {title}</text>"
+        ),
+    ]
+    for box in gt_boxes:
+        w = max(0.0, box.x2 - box.x1)
+        h = max(0.0, box.y2 - box.y1)
+        parts.append(
+            f'<rect x="{box.x1:.1f}" y="{box.y1:.1f}" width="{w:.1f}" height="{h:.1f}" '
+            f'fill="none" stroke="#22c55e" stroke-width="2"/>'
+        )
+    for box in pred_boxes:
+        w = max(0.0, box.x2 - box.x1)
+        h = max(0.0, box.y2 - box.y1)
+        parts.append(
+            f'<rect x="{box.x1:.1f}" y="{box.y1:.1f}" width="{w:.1f}" height="{h:.1f}" '
+            f'fill="none" stroke="#ef4444" stroke-width="2"/>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
