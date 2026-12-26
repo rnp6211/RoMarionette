@@ -107,6 +107,8 @@ def parse_junit_xml(path: Path) -> list[CaseReport]:
 class TestRunConfig:
     """Options controlling an orchestrated Marionette test session."""
 
+    __test__ = False
+
     suite: str | None = None
     changed: bool = False
     fail_fast: bool = False
@@ -122,6 +124,8 @@ class TestRunConfig:
 @dataclass(frozen=True, slots=True)
 class TestRunOutcome:
     """Summary returned by ``run_test_session()``."""
+
+    __test__ = False
 
     exit_code: int
     domain_id: int
