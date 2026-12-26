@@ -1,0 +1,8 @@
+version: 1
+role: client
+contract_source: "../warehouse_fleet_sample/marionette.yaml"
+generated_ts_dir: "src/generated"
+dist_dir: "dist"
+default_endpoints:
+  sim: ["http://localhost:8081"]
+  field: ["http://rover-alpha.local:8081"]

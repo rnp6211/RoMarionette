@@ -1,0 +1,5 @@
+<package format="3">
+  <name>fleet_common</name>
+  <version>0.1.0</version>
+  <description>Shared pure-Python utilities for the warehouse fleet sample.</description>
+</package>

@@ -1,0 +1,4 @@
+{"sim_time": 0.0, "topic": "/clock", "payload": {"sec": 0}}
+{"sim_time": 0.1, "topic": "/vision/beacons", "payload": {"x": 1.2, "y": 0.4, "z": 0.5, "confidence": 0.92}}
+{"sim_time": 0.2, "topic": "/marionette/marker", "payload": {"label": "beacon_locked", "metadata": {"track_id": 1}}}
+{"sim_time": 0.3, "topic": "/vision/beacons", "payload": {"x": 1.25, "y": 0.42, "z": 0.5, "confidence": 0.95}}

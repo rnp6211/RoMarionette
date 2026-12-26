@@ -1,0 +1,100 @@
+version: 1
+project: warehouse_fleet_sample
+
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+
+simulation:
+  world_name: warehouse_arena
+  launch_cmd: "ros2 launch warehouse_sim warehouse_sim.launch.py headless:=true use_sim_time:=true"
+  headless_args: ["-s", "--headless-rendering"]
+  seed: 42
+
+readiness:
+  require_clock: true
+  topics: ["/odom", "/vision/beacons"]
+  tf_frames: [["odom", "base_link"]]
+  sim_timeout_s: 20.0
+
+subsystems:
+  vision:
+    packages: ["beacon_vision"]
+    inputs: ["/camera/image_raw"]
+    outputs: ["/vision/beacons"]
+    contracts:
+      - id: beacon_occlusion_merge
+        required_tier: 1
+        priority: P0
+        wave: readonly-parallel
+      - id: beacon_tracker_stability
+        required_tier: 1
+        priority: P1
+        wave: mutating-fast
+  control:
+    packages: ["dock_control"]
+    inputs: ["/odom", "/vision/beacons"]
+    outputs: ["/cmd_vel"]
+    contracts:
+      - id: approach_dock_zone
+        required_tier: 2
+        priority: P0
+        wave: mutating-fast
+      - id: hold_no_drift
+        required_tier: 2
+        priority: P1
+        wave: mutating-slow
+
+test_suites:
+  tier1_vision:
+    runner: pytest
+    packages: ["beacon_vision"]
+    priority: P0
+  tier2_control:
+    runner: pytest
+    packages: ["dock_control"]
+    priority: P1
+
+models:
+  beacon_detector:
+    path: "models/beacon_detector.onnx"
+    sha256: "4fd6bf20de1e54aad26ee8a6680421a176c0cbfa53dd5bfb4019a786f30cf037"
+    runtime: onnxruntime
+    input_size: [640, 640]
+    classes: {0: "beacon", 1: "parcel"}
+
+performance_budgets:
+  min_rtf: 0.4
+  max_rss_growth_mb_per_min: 15.0
+  max_idle_cpu_pct: 10.0
+
+audit:
+  forbidden_imports:
+    runtime: ["torch", "ultralytics", "matplotlib"]
+  forbid_sim_deps_in: ["shared", "robot_1", "robot_2"]
+  forbid_wall_timers: true
+  require_gated_debug_pubs: true
+
+robots:
+  rover_alpha:
+    board: jetson-orin-nano
+    arch: arm64
+    ros_base: ros-humble-ros-base
+    packages: ["beacon_vision"]
+    exclude: ["*_sim", "*_gazebo", "test_*"]
+    devices:
+      - {path: "/dev/ttyUSB0", symlink: "/dev/marionette_mcu", latency_ms: 1}
+    gpu: nvidia
+    agent_port: 8081
+  rover_beta:
+    board: raspberry-pi-5
+    arch: arm64
+    ros_base: ros-humble-ros-base
+    packages: ["dock_control"]
+    exclude: ["*_sim", "*_gazebo", "test_*"]
+    devices:
+      - {path: "/dev/ttyACM0", symlink: "/dev/marionette_mcu", latency_ms: 1}
+    gpu: none
+    agent_port: 8082
