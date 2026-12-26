@@ -189,7 +189,37 @@ class _PythonAuditVisitor(ast.NodeVisitor):
             self._check_wall_clock_call(node)
         if self.require_gated_debug_pubs:
             self._check_debug_publish_call(node)
+        self._check_sensor_subscription_qos(node)
         self.generic_visit(node)
+
+    def _check_sensor_subscription_qos(self, node: ast.Call) -> None:
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr != "create_subscription":
+            return
+        if len(node.args) < 4:
+            return
+        topic_node = node.args[1]
+        if not isinstance(topic_node, ast.Constant) or not isinstance(topic_node.value, str):
+            return
+        topic = topic_node.value
+        sensor_prefixes = ("/camera", "/image", "/scan", "/imu", "/points")
+        if not topic.startswith(sensor_prefixes):
+            return
+        qos_source = ast.unparse(node.args[3])
+        if (
+            "BEST_EFFORT" in qos_source
+            or "qos_profile_sensor_data" in qos_source
+            or "sensor_data" in qos_source.lower()
+        ):
+            return
+        self._add(
+            node.lineno,
+            "sensor-qos-best-effort",
+            (
+                f"High-rate sensor subscription '{topic}' should use BEST_EFFORT QoS "
+                "(e.g. qos_profile_sensor_data)."
+            ),
+        )
 
     def _check_debug_publish_call(self, node: ast.Call) -> None:
         func = node.func
@@ -467,11 +497,40 @@ def audit_topic_drift(workspace_root: Path, config: MarionetteConfig) -> list[Au
     return violations
 
 
+def audit_idle_cpu(
+    samples: list[object],
+    max_idle_cpu_pct: float = 10.0,
+) -> list[AuditViolation]:
+    """Flag telemetry samples where a node exceeds ``max_idle_cpu_pct`` during IDLE stage."""
+    violations: list[AuditViolation] = []
+    for sample in samples:
+        stage = getattr(sample, "stage", "")
+        if str(stage).upper() != "IDLE":
+            continue
+        sim_time = getattr(sample, "sim_time", 0.0)
+        node_cpu_pct = getattr(sample, "node_cpu_pct", {}) or {}
+        for node_name, cpu_pct in node_cpu_pct.items():
+            if float(cpu_pct) > max_idle_cpu_pct:
+                violations.append(
+                    AuditViolation(
+                        file=Path(f"node:{node_name}"),
+                        line=0,
+                        rule="idle-cpu-budget",
+                        message=(
+                            f"Node '{node_name}' used {cpu_pct:.1f}% CPU during IDLE "
+                            f"at sim_time={sim_time} (limit {max_idle_cpu_pct:.1f}%)."
+                        ),
+                    )
+                )
+    return violations
+
+
 def audit_workspace(
     workspace_root: Path,
     config: MarionetteConfig,
     *,
     paths: list[Path] | None = None,
+    changed_only: bool = False,
 ) -> list[AuditViolation]:
     """Audit workspace files, package boundaries, SDF collisions, and topic drift."""
     violations: list[AuditViolation] = []
@@ -486,6 +545,15 @@ def audit_workspace(
             )
             if candidate.suffix == ".py" and candidate.is_file():
                 python_files.append(candidate)
+    elif changed_only:
+        from romarionette.core.runner import detect_changed_packages
+
+        changed_pkgs = set(detect_changed_packages(workspace_root))
+        python_files = [
+            py_file
+            for py_file in _iter_workspace_python_files(workspace_root / "src")
+            if any(part in changed_pkgs for part in py_file.parts)
+        ]
     else:
         python_files = _iter_workspace_python_files(workspace_root / "src")
         violations.extend(audit_package_boundaries(workspace_root, config))
@@ -501,6 +569,7 @@ def audit_workspace(
 
 __all__ = [
     "AuditViolation",
+    "audit_idle_cpu",
     "audit_package_boundaries",
     "audit_python_file",
     "audit_sdf_collisions",

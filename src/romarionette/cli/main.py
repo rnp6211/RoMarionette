@@ -188,11 +188,14 @@ def audit(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
+    changed: Annotated[
+        bool, typer.Option("--changed", help="Audit only packages modified in git diff.")
+    ] = False,
 ) -> None:
     """Audit workspace contracts, dependencies, and harness configuration."""
     try:
         config = load_workspace_config(path / "marionette.yaml")
-        violations = audit_workspace(path, config)
+        violations = audit_workspace(path, config, changed_only=changed)
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

@@ -282,3 +282,43 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
     (ws / "marionette.yaml").write_text(": [unclosed\n", encoding="utf-8")
     malformed_map = {c.name: c for c in run_doctor(ws)}
     assert malformed_map["manifest_valid"].ok is False
+
+
+def test_doctor_flags_stale_generated_files(tmp_path: Path) -> None:
+    from romarionette.core.codegen import sync_generated
+    from romarionette.core.schema import load_workspace_config
+    from romarionette.core.workspace import init_workspace, run_doctor
+
+    manifest = init_workspace(tmp_path)
+    cfg = load_workspace_config(manifest)
+    sync_generated(cfg, tmp_path)
+    assert all(
+        c.ok for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness"
+    )
+
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(tmp_path.name, "renamed_project"),
+        encoding="utf-8",
+    )
+    freshness = [
+        c for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness"
+    ]
+    assert len(freshness) == 1
+    assert freshness[0].ok is False
+
+
+def test_ready_with_client_hydrates_client_dist(tmp_path: Path) -> None:
+    from romarionette.core.workspace import init_workspace, ready_workspace
+
+    init_workspace(tmp_path)
+    client_dist = tmp_path / "client_build"
+    client_dist.mkdir()
+    (client_dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+
+    ready_workspace(
+        tmp_path,
+        ci=True,
+        with_client=True,
+        client_dist_source=client_dist,
+    )
+    assert (tmp_path / ".marionette" / "client_dist" / "index.html").is_file()
