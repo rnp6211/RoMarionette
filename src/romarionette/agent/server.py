@@ -1,5 +1,6 @@
 """Optional FastAPI HTTP + WebSocket server and QR pairing helper for the on-robot agent."""
 
+import asyncio
 import io
 import time
 from pathlib import Path
@@ -163,6 +164,18 @@ def create_agent_app(
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         handler.active_subscribers += 1
+        push_task: asyncio.Task[None] | None = None
+
+        async def _telemetry_loop(hz: float) -> None:
+            interval = 1.0 / max(0.5, min(hz, 60.0))
+            try:
+                while True:
+                    payload = {"type": "telemetry", **handler.telemetry(time.monotonic())}
+                    await websocket.send_text(str(encode_frame(payload, binary=False)))
+                    await asyncio.sleep(interval)
+            except (asyncio.CancelledError, WebSocketDisconnect):
+                return
+
         try:
             while True:
                 incoming = await websocket.receive()
@@ -170,7 +183,20 @@ def create_agent_app(
                     break
                 if incoming.get("text") is not None:
                     msg = decode_frame(incoming["text"])
-                    resp = handler.handle_message(msg, now=time.monotonic())
+                    msg_type = msg.get("type")
+                    if msg_type == "subscribe_telemetry":
+                        if push_task is not None:
+                            push_task.cancel()
+                        hz = float(msg.get("hz", 10.0))
+                        push_task = asyncio.create_task(_telemetry_loop(hz))
+                        resp = {"ok": True, "type": "subscribed", "hz": hz}
+                    elif msg_type == "unsubscribe_telemetry":
+                        if push_task is not None:
+                            push_task.cancel()
+                            push_task = None
+                        resp = {"ok": True, "type": "unsubscribed"}
+                    else:
+                        resp = handler.handle_message(msg, now=time.monotonic())
                     await websocket.send_text(str(encode_frame(resp, binary=False)))
                 elif incoming.get("bytes") is not None:
                     msg = decode_frame(incoming["bytes"])
@@ -181,6 +207,12 @@ def create_agent_app(
         except WebSocketDisconnect:
             pass
         finally:
+            if push_task is not None:
+                push_task.cancel()
+                try:
+                    await push_task
+                except asyncio.CancelledError:
+                    pass
             handler.active_subscribers = max(0, handler.active_subscribers - 1)
 
     static_dir = client_dist_dir or (workspace_root / ".marionette" / "client_dist")
