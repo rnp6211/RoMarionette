@@ -28,7 +28,10 @@ class WarehouseSimBackend(FakeSimBackend):
         super().__init__(
             sim_t=0.0,
             dt=0.1,
-            poses={"rover_beta": Pose(0.0, 0.0, 0.0, 0.0)},
+            poses={
+                "rover_alpha": Pose(0.0, 1.0, 0.15, 0.0),
+                "rover_beta": Pose(0.0, 0.0, 0.15, 0.0),
+            },
             topic_ages={"/odom": 0.0, "/vision/beacons": 0.0},
         )
         self.topic_hz = {"/odom": 20.0, "/vision/beacons": 15.0}

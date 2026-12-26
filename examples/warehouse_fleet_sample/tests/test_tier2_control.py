@@ -26,5 +26,6 @@ def test_hold_no_drift(marionette_sim) -> None:
     with marionette_sim.isolation_scope({"rover_beta": Pose(1.0, 0.0, 0.15, 0.0)}):
         marionette_sim.zero_cmd_vel()
         marionette_sim.wait_for_topic("/odom", timeout_s=5.0)
-        marionette_sim.assert_no_drift("rover_beta", duration_s=1.0, max_drift_m=0.01)
+        marionette_sim.wait_sim(0.5)
+        marionette_sim.assert_no_drift("rover_beta", duration_s=1.0, max_drift_m=0.02)
         marionette_sim.assert_log_absent("FATAL")

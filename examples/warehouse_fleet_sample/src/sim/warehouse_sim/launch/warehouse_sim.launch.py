@@ -24,10 +24,18 @@ def generate_launch_description() -> LaunchDescription:
         arguments=[
             "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
             "/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
+            "/rover_alpha/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/world/warehouse_arena/control@ros_gz_interfaces/srv/ControlWorld",
             "/world/warehouse_arena/set_pose@ros_gz_interfaces/srv/SetEntityPose",
         ],
+        output="screen",
+    )
+
+    vision = Node(
+        package="beacon_vision",
+        executable="beacon_vision_node",
+        parameters=[{"use_sim_time": True}],
         output="screen",
     )
 
@@ -38,4 +46,4 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
-    return LaunchDescription([gazebo, bridge, controller])
+    return LaunchDescription([gazebo, bridge, vision, controller])

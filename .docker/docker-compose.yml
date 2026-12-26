@@ -70,7 +70,7 @@ services:
       [
         "bash",
         "-c",
-        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e .; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ros2 launch warehouse_sim warehouse_sim.launch.py & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -p romarionette.pytest_plugin.plugin -o addopts='' tests/integration/test_docker_ros_parity.py examples/warehouse_fleet_sample/tests/test_tier2_control.py --marionette-backend=ros2 -v",
+        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e .; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ros2 launch warehouse_sim warehouse_sim.launch.py & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -p romarionette.pytest_plugin.plugin -o addopts='' tests/integration/test_docker_ros_parity.py examples/warehouse_fleet_sample/tests/test_tier2_control.py examples/warehouse_fleet_sample/tests/test_tier3_mission.py --marionette-backend=ros2 -v",
       ]
 
 volumes:

@@ -9,6 +9,14 @@ from typing import Any
 from romarionette.core.schema import MarionetteConfig
 from romarionette.core.sim_bridge import Pose, SimBridgeClient
 
+_NODE_SEQ = 0
+
+
+def _next_node_seq() -> int:
+    global _NODE_SEQ
+    _NODE_SEQ += 1
+    return _NODE_SEQ
+
 
 class Ros2SimBackend:
     """``SimBackend`` backed by live ROS 2 topics (``rclpy`` imported lazily)."""
@@ -19,10 +27,11 @@ class Ros2SimBackend:
         *,
         domain_id: int | None = None,
         bridge: SimBridgeClient | None = None,
+        sync_clock_timeout_s: float = 5.0,
     ) -> None:
         try:
             import rclpy
-            from geometry_msgs.msg import Twist
+            from geometry_msgs.msg import PointStamped, Twist
             from nav_msgs.msg import Odometry
             from rclpy.node import Node
             from rclpy.qos import qos_profile_sensor_data
@@ -41,7 +50,7 @@ class Ros2SimBackend:
             rclpy.init()
 
         self._rclpy = rclpy
-        self._node = Node(f"marionette_backend_{os.getpid()}")
+        self._node = Node(f"marionette_backend_{os.getpid()}_{_next_node_seq()}")
         self._bridge = bridge or SimBridgeClient(
             config.simulation.world_name,
             ros_distro=config.target.ros_distro,
@@ -57,23 +66,59 @@ class Ros2SimBackend:
         self._twist_cls = Twist
         self._node.create_subscription(Clock, "/clock", self._on_clock, qos_profile_sensor_data)
         self._node.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
+        self._node.create_subscription(
+            Odometry,
+            "/rover_alpha/odom",
+            self._on_alpha_odom,
+            qos_profile_sensor_data,
+        )
+        self._node.create_subscription(
+            PointStamped,
+            "/vision/beacons",
+            self._on_beacon,
+            qos_profile_sensor_data,
+        )
         self._cmd_vel_pub = self._node.create_publisher(Twist, "/cmd_vel", 10)
         self._messages: dict[str, tuple[float, Any]] = {}
         self.topic_hz: dict[str, float] = {}
         self._robot_entity = "rover_beta"
         self._readiness_topics = tuple(config.readiness.topics)
+        if sync_clock_timeout_s > 0.0:
+            self.sync_clock(wall_timeout_s=sync_clock_timeout_s)
 
-    def _on_odom(self, msg: Any) -> None:
+    def sync_clock(self, wall_timeout_s: float = 5.0) -> bool:
+        """Pump ``rclpy.spin_once`` until at least one ``/clock`` sample arrives."""
+        deadline = time.monotonic() + max(0.0, wall_timeout_s)
+        while self._counts.get("/clock", 0) == 0 and time.monotonic() < deadline:
+            self._rclpy.spin_once(self._node, timeout_sec=0.05)
+        self._epoch_sim_t = self._sim_t
+        return self._counts.get("/clock", 0) > 0
+
+    def _record_odom(self, entity: str, topic: str, msg: Any) -> None:
         pos = msg.pose.pose.position
         ori = msg.pose.pose.orientation
         pose = Pose(x=float(pos.x), y=float(pos.y), z=float(pos.z), yaw=self._yaw_from_quat(ori))
-        self._poses[self._robot_entity] = pose
-        prev = self._last_rx.get("/odom")
-        self._last_rx["/odom"] = self._sim_t
-        self._counts["/odom"] = self._counts.get("/odom", 0) + 1
-        self._messages["/odom"] = (self._sim_t, pose)
+        self._poses[entity] = pose
+        prev = self._last_rx.get(topic)
+        self._last_rx[topic] = self._sim_t
+        self._counts[topic] = self._counts.get(topic, 0) + 1
+        self._messages[topic] = (self._sim_t, pose)
         if prev is not None and self._sim_t > prev:
-            self.topic_hz["/odom"] = 1.0 / (self._sim_t - prev)
+            self.topic_hz[topic] = 1.0 / (self._sim_t - prev)
+
+    def _on_odom(self, msg: Any) -> None:
+        self._record_odom(self._robot_entity, "/odom", msg)
+
+    def _on_alpha_odom(self, msg: Any) -> None:
+        self._record_odom("rover_alpha", "/rover_alpha/odom", msg)
+
+    def _on_beacon(self, msg: Any) -> None:
+        prev = self._last_rx.get("/vision/beacons")
+        self._last_rx["/vision/beacons"] = self._sim_t
+        self._counts["/vision/beacons"] = self._counts.get("/vision/beacons", 0) + 1
+        self._messages["/vision/beacons"] = (self._sim_t, msg.point)
+        if prev is not None and self._sim_t > prev:
+            self.topic_hz["/vision/beacons"] = 1.0 / (self._sim_t - prev)
 
     def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
         twist = self._twist_cls()
@@ -131,10 +176,13 @@ class Ros2SimBackend:
         if topics is None:
             self._last_rx.clear()
             self._counts.clear()
+            self._poses.clear()
+            self._messages.clear()
             return
         for topic in topics:
             self._last_rx.pop(topic, None)
             self._counts.pop(topic, None)
+            self._messages.pop(topic, None)
 
     def pose(self, entity: str) -> Pose | None:
         return self._poses.get(entity)

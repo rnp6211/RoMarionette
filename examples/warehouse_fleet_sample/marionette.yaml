@@ -46,6 +46,15 @@ subsystems:
         required_tier: 2
         priority: P1
         wave: mutating-slow
+  mission:
+    packages: ["beacon_vision", "dock_control"]
+    inputs: ["/odom", "/rover_alpha/odom", "/vision/beacons"]
+    outputs: ["/cmd_vel"]
+    contracts:
+      - id: full_docking_mission
+        required_tier: 3
+        priority: P2
+        wave: mutating-slow
 
 test_suites:
   unit:
@@ -60,6 +69,10 @@ test_suites:
     runner: pytest
     packages: ["tests/test_tier2_control.py"]
     priority: P1
+  tier3_mission:
+    runner: pytest
+    packages: ["tests/test_tier3_mission.py"]
+    priority: P2
 
 models:
   beacon_detector:
