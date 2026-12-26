@@ -1,0 +1,302 @@
+"""End-to-end test session orchestrator: execution, artifacts, baselines, and ledger."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree as ET
+
+from romarionette.core.ledger import BaselineDiff, BenchmarkLedger, MetricDiff
+from romarionette.core.profiler import BudgetBreach
+from romarionette.core.reporter import RunSummary, format_root_cause_card, write_artifact_bundle
+from romarionette.core.runner import (
+    allocate_domain_id,
+    detect_changed_packages,
+    execute_test_suite,
+)
+from romarionette.core.schema import MarionetteConfig
+
+
+@dataclass(frozen=True, slots=True)
+class CaseReport:
+    """Structured result for a single executed test suite or test case."""
+
+    full_name: str
+    suite: str
+    status: str  # "passed" | "failed" | "error" | "skipped"
+    sim_time_s: float = 0.0
+    wall_time_s: float = 0.0
+    attempts: int = 1
+    flaky: bool = False
+    message: str = ""
+    metrics: dict[str, float] = field(default_factory=dict)
+
+
+def render_junit_xml(suite_name: str, cases: Sequence[CaseReport]) -> str:
+    """Render JUnit XML for CI systems using stdlib ElementTree."""
+    failures = sum(1 for c in cases if c.status == "failed")
+    errors = sum(1 for c in cases if c.status == "error")
+    total_time = sum(c.wall_time_s for c in cases)
+    root = ET.Element(
+        "testsuite",
+        name=suite_name,
+        tests=str(len(cases)),
+        failures=str(failures),
+        errors=str(errors),
+        time=f"{total_time:.3f}",
+    )
+    for case in cases:
+        tc = ET.SubElement(
+            root,
+            "testcase",
+            classname=case.suite,
+            name=case.full_name,
+            time=f"{case.wall_time_s:.3f}",
+        )
+        if case.status in {"failed", "error"}:
+            node = ET.SubElement(tc, "failure" if case.status == "failed" else "error")
+            node.set("message", case.message or case.status)
+            node.text = case.message or case.status
+        elif case.status == "skipped":
+            ET.SubElement(tc, "skipped")
+    return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
+
+
+def parse_junit_xml(path: Path) -> list[CaseReport]:
+    """Parse a JUnit XML file into ``CaseReport`` entries."""
+    tree = ET.parse(path)
+    root = tree.getroot()
+    cases: list[CaseReport] = []
+    for tc in root.iter("testcase"):
+        suite = tc.attrib.get("classname", "default")
+        name = tc.attrib.get("name", "unknown")
+        wall_time = float(tc.attrib.get("time", "0") or 0.0)
+        failure = tc.find("failure")
+        error = tc.find("error")
+        skipped = tc.find("skipped")
+        if failure is not None:
+            status = "failed"
+            message = failure.attrib.get("message") or (failure.text or "")
+        elif error is not None:
+            status = "error"
+            message = error.attrib.get("message") or (error.text or "")
+        elif skipped is not None:
+            status = "skipped"
+            message = skipped.attrib.get("message") or ""
+        else:
+            status = "passed"
+            message = ""
+        cases.append(
+            CaseReport(
+                full_name=name,
+                suite=suite,
+                status=status,
+                wall_time_s=wall_time,
+                message=message,
+            )
+        )
+    return cases
+
+
+@dataclass(frozen=True, slots=True)
+class TestRunConfig:
+    """Options controlling an orchestrated Marionette test session."""
+
+    suite: str | None = None
+    changed: bool = False
+    fail_fast: bool = False
+    retries: int = 0
+    baseline_path: Path | None = None
+    save_baseline_path: Path | None = None
+    output_dir: Path | None = None
+    domain_id: int | None = None
+    dry_run: bool = False
+    git_commit: str = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class TestRunOutcome:
+    """Summary returned by ``run_test_session()``."""
+
+    exit_code: int
+    domain_id: int
+    cases: list[CaseReport]
+    regressions: list[MetricDiff]
+    budget_breaches: list[BudgetBreach]
+    artifact_dir: Path | None
+    root_cause_card: str | None
+
+
+def _metrics_map(cases: Sequence[CaseReport]) -> dict[str, dict[str, float]]:
+    return {case.full_name: dict(case.metrics) for case in cases if case.metrics}
+
+
+def run_test_session(
+    workspace_root: Path,
+    config: MarionetteConfig,
+    run_cfg: TestRunConfig,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> TestRunOutcome:
+    """Execute configured suites, write forensic bundles, diff baselines, and append ledger."""
+    if run_cfg.retries < 0:
+        raise ValueError(f"retries must be >= 0, got {run_cfg.retries!r}")
+
+    domain_id = (
+        run_cfg.domain_id if run_cfg.domain_id is not None else allocate_domain_id(config.project)
+    )
+    selected_suites = dict(config.test_suites)
+    if run_cfg.suite is not None:
+        if run_cfg.suite not in selected_suites:
+            raise ValueError(f"Unknown test suite {run_cfg.suite!r}.")
+        selected_suites = {run_cfg.suite: selected_suites[run_cfg.suite]}
+
+    if run_cfg.changed and selected_suites:
+        changed_pkgs = detect_changed_packages(workspace_root, runner=runner)
+        selected_suites = {
+            name: suite
+            for name, suite in selected_suites.items()
+            if not suite.packages or any(pkg in changed_pkgs for pkg in suite.packages)
+        }
+
+    ordered_suites = sorted(
+        selected_suites.items(),
+        key=lambda item: (item[1].priority, item[0]),
+    )
+
+    if run_cfg.dry_run:
+        return TestRunOutcome(
+            exit_code=0,
+            domain_id=domain_id,
+            cases=[],
+            regressions=[],
+            budget_breaches=[],
+            artifact_dir=None,
+            root_cause_card=None,
+        )
+
+    cases: list[CaseReport] = []
+    timeline: list[dict[str, object]] = []
+    for suite_name, suite_cfg in ordered_suites:
+        attempts = 0
+        passed = False
+        last_msg = ""
+        for attempt in range(run_cfg.retries + 1):
+            attempts = attempt + 1
+            result = execute_test_suite(
+                suite_name,
+                suite_cfg,
+                workspace_root,
+                domain_id=domain_id,
+                runner=runner,
+            )
+            timeline.append(
+                {
+                    "suite": suite_name,
+                    "attempt": attempts,
+                    "returncode": result.returncode,
+                    "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                }
+            )
+            if result.returncode == 0:
+                passed = True
+                last_msg = ""
+                break
+            last_msg = (result.stderr or result.stdout or f"exit {result.returncode}").strip()
+
+        cases.append(
+            CaseReport(
+                full_name=suite_name,
+                suite=suite_name,
+                status="passed" if passed else "failed",
+                attempts=attempts,
+                flaky=(passed and attempts > 1),
+                message=last_msg,
+            )
+        )
+        if not passed and run_cfg.fail_fast:
+            break
+
+    any_failed = any(c.status in {"failed", "error"} for c in cases)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    artifact_dir = run_cfg.output_dir or (
+        workspace_root / ".marionette" / "artifacts" / f"{timestamp}_{config.project}"
+    )
+    summary = RunSummary(
+        suite=run_cfg.suite or config.project,
+        passed=not any_failed,
+        git_commit=run_cfg.git_commit,
+        failure_reason=next((c.message for c in cases if c.status != "passed"), None),
+        last_transitions=[f"{c.suite}:{c.status}" for c in cases[-5:]],
+    )
+    write_artifact_bundle(artifact_dir, summary, timeline)
+    (artifact_dir / "junit.xml").write_text(
+        render_junit_xml(config.project, cases),
+        encoding="utf-8",
+    )
+
+    candidate_metrics = _metrics_map(cases)
+    regressions: list[MetricDiff] = []
+    if run_cfg.baseline_path is not None and run_cfg.baseline_path.is_file():
+        baseline_payload: dict[str, Any] = json.loads(
+            run_cfg.baseline_path.read_text(encoding="utf-8")
+        )
+        baseline_metrics = baseline_payload.get("metrics", {})
+        diffs = BaselineDiff.compare(baseline_metrics, candidate_metrics)
+        regressions = [d for d in diffs if d.status == "regressed"]
+
+    if not any_failed and run_cfg.save_baseline_path is not None:
+        run_cfg.save_baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        run_cfg.save_baseline_path.write_text(
+            json.dumps({"project": config.project, "metrics": candidate_metrics}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    ledger = BenchmarkLedger(workspace_root / ".marionette" / "benchmark_ledger.jsonl")
+    ledger.append(
+        {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "project": config.project,
+            "git_commit": run_cfg.git_commit,
+            "domain_id": domain_id,
+            "passed": not any_failed,
+            "cases": {
+                c.full_name: {
+                    "status": c.status,
+                    "attempts": c.attempts,
+                    "flaky": c.flaky,
+                }
+                for c in cases
+            },
+        }
+    )
+
+    root_cause_card: str | None = None
+    if any_failed:
+        root_cause_card = format_root_cause_card(summary)
+
+    exit_code = 1 if any_failed else (2 if regressions else 0)
+    return TestRunOutcome(
+        exit_code=exit_code,
+        domain_id=domain_id,
+        cases=cases,
+        regressions=regressions,
+        budget_breaches=[],
+        artifact_dir=artifact_dir,
+        root_cause_card=root_cause_card,
+    )
+
+
+__all__ = [
+    "CaseReport",
+    "TestRunConfig",
+    "TestRunOutcome",
+    "parse_junit_xml",
+    "render_junit_xml",
+    "run_test_session",
+]
