@@ -204,6 +204,13 @@ def pytest_addoption(parser: Any) -> None:
         default=None,
         help="ROS_DOMAIN_ID assigned to this pytest session.",
     )
+    group.addoption(
+        "--marionette-backend",
+        action="store",
+        choices=("fake", "ros2"),
+        default=None,
+        help="Simulation backend for marionette_sim (fake or ros2; env MARIONETTE_SIM_BACKEND).",
+    )
 
 
 def pytest_configure(config: Any) -> None:
@@ -254,9 +261,35 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
 
 @pytest.fixture
-def marionette_sim() -> MarionetteSimHelper:
-    """Provide a fresh, offline ``MarionetteSimHelper`` backed by ``FakeSimBackend``."""
-    return MarionetteSimHelper(FakeSimBackend())
+def marionette_sim(request: pytest.FixtureRequest) -> Any:
+    """Provide ``MarionetteSimHelper`` backed by ``FakeSimBackend`` or live ``Ros2SimBackend``."""
+    import os
+
+    backend_name = (
+        (
+            request.config.getoption("--marionette-backend", default=None)
+            or os.environ.get("MARIONETTE_SIM_BACKEND")
+            or "fake"
+        )
+        .strip()
+        .lower()
+    )
+    if backend_name == "ros2":
+        from romarionette.core.ros_backend import Ros2SimBackend
+
+        manifest = _load_optional_manifest(request.config)
+        if manifest is None:
+            raise pytest.UsageError(
+                "--marionette-backend=ros2 requires a valid marionette.yaml manifest."
+            )
+        domain_id = request.config.getoption("--marionette-domain-id", default=None)
+        backend = Ros2SimBackend(manifest, domain_id=domain_id)
+        try:
+            yield MarionetteSimHelper(backend)
+        finally:
+            backend.close()
+        return
+    yield MarionetteSimHelper(FakeSimBackend())
 
 
 @pytest.fixture

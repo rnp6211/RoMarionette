@@ -68,6 +68,29 @@ class WarehouseSimBackend(FakeSimBackend):
 
 
 @pytest.fixture
-def marionette_sim() -> MarionetteSimHelper:
-    """Provide a black-box ``MarionetteSimHelper`` backed by ``WarehouseSimBackend``."""
-    return MarionetteSimHelper(WarehouseSimBackend())
+def marionette_sim(request: pytest.FixtureRequest):
+    """Provide ``WarehouseSimBackend`` offline, or defer to live ``Ros2SimBackend`` when requested."""
+    import os
+
+    backend_name = (
+        (
+            request.config.getoption("--marionette-backend", default=None)
+            or os.environ.get("MARIONETTE_SIM_BACKEND")
+            or "fake"
+        )
+        .strip()
+        .lower()
+    )
+    if backend_name == "ros2":
+        from romarionette.core.ros_backend import Ros2SimBackend
+        from romarionette.core.schema import load_workspace_config
+
+        cfg = load_workspace_config(_SAMPLE_ROOT / "marionette.yaml")
+        domain_id = request.config.getoption("--marionette-domain-id", default=None)
+        backend = Ros2SimBackend(cfg, domain_id=domain_id)
+        try:
+            yield MarionetteSimHelper(backend)
+        finally:
+            backend.close()
+        return
+    yield MarionetteSimHelper(WarehouseSimBackend())

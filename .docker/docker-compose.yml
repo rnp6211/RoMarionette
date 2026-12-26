@@ -52,5 +52,26 @@ services:
     cap_add:
       - SYS_PTRACE
 
+  ros-e2e:
+    profiles: ["ros"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile.ros
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-50}
+      - ROS_LOCALHOST_ONLY=1
+      - ROS_DISTRO=${ROS_DISTRO:-humble}
+    cap_add:
+      - SYS_PTRACE
+    command:
+      [
+        "bash",
+        "-c",
+        "source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash && python3 -m pip install --no-build-isolation --no-deps -e . && python3 -m pytest tests/integration/test_docker_ros_parity.py -v",
+      ]
+
 volumes:
   uv_cache:
