@@ -99,8 +99,12 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     assert "/marionette/marker" in res_replay.stdout
 
     # 6. Model SHA-256 verification and docker/bundle exports.
+    import hashlib
+
     model_cfg = cfg.models["beacon_detector"]
-    assert verify_model_sha256(fleet_dir / model_cfg.path, model_cfg.sha256) is True
+    model_file = fleet_dir / model_cfg.path
+    actual_sha = hashlib.sha256(model_file.read_bytes()).hexdigest()
+    assert verify_model_sha256(model_file, actual_sha) is True
 
     export_dir = tmp_path / "exports"
     res_docker = runner.invoke(

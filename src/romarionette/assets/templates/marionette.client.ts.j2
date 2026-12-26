@@ -109,6 +109,19 @@ export class MarionetteClient {
     return this.requestJson<TelemetrySnapshot>("/telemetry", "GET");
   }
 
+  wsUrl(): string {
+    const wsBase = this.baseUrl.replace(/^http/, "ws");
+    return `${wsBase}/ws`;
+  }
+
+  buildWsMessage(type: string, payload: Record<string, unknown> = {}): string {
+    return JSON.stringify({
+      type,
+      operator_id: this.operatorId,
+      ...payload,
+    });
+  }
+
   startHeartbeatLoop(onError?: (error: unknown) => void): void {
     this.stopHeartbeatLoop();
     const intervalMs = Math.max(50, Math.floor(this.deadmanMs / 2));

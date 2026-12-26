@@ -131,6 +131,13 @@ def test_create_agent_app_registers_health_and_mounts_static_when_present(
             self.title = title
             self.routes: dict[str, Any] = {}
             self.mounts: list[tuple[str, Any, str]] = []
+            self.middlewares: list[Any] = []
+
+        def add_middleware(self, cls: Any, **kwargs: Any) -> None:
+            self.middlewares.append((cls, kwargs))
+
+        def middleware(self, kind: str) -> Any:
+            return lambda fn: fn
 
         def get(self, path: str) -> Any:
             def _decorator(fn: Any) -> Any:
@@ -139,18 +146,31 @@ def test_create_agent_app_registers_health_and_mounts_static_when_present(
 
             return _decorator
 
+        def post(self, path: str) -> Any:
+            return self.get(path)
+
+        def websocket(self, path: str) -> Any:
+            return self.get(path)
+
         def mount(self, path: str, app: Any, *, name: str = "") -> None:
             self.mounts.append((path, app, name))
 
     fake_fastapi = types.ModuleType("fastapi")
     fake_fastapi.FastAPI = _FakeFastAPI  # type: ignore[attr-defined]
+    fake_fastapi.WebSocket = object  # type: ignore[attr-defined]
+    fake_fastapi.WebSocketDisconnect = RuntimeError  # type: ignore[attr-defined]
+    fake_cors = types.ModuleType("fastapi.middleware.cors")
+    fake_cors.CORSMiddleware = object  # type: ignore[attr-defined]
     fake_staticfiles = types.ModuleType("fastapi.staticfiles")
     fake_staticfiles.StaticFiles = _FakeStaticFiles  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "fastapi", fake_fastapi)
+    monkeypatch.setitem(sys.modules, "fastapi.middleware.cors", fake_cors)
     monkeypatch.setitem(sys.modules, "fastapi.staticfiles", fake_staticfiles)
 
     app_without_dist = create_agent_app(tmp_path, profile="sim", deadman_timeout_s=0.3)
     assert "/health" in app_without_dist.routes
+    assert "/preflight" in app_without_dist.routes
+    assert "/ws" in app_without_dist.routes
     assert app_without_dist.routes["/health"]() == {
         "status": "ok",
         "profile": "sim",
