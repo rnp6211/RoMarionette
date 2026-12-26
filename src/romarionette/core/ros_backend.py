@@ -22,6 +22,8 @@ class Ros2SimBackend:
     ) -> None:
         try:
             import rclpy
+            from geometry_msgs.msg import Twist
+            from nav_msgs.msg import Odometry
             from rclpy.node import Node
             from rclpy.qos import qos_profile_sensor_data
             from rosgraph_msgs.msg import Clock
@@ -52,8 +54,40 @@ class Ros2SimBackend:
         self._prev_clock: tuple[float, float] | None = None
         self._poses: dict[str, Pose] = {}
 
+        self._twist_cls = Twist
         self._node.create_subscription(Clock, "/clock", self._on_clock, qos_profile_sensor_data)
+        self._node.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
+        self._cmd_vel_pub = self._node.create_publisher(Twist, "/cmd_vel", 10)
+        self._messages: dict[str, tuple[float, Any]] = {}
+        self.topic_hz: dict[str, float] = {}
+        self._robot_entity = "rover_beta"
         self._readiness_topics = tuple(config.readiness.topics)
+
+    def _on_odom(self, msg: Any) -> None:
+        pos = msg.pose.pose.position
+        ori = msg.pose.pose.orientation
+        pose = Pose(x=float(pos.x), y=float(pos.y), z=float(pos.z), yaw=self._yaw_from_quat(ori))
+        self._poses[self._robot_entity] = pose
+        prev = self._last_rx.get("/odom")
+        self._last_rx["/odom"] = self._sim_t
+        self._counts["/odom"] = self._counts.get("/odom", 0) + 1
+        self._messages["/odom"] = (self._sim_t, pose)
+        if prev is not None and self._sim_t > prev:
+            self.topic_hz["/odom"] = 1.0 / (self._sim_t - prev)
+
+    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
+        twist = self._twist_cls()
+        twist.linear.x = float(vx)
+        twist.linear.y = float(vy)
+        twist.angular.z = float(wz)
+        self._cmd_vel_pub.publish(twist)
+        return True
+
+    def latest_message(self, topic: str) -> tuple[float, Any] | None:
+        return self._messages.get(topic)
+
+    def log_lines(self) -> list[str]:
+        return []
 
     def _on_clock(self, msg: Any) -> None:
         now_wall = time.monotonic()

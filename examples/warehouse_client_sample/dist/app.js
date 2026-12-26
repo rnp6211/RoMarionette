@@ -24,7 +24,7 @@
     ws.onmessage = (ev) => {
       telemetryEl.textContent = ev.data;
     };
-    ws.onopen = () => sendWs("get_telemetry");
+    ws.onopen = () => sendWs("subscribe_telemetry", { hz: 10 });
   }
 
   document.getElementById("btn-acquire").onclick = () => {
@@ -36,6 +36,10 @@
     clearInterval(hbTimer);
     sendWs("release_lease");
   };
+  document.getElementById("btn-drive").onclick = () =>
+    sendWs("cmd_vel", { vx: 0.4, wz: 0.0 });
+  document.getElementById("btn-stop").onclick = () =>
+    sendWs("cmd_vel", { vx: 0.0, wz: 0.0 });
   document.getElementById("btn-mark").onclick = () =>
     sendWs("mark_clip", { label: "pwa_mark" });
   document.getElementById("btn-estop").onclick = () => {
