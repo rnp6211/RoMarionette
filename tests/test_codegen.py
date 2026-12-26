@@ -176,8 +176,6 @@ def test_sync_generated_writes_into_marionette_generated_dir(tmp_path: Path) -> 
     assert generated_dir.is_dir()
     assert written == sorted(
         [
-            generated_dir / "marionette.client.ts",
-            generated_dir / "marionette.types.ts",
             generated_dir / "marionette_config.h",
             generated_dir / "marionette_runtime.yaml",
             generated_dir / "marionette_topics.py",
@@ -196,8 +194,8 @@ def test_sync_generated_writes_into_marionette_generated_dir(tmp_path: Path) -> 
         }
     }
     assert (generated_dir / "marionette_config.h").is_file()
-    assert (generated_dir / "marionette.types.ts").is_file()
-    assert (generated_dir / "marionette.client.ts").is_file()
+    assert not (generated_dir / "marionette.types.ts").exists()
+    assert not (generated_dir / "marionette.client.ts").exists()
 
 
 def test_sync_generated_respects_include_flags(tmp_path: Path) -> None:

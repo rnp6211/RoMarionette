@@ -107,7 +107,19 @@ performance_budgets:
 
 
 def test_importing_tui_does_not_require_textual() -> None:
-    assert "textual" not in sys.modules
+    import subprocess
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, romarionette.tui; assert 'textual' not in sys.modules",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_launch_tui_raises_clear_runtime_error_when_textual_missing(

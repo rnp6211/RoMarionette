@@ -21,10 +21,10 @@ from romarionette.core import (
     run_doctor,
     scan_covers_decorators,
     schedule_waves,
-    sync_generated,
     sync_refs,
     verify_coverage,
 )
+from romarionette.core.codegen import sync_workspace
 from romarionette.core.exporter import build_deploy_plan, write_export_bundle
 from romarionette.core.orchestrator import (
     TestRunConfig,
@@ -41,7 +41,7 @@ _DEFAULT_WORKSPACE = Path(".")
 app = typer.Typer(
     name="romarionette",
     help="Control plane, deterministic test harness, profiler, and hardware exporter for ROS 2 robotics.",
-    no_args_is_help=True,
+    no_args_is_help=False,
 )
 
 refs_app = typer.Typer(
@@ -71,8 +71,9 @@ def _print_checks(checks: list[DoctorCheck]) -> None:
         raise typer.Exit(code=1)
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     version: bool = typer.Option(
         False,
         "--version",
@@ -80,8 +81,26 @@ def main(
         is_eager=True,
         help="Show the romarionette version and exit.",
     ),
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory for default UI launch.")
+    ] = _DEFAULT_WORKSPACE,
+    role: Annotated[
+        str | None, typer.Option("--role", help="Optional TUI role override (robot or client).")
+    ] = None,
 ) -> None:
-    """RoMarionette control-plane CLI."""
+    """RoMarionette control-plane CLI (launches the interactive TUI when invoked with no command)."""
+    if ctx.invoked_subcommand is None:
+        try:
+            if role is not None:
+                launch_tui(path, role=role)
+            else:
+                launch_tui(path)
+        except (RuntimeError, ValueError) as exc:
+            typer.echo(
+                f"Error: {exc}\nTip: run 'romarionette --help' for CLI commands.",
+                err=True,
+            )
+            raise typer.Exit(code=1) from exc
 
 
 @app.command("ui")
@@ -89,11 +108,17 @@ def ui(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
+    role: Annotated[
+        str | None, typer.Option("--role", help="Optional TUI role override (robot or client).")
+    ] = None,
 ) -> None:
     """Launch the interactive terminal UI."""
     try:
-        launch_tui(path)
-    except RuntimeError as exc:
+        if role is not None:
+            launch_tui(path, role=role)
+        else:
+            launch_tui(path)
+    except (RuntimeError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -149,10 +174,9 @@ def sync(
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
 ) -> None:
-    """Synchronize managed blocks and generated workspace files."""
+    """Synchronize role-scoped generated files for the active robot or client workspace."""
     try:
-        config = load_workspace_config(path / "marionette.yaml")
-        generated = sync_generated(config, path)
+        generated = sync_workspace(path)
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

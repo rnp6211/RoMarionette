@@ -30,8 +30,8 @@ runner = CliRunner()
 def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     fleet_dir = tmp_path / "warehouse_fleet_sample"
     client_dir = tmp_path / "warehouse_client_sample"
-    shutil.copytree(_FLEET_SAMPLE, fleet_dir)
-    shutil.copytree(_CLIENT_SAMPLE, client_dir)
+    shutil.copytree(_FLEET_SAMPLE, fleet_dir, ignore=shutil.ignore_patterns(".marionette"))
+    shutil.copytree(_CLIENT_SAMPLE, client_dir, ignore=shutil.ignore_patterns(".marionette"))
 
     # 1. Init (idempotent patchers), ready --ci, sync, doctor, and SSoT freshness.
     res_init = runner.invoke(app, ["init", "--path", str(fleet_dir)])
@@ -48,10 +48,10 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
         "marionette_runtime.yaml",
         "marionette_topics.py",
         "marionette_config.h",
-        "marionette.types.ts",
-        "marionette.client.ts",
     ):
         assert (gen_dir / expected).is_file(), f"Missing generated file: {expected}"
+    assert not (gen_dir / "marionette.types.ts").exists()
+    assert not (gen_dir / "marionette.client.ts").exists()
 
     # 2. Static audit passes cleanly on the sample workspace.
     res_audit = runner.invoke(app, ["audit", "--path", str(fleet_dir)])

@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from romarionette.core.audit import audit_workspace
-from romarionette.core.refs import INDEX_FILENAME
+from romarionette.core.refs import INDEX_FILENAME, sync_refs
 from romarionette.core.skills import resolve_skills
 from romarionette.tui.tabs._shared import load_optional_config
+from romarionette.tui.tabs.control import ActionResult
 
 TAB_ID = "dev_refs"
 TAB_TITLE = "Dev & Refs"
@@ -53,6 +54,34 @@ def read_skill_preview(skill_path: Path, max_lines: int = 80) -> str:
     except OSError as exc:
         return f"Error reading {skill_path}: {exc}"
     return "\n".join(lines[:max_lines])
+
+
+def run_refs_sync_action(workspace_root: Path) -> ActionResult:
+    """Sync reference materials via ``core/refs.py``."""
+    cli_cmd = "romarionette refs sync"
+    config, error = load_optional_config(workspace_root)
+    if config is None:
+        return ActionResult(
+            ok=False,
+            cli_command=cli_cmd,
+            title="Refs Sync",
+            output=f"Error: {error or 'Missing marionette.yaml'}",
+        )
+    try:
+        refs_dir = sync_refs(workspace_root, config.target.profile)
+    except Exception as exc:  # noqa: BLE001
+        return ActionResult(
+            ok=False,
+            cli_command=cli_cmd,
+            title="Refs Sync",
+            output=f"Error: {exc}",
+        )
+    return ActionResult(
+        ok=True,
+        cli_command=cli_cmd,
+        title="Refs Sync",
+        output=f"Synced refs to {refs_dir}",
+    )
 
 
 def load_dev_refs_snapshot(
