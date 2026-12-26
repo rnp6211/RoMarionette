@@ -160,22 +160,45 @@ def create_agent_app(
             now=time.monotonic(),
         )
 
+    @app.get("/params")
+    def get_params() -> dict[str, Any]:
+        return handler.handle_message({"type": "get_params"}, now=time.monotonic())
+
+    @app.post("/params")
+    def set_param(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message({"type": "set_param", **payload}, now=time.monotonic())
+
+    @app.post("/mission")
+    def mission(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message({"type": "mission_command", **payload}, now=time.monotonic())
+
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         handler.active_subscribers += 1
+        bound_operator: str | None = None
         push_task: asyncio.Task[None] | None = None
 
         async def _telemetry_loop(hz: float) -> None:
             interval = 1.0 / max(0.5, min(hz, 60.0))
             try:
                 while True:
+                    handler.tick_deadman(time.monotonic())
                     payload = {"type": "telemetry", **handler.telemetry(time.monotonic())}
                     await websocket.send_text(str(encode_frame(payload, binary=False)))
                     await asyncio.sleep(interval)
             except (asyncio.CancelledError, WebSocketDisconnect):
                 return
 
+        async def _watchdog_loop() -> None:
+            try:
+                while True:
+                    handler.tick_deadman(time.monotonic())
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                return
+
+        watchdog_task = asyncio.create_task(_watchdog_loop())
         try:
             while True:
                 incoming = await websocket.receive()
@@ -183,6 +206,8 @@ def create_agent_app(
                     break
                 if incoming.get("text") is not None:
                     msg = decode_frame(incoming["text"])
+                    if msg.get("operator_id"):
+                        bound_operator = str(msg["operator_id"])
                     msg_type = msg.get("type")
                     if msg_type == "subscribe_telemetry":
                         if push_task is not None:
@@ -200,6 +225,8 @@ def create_agent_app(
                     await websocket.send_text(str(encode_frame(resp, binary=False)))
                 elif incoming.get("bytes") is not None:
                     msg = decode_frame(incoming["bytes"])
+                    if msg.get("operator_id"):
+                        bound_operator = str(msg["operator_id"])
                     resp = handler.handle_message(msg, now=time.monotonic())
                     raw = encode_frame(resp, binary=True)
                     assert isinstance(raw, bytes)
@@ -207,12 +234,18 @@ def create_agent_app(
         except WebSocketDisconnect:
             pass
         finally:
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except asyncio.CancelledError:
+                pass
             if push_task is not None:
                 push_task.cancel()
                 try:
                     await push_task
                 except asyncio.CancelledError:
                     pass
+            handler.on_operator_disconnect(bound_operator, now=time.monotonic())
             handler.active_subscribers = max(0, handler.active_subscribers - 1)
 
     static_dir = client_dist_dir or (workspace_root / ".marionette" / "client_dist")

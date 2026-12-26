@@ -64,6 +64,13 @@ def _build_template_context(config: MarionetteConfig) -> dict[str, Any]:
         "subsystem_count": len(config.subsystems),
         "subsystem_literals": [json.dumps(name) for name in sorted(config.subsystems)],
         "robot_literals": [json.dumps(robot_id) for robot_id in sorted(config.robots)],
+        "topics_json": json.dumps(dict(sorted(config.topics.items()))),
+        "models_json": json.dumps(
+            {
+                name: {"path": m.path, "sha256": m.sha256}
+                for name, m in sorted(config.models.items())
+            }
+        ),
     }
 
 
