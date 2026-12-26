@@ -171,6 +171,68 @@ def sync_refs(
     return refs_dir
 
 
+def sync_refs_from_git(
+    refs_dir: Path,
+    *,
+    repo_url: str,
+    ref: str = "main",
+    sparse_paths: list[str] | tuple[str, ...] = (),
+    runner: object | None = None,
+) -> Path:
+    """Shallow sparse-checkout reference files from a git repository into ``refs_dir``."""
+    import subprocess
+
+    run_fn = runner if callable(runner) else subprocess.run
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    clone_cmd = [
+        "git",
+        "clone",
+        "--depth",
+        "1",
+        "--filter=blob:none",
+        "--sparse",
+        "--branch",
+        ref,
+        repo_url,
+        str(refs_dir),
+    ]
+    run_fn(clone_cmd, check=True)
+    if sparse_paths:
+        run_fn(["git", "-C", str(refs_dir), "sparse-checkout", "set", *sparse_paths], check=True)
+    return refs_dir
+
+
+def sync_refs_from_ros_install(
+    refs_dir: Path,
+    *,
+    ros_distro: str,
+    local_ros_root: Path | None = None,
+) -> Path:
+    """Copy ``include/`` and ``msg/srv/action`` defs from a local ROS 2 installation."""
+    root = local_ros_root or Path(f"/opt/ros/{ros_distro}")
+    if not root.is_dir():
+        raise FileNotFoundError(f"ROS installation not found: {root}")
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    include_dir = root / "include"
+    if include_dir.is_dir():
+        dest = refs_dir / "include"
+        if dest.exists():
+            _clear_directory(dest)
+        shutil.copytree(include_dir, dest)
+    share_dir = root / "share"
+    if share_dir.is_dir():
+        for subdir_name in ("msg", "srv", "action"):
+            for found in share_dir.glob(f"*/{subdir_name}"):
+                if found.is_dir():
+                    rel = found.relative_to(root)
+                    target = refs_dir / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.exists():
+                        _clear_directory(target)
+                    shutil.copytree(found, target)
+    return refs_dir
+
+
 __all__ = [
     "INDEX_FILENAME",
     "TARGET_PROFILES",
@@ -178,4 +240,6 @@ __all__ = [
     "build_index_markdown",
     "get_target_profile",
     "sync_refs",
+    "sync_refs_from_git",
+    "sync_refs_from_ros_install",
 ]

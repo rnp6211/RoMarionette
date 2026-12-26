@@ -43,3 +43,22 @@ def build_summary(workspace_root: Path) -> str:
             f"p95_latency_ms={node_budget.p95_latency_ms}, min_hz={node_budget.min_hz}"
         )
     return "\n".join(lines)
+
+
+_SPARK_BLOCKS = "▁▂▃▄▅▆▇█"
+
+
+def render_sparkline(values: list[float] | tuple[float, ...]) -> str:
+    """Render a sequence of numeric values as a compact ASCII/Unicode sparkline."""
+    if not values:
+        return ""
+    lo = min(values)
+    hi = max(values)
+    span = hi - lo
+    if span <= 0.0:
+        return _SPARK_BLOCKS[0] * len(values)
+    chars: list[str] = []
+    for val in values:
+        idx = round(((val - lo) / span) * (len(_SPARK_BLOCKS) - 1))
+        chars.append(_SPARK_BLOCKS[max(0, min(len(_SPARK_BLOCKS) - 1, idx))])
+    return "".join(chars)
