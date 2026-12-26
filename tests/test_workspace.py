@@ -292,17 +292,13 @@ def test_doctor_flags_stale_generated_files(tmp_path: Path) -> None:
     manifest = init_workspace(tmp_path)
     cfg = load_workspace_config(manifest)
     sync_generated(cfg, tmp_path)
-    assert all(
-        c.ok for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness"
-    )
+    assert all(c.ok for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness")
 
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(tmp_path.name, "renamed_project"),
         encoding="utf-8",
     )
-    freshness = [
-        c for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness"
-    ]
+    freshness = [c for c in run_doctor(tmp_path) if c.name == "generated-ssot-freshness"]
     assert len(freshness) == 1
     assert freshness[0].ok is False
 
