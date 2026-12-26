@@ -10,6 +10,34 @@ services:
     tty: true
     stdin_open: true
 
+  e2e:
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: ci
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    command: ["sh", "-c", "uv sync --extra dev --extra agent && uv run pytest -m integration -v"]
+
+  mock-agent:
+    profiles: ["e2e"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: ci
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    ports:
+      - "8081:8081"
+    command:
+      [
+        "sh",
+        "-c",
+        "uv sync --extra agent && uv run romarionette mock-agent --serve --host 0.0.0.0 --port 8081 --bag examples/warehouse_fleet_sample/recordings/beacon_clip.jsonl --path examples/warehouse_fleet_sample",
+      ]
+
   ros:
     profiles: ["ros"]
     build:

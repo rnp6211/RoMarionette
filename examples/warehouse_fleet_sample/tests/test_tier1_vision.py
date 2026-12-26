@@ -24,31 +24,44 @@ def test_beacon_occlusion_merge(marionette_assert) -> None:
     merged = merge_occluded_boxes([(10, 10, 40, 80), (50, 10, 80, 80)], max_gap=15.0)
     assert merged == [(10, 10, 80, 80)]
 
-    metrics = evaluate_detections(
-        [
-            (
-                [BoundingBox(10, 10, 80, 80, cls="beacon", track_id=1)],
-                [BoundingBox(10, 10, 80, 80, cls="beacon", score=0.95, track_id=1)],
-            )
-        ]
-    )
-    assert metrics["beacon"].tp == 1
+    frames = [
+        (
+            [BoundingBox(10, 10, 80, 80, cls="beacon", track_id=1)],
+            [BoundingBox(10, 10, 80, 80, cls="beacon", score=0.95, track_id=1)],
+        ),
+        (
+            [BoundingBox(14, 12, 84, 82, cls="beacon", track_id=1)],
+            [BoundingBox(14, 12, 84, 82, cls="beacon", score=0.93, track_id=1)],
+        ),
+    ]
+    metrics = evaluate_detections(frames)
+    assert metrics["beacon"].precision >= 0.9
+    assert metrics["beacon"].recall >= 0.9
     assert metrics["beacon"].id_switches == 0
 
     bag = MarionetteBagHelper(
         load_recorded_events(_SAMPLE_ROOT / "recordings" / "beacon_clip.jsonl")
     )
-    assert len(bag.markers()) == 1
-    assert bag.sim_duration_s() > 0.0
-    marionette_assert.assert_finite_vec((1.2, 0.4, 0.5))
+    assert len(bag.markers()) == 2
+    assert len(bag.filter_topic("/odom")) >= 4
+    assert bag.sim_duration_s() >= 1.0
+    marionette_assert.assert_finite_vec((1.05, 0.22, 0.5))
     marionette_assert.assert_in_range(0.95, 0.0, 1.0, label="confidence")
 
 
 @covers("vision", "beacon_tracker_stability", tier=1)
 def test_beacon_tracker_stability() -> None:
-    tracker = BeaconTracker()
-    chaos = ChaosProxy(ChaosConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.0, seed=42))
-    delayed_t = chaos.apply(1.0)
-    assert delayed_t is not None and delayed_t > 1.0
-    assert tracker.update((1.0, 0.5, 0.2)) == (1.0, 0.5, 0.2)
-    assert tracker.update(None) == (1.0, 0.5, 0.2)
+    tracker = BeaconTracker(max_lost_frames=3, decay=0.85)
+    chaos = ChaosProxy(ChaosConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42))
+    assert tracker.update((1.0, 0.0, 0.5), dt=0.1) == (1.0, 0.0, 0.5)
+    assert tracker.update((1.1, 0.0, 0.5), dt=0.1) == (1.1, 0.0, 0.5)
+
+    # Simulate occlusion coasting across dropped frames
+    coasted = tracker.update(None, dt=0.1)
+    assert coasted is not None and coasted[0] > 1.1
+    assert 0.0 < tracker.confidence < 1.0
+
+    # Verify chaos proxy introduces deterministic latency/drops
+    outcomes = [chaos.apply(float(i) * 0.1) for i in range(10)]
+    assert any(t is not None for t in outcomes)
+    assert any(t is None for t in outcomes)

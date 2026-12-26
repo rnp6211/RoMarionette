@@ -2,10 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Warehouse Fleet Client</title>
   </head>
   <body>
     <h1>Warehouse Fleet Marionette Client</h1>
-    <p>Static PWA placeholder served by <code>romarionette agent</code>.</p>
+    <section id="preflight">
+      <h2>Pre-Flight</h2>
+      <pre id="preflight-output">Loading /preflight...</pre>
+    </section>
+    <section id="controls">
+      <h2>Control Lease &amp; Safety</h2>
+      <button id="btn-acquire">Acquire Lease</button>
+      <button id="btn-release">Release Lease</button>
+      <button id="btn-mark">Mark &amp; Save Last 10s</button>
+      <button id="btn-estop">SOFT E-STOP</button>
+      <button id="btn-reset">Reset E-Stop</button>
+    </section>
+    <section id="telemetry">
+      <h2>Live /ws Telemetry</h2>
+      <pre id="telemetry-output">Disconnected</pre>
+    </section>
+    <script src="/app.js"></script>
   </body>
 </html>
