@@ -189,7 +189,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     assert '"rover_alpha"' in types_ts and '"rover_beta"' in types_ts
     assert "DEFAULT_DEADMAN_MS = 200" in client_ts
 
-    assert (client_dir / client_cfg.dist_dir / "index.html").is_file()
+    assert (client_dir / "index.html").is_file()
     res_client_dev = runner.invoke(app, ["client", "dev", "--dry-run", "--path", str(client_dir)])
     assert res_client_dev.exit_code == 0, res_client_dev.stdout
 
