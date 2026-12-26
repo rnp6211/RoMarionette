@@ -13,6 +13,8 @@ RUN apt-get update \
         ros-humble-ros-gz-sim \
         ros-humble-ros-gz-bridge \
         python3-colcon-common-extensions \
+        python3-pip \
+        python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
