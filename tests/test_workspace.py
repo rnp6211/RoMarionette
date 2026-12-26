@@ -184,7 +184,7 @@ def test_init_workspace_client_creates_client_manifest(tmp_path: Path) -> None:
     assert client_cfg.version == 1
     assert client_cfg.role == "client"
     assert client_cfg.contract_source == "../marionette.yaml"
-    assert client_cfg.generated_ts_dir == "src/generated"
+    assert client_cfg.generated_dir == "src/generated"
     assert client_cfg.dist_dir == "dist"
 
     assert "lyrical-jetty" in (ws / "AGENTS.md").read_text(encoding="utf-8")

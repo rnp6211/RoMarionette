@@ -16,6 +16,7 @@ def test_audit_client_workspace_flags_missing_manifest_and_stale_ts(tmp_path: Pa
     cfg = MarionetteClientConfig(
         version=1,
         role="client",
+        language="typescript",
         contract_source="missing/marionette.yaml",
     )
     violations = audit_client_workspace(tmp_path, cfg)

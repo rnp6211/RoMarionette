@@ -104,6 +104,28 @@ services:
       - ..:/workspace
     command: ["sh", "-c", "npm install && npm run watch"]
 
+  ros-python-client-e2e:
+    profiles: ["ros-python-client"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile.ros
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-50}
+      - ROS_LOCALHOST_ONLY=1
+      - ROS_DISTRO=${ROS_DISTRO:-humble}
+      - MARIONETTE_AGENT_URL=http://localhost:8081
+    cap_add:
+      - SYS_PTRACE
+    command:
+      [
+        "bash",
+        "-c",
+        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e '.[agent]' websockets; romarionette sync --path examples/warehouse_python_client_sample; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ros2 launch warehouse_sim warehouse_sim.launch.py enable_autonomy:=false & SIM_PID=$$!; romarionette agent --profile sim --host 0.0.0.0 --port 8081 --path examples/warehouse_fleet_sample & AGENT_PID=$$!; trap 'kill $$AGENT_PID $$SIM_PID 2>/dev/null || true' EXIT; sleep 5; PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -o addopts='' examples/warehouse_python_client_sample/tests/test_python_client.py -v",
+      ]
+
   client-ci:
     profiles: ["client-ci"]
     image: node:20-alpine

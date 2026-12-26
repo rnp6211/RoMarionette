@@ -263,6 +263,8 @@ def create_agent_app(
             handler.active_subscribers = max(0, handler.active_subscribers - 1)
 
     static_dir = client_dist_dir or (workspace_root / ".marionette" / "client_dist")
+    if client_dist_dir is not None:
+        static_dir.mkdir(parents=True, exist_ok=True)
     if static_dir.is_dir():
         try:
             from fastapi.staticfiles import StaticFiles

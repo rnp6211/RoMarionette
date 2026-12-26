@@ -38,7 +38,9 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     shutil.copytree(
         _CLIENT_SAMPLE,
         client_dir,
-        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+        ignore=shutil.ignore_patterns(
+            ".marionette", "build", "install", "log", "node_modules", "dist"
+        ),
     )
 
     # 1. Init (idempotent patchers), ready --ci, sync, doctor, and SSoT freshness.
@@ -181,7 +183,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     contract_path = (client_dir / client_cfg.contract_source).resolve()
     assert contract_path == (fleet_dir / "marionette.yaml").resolve()
 
-    ts_out = client_dir / client_cfg.generated_ts_dir
+    ts_out = client_dir / client_cfg.generated_dir
     generate_ts_bindings(cfg, ts_out)
     types_ts = (ts_out / "marionette.types.ts").read_text(encoding="utf-8")
     client_ts = (ts_out / "marionette.client.ts").read_text(encoding="utf-8")

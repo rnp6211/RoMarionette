@@ -188,13 +188,17 @@ class ClientEndpointsConfig(_StrictModel):
     field: list[str] = Field(default_factory=list)
 
 
+ClientLanguage = Literal["python", "typescript", "generic"]
+
+
 class MarionetteClientConfig(_StrictModel):
     """Root schema for `marionette-client.yaml`."""
 
     version: Literal[1]
     role: Literal["client"]
+    language: ClientLanguage = "python"
     contract_source: str
-    generated_ts_dir: str = "src/generated"
+    generated_dir: str = "src/generated"
     dist_dir: str = "dist"
     default_endpoints: ClientEndpointsConfig = Field(default_factory=ClientEndpointsConfig)
 

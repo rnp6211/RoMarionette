@@ -198,27 +198,53 @@ def resolve_client_contract(
     return load_workspace_config(candidate)
 
 
+def generate_client_contract_json(config: MarionetteConfig, output_dir: Path) -> Path:
+    """Emit universal ``marionette.contract.json`` for any client language."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "project": config.project,
+        "target_profile": config.target.profile,
+        "config_sha256": compute_config_sha256(config),
+        "topics": dict(sorted(config.topics.items())),
+        "models": {
+            name: {"path": m.path, "sha256": m.sha256} for name, m in sorted(config.models.items())
+        },
+        "robots": sorted(config.robots),
+        "subsystems": sorted(config.subsystems),
+    }
+    out_path = output_dir / "marionette.contract.json"
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
 def sync_client_generated(
     client_config: MarionetteClientConfig,
     workspace_root: Path,
 ) -> list[Path]:
-    """Emit ONLY TypeScript bindings into ``workspace_root / client_config.generated_ts_dir``."""
+    """Emit universal ``marionette.contract.json`` and optional language bindings."""
     robot_cfg = resolve_client_contract(client_config, workspace_root)
-    ts_dir = workspace_root / client_config.generated_ts_dir
-    return generate_ts_bindings(robot_cfg, ts_dir)
+    out_dir = workspace_root / client_config.generated_dir
+    written = [generate_client_contract_json(robot_cfg, out_dir)]
+    if client_config.language == "typescript":
+        written.extend(generate_ts_bindings(robot_cfg, out_dir))
+    return sorted(written)
 
 
 def check_client_generated_freshness(
     client_config: MarionetteClientConfig,
     workspace_root: Path,
 ) -> bool:
-    """Return True if generated ``marionette.client.ts`` matches the resolved contract SHA-256."""
-    client_ts = workspace_root / client_config.generated_ts_dir / "marionette.client.ts"
-    if not client_ts.is_file():
+    """Return True if generated ``marionette.contract.json`` matches contract SHA-256."""
+    contract_path = workspace_root / client_config.generated_dir / "marionette.contract.json"
+    if not contract_path.is_file():
         return False
     robot_cfg = resolve_client_contract(client_config, workspace_root)
-    expected = f"MARIONETTE_CONFIG_SHA256 = {json.dumps(compute_config_sha256(robot_cfg))}"
-    return expected in client_ts.read_text(encoding="utf-8")
+    try:
+        data = json.loads(contract_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return data.get("config_sha256") == compute_config_sha256(robot_cfg)
 
 
 def sync_generated(

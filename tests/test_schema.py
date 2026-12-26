@@ -173,7 +173,7 @@ def test_valid_client_manifest(tmp_path: Path) -> None:
 version: 1
 role: client
 contract_source: ../rover/marionette.yaml
-generated_ts_dir: src/generated
+generated_dir: src/generated
 dist_dir: dist
 default_endpoints:
   sim: ["ws://localhost:8765"]
