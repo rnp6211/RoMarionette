@@ -22,6 +22,7 @@ Read `docs/ARCHITECTURE.md` and the active phase plan first. Work on one phase/t
 - Every new module or behavior gets a **failing unit test first**.
 - Mock subprocess and ROS/Gazebo calls so `RoMarionette`'s own test suite runs in seconds without Gazebo.
 - Never weaken, skip, or delete a test or safety guard to make CI pass.
+- **No Cheating Test Tiers:** Never label a direct-import unit test as `tier=2` or `tier=3`. Tier 2/3 tests MUST be 100% black-box via `marionette_sim` (zero direct robot node/controller imports or manual `.step()` loops inside the test body). Never present a mocked/offline test as live Gazebo/ROS 2 verification — explicitly disclose offline backends to the human.
 - Before claiming a pass, report the **exact command, exit code, and output summary**.
 
 ## 4. Git, Branches & PRs

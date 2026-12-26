@@ -48,6 +48,10 @@ subsystems:
         wave: mutating-slow
 
 test_suites:
+  unit:
+    runner: pytest
+    packages: ["tests/test_unit_fleet.py"]
+    priority: P0
   tier1_vision:
     runner: pytest
     packages: ["tests/test_tier1_vision.py"]

@@ -11,6 +11,7 @@ Activate when contributing to `RoMarionette` itself (`src/romarionette/`, `tests
 - **Do** use managed-block markers (`# >>> MARIONETTE MANAGED BLOCK >>>`) when patching user-owned files like `.gitignore` or `AGENTS.md`.
 - **Don't** commit `.marionette/`, `.venv/`, logs, or push directly to `main`; branch as `<type>/<scope>-<short-topic>`.
 - **Don't** duplicate logic across modules or leak domain rules into CLI commands.
+- **Don't** cheat test tiers: Tier 2/3 tests MUST be black-box through `marionette_sim` (never direct robot imports or manual `.step()` loops); always disclose when a test runs on an offline/mock backend instead of live ROS 2/Gazebo.
 
 ## Reference Boilerplate
 
