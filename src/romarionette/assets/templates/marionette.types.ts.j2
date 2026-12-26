@@ -3,6 +3,10 @@
 export const MARIONETTE_PROJECT = {{ project_literal }};
 export const MARIONETTE_TARGET_PROFILE = {{ target_profile_literal }};
 export const MARIONETTE_CONFIG_SHA256 = {{ config_sha256_literal }};
+export const MARIONETTE_TOPICS: Record<string, string> = {{ topics_json }};
+export const MARIONETTE_MODELS: Record<string, { path: string; sha256: string }> = {{ models_json }};
+
+export type MissionAction = "ARM" | "START" | "PAUSE" | "JUMP_TO_STAGE" | "ABORT";
 
 export type SafetyState = "READ_ONLY" | "LEASED" | "SAFE_IDLE" | "E_STOP";
 

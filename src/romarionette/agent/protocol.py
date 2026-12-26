@@ -60,6 +60,8 @@ class AgentProtocolHandler:
         telemetry_max_hz: float = 10.0,
         bag_events: Sequence[RecordedEvent] = (),
         doctor_checks: Sequence[dict[str, object]] = (),
+        gateway: Any | None = None,
+        tunable_params: dict[str, tuple[float, float, float]] | None = None,
     ) -> None:
         self.project = project
         self.profile = profile
@@ -73,6 +75,41 @@ class AgentProtocolHandler:
         self._bag_events: list[RecordedEvent] = list(bag_events)
         self._bag_index: int = 0
         self._doctor_checks: list[dict[str, object]] = list(doctor_checks)
+        self.gateway = gateway
+        self.mission_state: str = "IDLE"
+        self.current_stage: str = "idle"
+        self.tunable_params: dict[str, tuple[float, float, float]] = dict(
+            tunable_params
+            or {
+                "max_speed_mps": (0.5, 0.05, 1.5),
+                "arrival_tol_m": (0.03, 0.01, 0.25),
+            }
+        )
+
+    def _zero_gateway(self) -> None:
+        self.mock.last_cmd_vel = (0.0, 0.0)
+        if self.gateway is not None:
+            self.gateway.publish_cmd_vel(0.0, 0.0)
+
+    def tick_deadman(self, now: float) -> bool:
+        """Trip dead-man watchdog if expired, zeroing velocity on mock and live gateway."""
+        tripped = self.mock.lease.tick(now)
+        if tripped:
+            self._zero_gateway()
+        return tripped
+
+    def on_operator_disconnect(self, operator_id: str | None, *, now: float) -> bool:
+        """Immediately revoke lease and zero velocity if the active holder disconnects."""
+        if not operator_id:
+            return False
+        if self.mock.lease.holder_id == operator_id:
+            self.mock.lease.holder_id = None
+            if self.mock.lease.state != "E_STOP":
+                self.mock.lease.state = "SAFE_IDLE"
+            self._zero_gateway()
+            return True
+        self.tick_deadman(now)
+        return False
 
     def lease_state(self) -> dict[str, object]:
         """Return ``ControlLeaseState`` matching ``marionette.types.ts``."""
@@ -125,6 +162,10 @@ class AgentProtocolHandler:
             vx = _clamp(float(msg.get("vx", 0.0)), self.max_linear_mps)
             wz = _clamp(float(msg.get("wz", 0.0)), self.max_angular_rps)
             ok = self.mock.send_cmd_vel(operator_id, vx, wz, now)
+            if ok and self.gateway is not None:
+                self.gateway.publish_cmd_vel(vx, wz)
+            elif not ok and self.gateway is not None:
+                self.gateway.publish_cmd_vel(0.0, 0.0)
             return {
                 "ok": ok,
                 "lease": self.lease_state(),
@@ -132,10 +173,72 @@ class AgentProtocolHandler:
             }
         if msg_type == "estop":
             self.mock.trigger_estop()
+            self._zero_gateway()
+            self.mission_state = "ABORTED"
             return {"ok": True, "lease": self.lease_state()}
         if msg_type == "reset_estop":
             self.mock.lease.reset_estop()
+            if self.mission_state == "ABORTED":
+                self.mission_state = "IDLE"
             return {"ok": True, "lease": self.lease_state()}
+        if msg_type == "mission_command":
+            if not self.mock.lease.can_command(operator_id, now):
+                return {
+                    "ok": False,
+                    "error": "Lease required for mission_command",
+                    "lease": self.lease_state(),
+                }
+            action = str(msg.get("action", "")).upper()
+            stage = msg.get("stage")
+            if action == "ARM":
+                self.mission_state = "ARMED"
+            elif action == "START":
+                self.mission_state = "RUNNING"
+            elif action == "PAUSE":
+                self.mission_state = "PAUSED"
+                self._zero_gateway()
+            elif action == "ABORT":
+                self.mission_state = "ABORTED"
+                self._zero_gateway()
+            elif action == "JUMP_TO_STAGE" and stage:
+                self.current_stage = str(stage)
+            else:
+                return {"ok": False, "error": f"Invalid mission action: {action!r}"}
+            return {
+                "ok": True,
+                "mission_state": self.mission_state,
+                "current_stage": self.current_stage,
+                "lease": self.lease_state(),
+            }
+        if msg_type == "get_params":
+            return {
+                "ok": True,
+                "params": {
+                    k: {"value": v[0], "min": v[1], "max": v[2]}
+                    for k, v in self.tunable_params.items()
+                },
+            }
+        if msg_type == "set_param":
+            if not self.mock.lease.can_command(operator_id, now):
+                return {
+                    "ok": False,
+                    "error": "Lease required for set_param",
+                    "lease": self.lease_state(),
+                }
+            name = str(msg.get("name", ""))
+            if name not in self.tunable_params:
+                return {"ok": False, "error": f"Unknown tunable param: {name!r}"}
+            _cur, lo, hi = self.tunable_params[name]
+            val = float(msg.get("value", _cur))
+            if val < lo or val > hi:
+                return {
+                    "ok": False,
+                    "error": f"Value {val} out of bounds [{lo}, {hi}] for {name!r}",
+                }
+            self.tunable_params[name] = (val, lo, hi)
+            return {"ok": True, "name": name, "value": val}
+        if msg_type == "ping":
+            return {"ok": True, "type": "pong", "server_time": now}
         if msg_type == "mark_clip":
             label = str(msg.get("label", "client_mark"))
             metadata = msg.get("metadata") if isinstance(msg.get("metadata"), dict) else None

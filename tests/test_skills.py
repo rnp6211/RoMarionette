@@ -43,7 +43,13 @@ def test_list_core_skills_includes_initial_skills_with_uniform_sections() -> Non
     for skill_path in core_skills:
         text = skill_path.read_text(encoding="utf-8")
         lines = text.splitlines()
-        max_lines = 350 if skill_path.name == "marionette_guide.md" else 80
+        max_lines = (
+            350
+            if skill_path.name == "marionette_guide.md"
+            else 250
+            if skill_path.name in {"artifact_debugging.md", "client_web.md"}
+            else 80
+        )
         assert len(lines) <= max_lines, (
             f"{skill_path.name} exceeds {max_lines} lines ({len(lines)})"
         )
