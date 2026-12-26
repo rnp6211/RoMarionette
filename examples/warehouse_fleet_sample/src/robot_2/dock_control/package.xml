@@ -1,0 +1,5 @@
+<package format="3">
+  <name>dock_control</name>
+  <version>0.1.0</version>
+  <description>Dock approach controller referencing /odom, /vision/beacons, and /cmd_vel.</description>
+</package>

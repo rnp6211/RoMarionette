@@ -1,0 +1,34 @@
+<sdf version="1.8">
+  <world name="warehouse_arena">
+    <model name="floor">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box><size>10 10 0.1</size></box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="beacon_stand">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <cylinder><radius>0.15</radius><length>0.6</length></cylinder>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="beacon_sphere">
+      <static>false</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <sphere><radius>0.10</radius></sphere>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+  </world>
+</sdf>

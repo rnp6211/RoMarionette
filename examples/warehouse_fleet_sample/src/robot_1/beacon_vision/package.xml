@@ -1,0 +1,5 @@
+<package format="3">
+  <name>beacon_vision</name>
+  <version>0.1.0</version>
+  <description>Beacon vision subsystem referencing /camera/image_raw and /vision/beacons.</description>
+</package>

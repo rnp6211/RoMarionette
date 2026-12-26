@@ -1,0 +1,7 @@
+<package format="3">
+  <name>warehouse_sim</name>
+  <version>0.1.0</version>
+  <description>Gazebo simulation package for the warehouse fleet sample.</description>
+  <depend>ros_gz_sim</depend>
+  <depend>ros_gz_bridge</depend>
+</package>
