@@ -70,7 +70,7 @@ services:
       [
         "bash",
         "-c",
-        "source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash && python3 -m pip install -q --no-build-isolation --no-deps -e . && (cd examples/warehouse_fleet_sample && colcon build --symlink-install && source install/setup.bash && ros2 launch warehouse_sim warehouse_sim.launch.py &) && SIM_PID=$$! && trap 'kill $$SIM_PID 2>/dev/null || true' EXIT && python3 -m pytest tests/integration/test_docker_ros_parity.py -v",
+        "source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash && uv pip install --system -e . && (cd examples/warehouse_fleet_sample && colcon build --symlink-install && source install/setup.bash && ros2 launch warehouse_sim warehouse_sim.launch.py &) && SIM_PID=$$! && trap 'kill $$SIM_PID 2>/dev/null || true' EXIT && python3 -m pytest tests/integration/test_docker_ros_parity.py -v",
       ]
 
 volumes:
