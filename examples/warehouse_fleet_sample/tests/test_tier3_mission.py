@@ -24,13 +24,31 @@ def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
                 "wait_beacons",
                 lambda: marionette_sim.wait_for_topic(beacons_topic, timeout_s=5.0),
             )
-            .step("settle_rates", lambda: marionette_sim.wait_sim(0.5))
+            .step(
+                "settle_rates",
+                lambda: marionette_sim.wait_until(
+                    lambda: marionette_sim._backend.topic_hz.get(beacons_topic, 0.0) >= 10.0,
+                    sim_timeout_s=5.0,
+                    description=f"{beacons_topic} rate >= 10 Hz",
+                ),
+            )
             .step(
                 "check_beacons",
                 lambda: (
                     marionette_sim.assert_topic_hz(beacons_topic, min_hz=10.0),
                     marionette_sim.assert_latency_within(beacons_topic, max_ms=100.0),
                     marionette_sim.note_event("mission_start"),
+                ),
+            )
+            .step(
+                "wait_reset_pose",
+                lambda: marionette_sim.wait_until(
+                    lambda: (
+                        (p := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(p.x) <= 0.15
+                    ),
+                    sim_timeout_s=5.0,
+                    description="rover_beta reset near (0,0)",
                 ),
             )
             .stage("approach")

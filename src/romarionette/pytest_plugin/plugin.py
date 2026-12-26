@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,13 +15,18 @@ import pytest
 
 from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
 from romarionette.core.orchestrator import CaseReport, render_junit_xml
-from romarionette.core.profiler import evaluate_budgets
+from romarionette.core.profiler import (
+    SessionProfiler,
+    evaluate_budgets,
+    render_rss_cpu_timeline_svg,
+)
 from romarionette.core.reporter import RunSummary, write_artifact_bundle
 from romarionette.core.runner import WAVE_ORDER
 from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
 
 _HELPERS_KEY = "_marionette_helpers"
 _CASES_KEY = "_marionette_cases"
+_PROFILER_KEY = "_marionette_profiler"
 
 
 def _progress_enabled(config: Any) -> bool:
@@ -41,13 +48,14 @@ def _progress_enabled(config: Any) -> bool:
 
 
 def make_pytest_progress_fn(config: Any) -> Callable[[str], None] | None:
-    """Return an unbuffered stderr writer when live progress is enabled."""
+    """Return an unbuffered writer bypassing pytest capture when live progress is enabled."""
     if not _progress_enabled(config):
         return None
 
     def _write(line: str) -> None:
-        sys.stderr.write(f"{line}\n")
-        sys.stderr.flush()
+        stream = getattr(sys, "__stderr__", None) or sys.stderr
+        stream.write(f"{line}\n")
+        stream.flush()
 
     return _write
 
@@ -369,6 +377,31 @@ def pytest_runtest_makereport(item: Any, call: Any) -> None:
         fn(f"[marionette] [{icon}] {item.nodeid} (wall={call.duration:.2f}s, sim={sim_t:.2f}s)")
 
 
+def pytest_sessionstart(session: Any) -> None:
+    if session.config.getoption("--marionette-artifact-dir", default=None):
+        prof = SessionProfiler()
+        prof.start()
+        setattr(session.config, _PROFILER_KEY, prof)
+
+
+def _resolve_git_commit() -> str:
+    env_commit = os.environ.get("GIT_COMMIT")
+    if env_commit:
+        return env_commit
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
 def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     raw_dir = session.config.getoption("--marionette-artifact-dir", default=None)
     if not raw_dir:
@@ -377,17 +410,30 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     helpers: dict[str, MarionetteSimHelper] = getattr(session.config, _HELPERS_KEY, {})
     cases: list[CaseReport] = getattr(session.config, _CASES_KEY, [])
     manifest = _load_optional_manifest(session.config)
+    prof: SessionProfiler | None = getattr(session.config, _PROFILER_KEY, None)
+    cpu_text: str | None = None
+    cpu_svg: str | None = None
+    heap_info: dict[str, object] | None = None
+    if prof is not None:
+        prof.stop()
+        cpu_text = prof.cpu_profile_text()
+        cpu_svg = prof.render_cpu_flamegraph_svg()
+        heap_info = prof.heap_summary()
 
     all_timeline: list[dict[str, object]] = []
     all_telemetry: list[Any] = []
     metrics_by_test: dict[str, object] = {}
     forensics_by_test: dict[str, object] = {}
+    log_chunks: list[str] = []
     for nodeid, helper in helpers.items():
         for entry in helper.timeline:
             all_timeline.append({"test": nodeid, **entry})
         all_telemetry.extend(helper.telemetry_samples)
         metrics_by_test[nodeid] = dict(helper.metrics)
-        forensics_by_test[nodeid] = helper.capture_forensics()
+        forensics_by_test[nodeid] = helper.latest_forensics()
+        log_text = helper.sim_log_text()
+        if log_text:
+            log_chunks.append(log_text)
 
     breaches = (
         evaluate_budgets(all_telemetry, manifest.performance_budgets)
@@ -396,10 +442,14 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     )
     passed = exitstatus == 0 and not breaches
     failed_msgs = [c.message for c in cases if c.status != "passed" and c.message]
+    model_sha = None
+    if manifest is not None and manifest.models:
+        model_sha = next(iter(manifest.models.values())).sha256
     summary = RunSummary(
         suite=manifest.project if manifest is not None else "pytest",
         passed=passed,
-        git_commit=os.environ.get("GIT_COMMIT", "unknown"),
+        git_commit=_resolve_git_commit(),
+        model_sha256=model_sha,
         sim_time_s=max((c.sim_time_s for c in cases), default=0.0),
         failure_reason="; ".join(failed_msgs) if failed_msgs else None,
         last_transitions=[str(e.get("message", "")) for e in all_timeline[-5:]],
@@ -412,12 +462,19 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         forensics=forensics_by_test,
         telemetry=all_telemetry,
         budget_breaches=breaches,
+        sim_logs="\n".join(log_chunks),
+        cases=[asdict(c) for c in cases],
+        heap_summary=heap_info,
+        cpu_profile_text=cpu_text,
+        cpu_flamegraph_svg=cpu_svg,
+        rss_cpu_timeline_svg=render_rss_cpu_timeline_svg(all_telemetry),
     )
     (artifact_dir / "junit.xml").write_text(
         render_junit_xml(summary.suite, cases), encoding="utf-8"
     )
-    sys.stderr.write(f"[marionette] Artifacts written to: {artifact_dir}\n")
-    sys.stderr.flush()
+    stream = getattr(sys, "__stderr__", None) or sys.stderr
+    stream.write(f"[marionette] Artifacts written to: {artifact_dir}\n")
+    stream.flush()
 
 
 @pytest.fixture

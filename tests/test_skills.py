@@ -11,6 +11,7 @@ from romarionette.core.skills import (
 )
 
 EXPECTED_CORE_SKILLS = [
+    "artifact_debugging.md",
     "client_web.md",
     "control.md",
     "marionette_dev.md",

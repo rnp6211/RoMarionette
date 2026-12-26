@@ -184,7 +184,7 @@ class MarionetteSimHelper:
         backend: SimBackend,
         *,
         progress_fn: Callable[[str], None] | None = None,
-        heartbeat_wall_s: float = 2.0,
+        heartbeat_wall_s: float = 5.0,
     ) -> None:
         self._backend: SimBackend = backend
         self.metrics: dict[str, float] = {}
@@ -195,6 +195,7 @@ class MarionetteSimHelper:
         self._heartbeat_wall_s = max(0.2, float(heartbeat_wall_s))
         self._current_stage = "default"
         self._wall_start = time.monotonic()
+        self._last_forensics: dict[str, object] | None = None
 
     def _rtf(self) -> float | None:
         fn = getattr(self._backend, "rtf_sample", None)
@@ -404,16 +405,70 @@ class MarionetteSimHelper:
                 for entity, pose in all_poses_fn().items():
                     poses[entity] = asdict(pose)
         counts_fn = getattr(self._backend, "topic_counts", None)
+        history_fn = getattr(self._backend, "pose_history", None)
         return {
             "sim_time": self.sim_time(),
             "metrics": dict(self.metrics),
             "poses": poses,
+            "pose_history": history_fn() if callable(history_fn) else {},
+            "last_cmd_vel": getattr(self._backend, "last_cmd_vel", None),
             "stage_timings": dict(self.stage_timings),
             "topic_hz": dict(getattr(self._backend, "topic_hz", {}) or {}),
             "topic_counts": counts_fn() if callable(counts_fn) else {},
             "rtf": self._rtf(),
             "rss_mb": _sample_rss_mb(),
         }
+
+    def latest_forensics(self) -> dict[str, object]:
+        """Return pre-teardown forensics snapshot captured before ``isolation_scope`` resets."""
+        if self._last_forensics is not None:
+            return dict(self._last_forensics)
+        return self.capture_forensics()
+
+    def assert_converges(
+        self,
+        entity: str,
+        target: Pose,
+        *,
+        xy_tol: float,
+        sim_timeout_s: float,
+        hold_s: float = 0.0,
+        max_drift_m: float = 0.02,
+    ) -> float:
+        """Wait for ``entity`` to reach ``target`` within ``xy_tol`` and optionally hold steady."""
+        start_t = self.sim_time()
+        self.wait_until(
+            lambda: (
+                (p := self._backend.pose(entity)) is not None
+                and math.hypot(p.x - target.x, p.y - target.y) <= xy_tol
+            ),
+            sim_timeout_s=sim_timeout_s,
+            description=f"{entity} converging to ({target.x:.2f},{target.y:.2f})",
+        )
+        converge_s = self.sim_time() - start_t
+        self.metrics[f"{entity}.convergence_s"] = converge_s
+        self.assert_pose_within(entity, target, xy_tol=xy_tol)
+        if hold_s > 0.0:
+            self.assert_no_drift(entity, duration_s=hold_s, max_drift_m=max_drift_m)
+        return converge_s
+
+    def assert_topic_active(
+        self, topic: str, *, min_messages: int = 2, duration_s: float = 1.0
+    ) -> int:
+        """Assert ``topic`` message count increases by at least ``min_messages`` over sim-time."""
+        counts_fn = getattr(self._backend, "topic_message_count", None)
+        if not callable(counts_fn):
+            raise NotImplementedError("Backend does not support topic_message_count().")
+        before = int(counts_fn(topic))
+        self.wait_sim(duration_s)
+        delta = int(counts_fn(topic)) - before
+        self.metrics[f"{topic}.delta_msgs"] = float(delta)
+        if delta < min_messages:
+            raise AssertionError(
+                f"Topic {topic!r} received {delta} msgs in {duration_s:.2f}s sim "
+                f"(expected >= {min_messages})."
+            )
+        return delta
 
     def zero_cmd_vel(self) -> bool:
         """Publish zero velocity command if supported by the backend."""
@@ -451,6 +506,7 @@ class MarionetteSimHelper:
         try:
             yield cutoff
         finally:
+            self._last_forensics = self.capture_forensics()
             if zero_vel:
                 self.zero_cmd_vel()
             self.reset_topic_cache()

@@ -34,16 +34,15 @@ class DockControlNode(Node):
 
     def _on_odom(self, msg: Odometry) -> None:
         target_x = float(self.get_parameter("target_x").value)
-        target_y = float(self.get_parameter("target_y").value)
         tol = float(self.get_parameter("arrival_tol_m").value)
 
         x = float(msg.pose.pose.position.x)
-        y = float(msg.pose.pose.position.y)
-        dist = math.hypot(target_x - x, target_y - y)
+        err_x = target_x - x
 
         twist = Twist()
-        if dist > tol:
-            twist.linear.x = min(0.5, max(0.08, dist * 0.8))
+        if abs(err_x) > tol:
+            speed = min(0.5, max(0.05, abs(err_x) * 0.8))
+            twist.linear.x = math.copysign(speed, err_x)
         else:
             twist.linear.x = 0.0
         self._cmd_pub.publish(twist)

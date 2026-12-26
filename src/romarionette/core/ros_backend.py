@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from typing import Any
 
 from romarionette.core.schema import MarionetteConfig
 from romarionette.core.sim_bridge import Pose, SimBridgeClient
 
 _NODE_SEQ = 0
+_ROSOUT_LEVELS: dict[int, str] = {
+    10: "DEBUG",
+    20: "INFO",
+    30: "WARN",
+    40: "ERROR",
+    50: "FATAL",
+}
 
 
 def _next_node_seq() -> int:
@@ -62,6 +70,9 @@ class Ros2SimBackend:
         self._rtf_samples: list[float] = []
         self._prev_clock: tuple[float, float] | None = None
         self._poses: dict[str, Pose] = {}
+        self._pose_history: dict[str, deque[dict[str, float]]] = {}
+        self._logs: deque[str] = deque(maxlen=2000)
+        self.last_cmd_vel: tuple[float, float, float] | None = None
 
         self.topics: dict[str, str] = dict(config.topics)
         self._topic_clock = self.topics.get("clock", "/clock")
@@ -89,6 +100,14 @@ class Ros2SimBackend:
             self._on_beacon,
             qos_profile_sensor_data,
         )
+        try:
+            from rcl_interfaces.msg import Log as RosLog
+
+            self._node.create_subscription(
+                RosLog, "/rosout", self._on_rosout, qos_profile_sensor_data
+            )
+        except ImportError:
+            pass
         self._cmd_vel_pub = self._node.create_publisher(Twist, self._topic_cmd_vel, 10)
         self._messages: dict[str, tuple[float, Any]] = {}
         self.topic_hz: dict[str, float] = {}
@@ -110,6 +129,16 @@ class Ros2SimBackend:
         ori = msg.pose.pose.orientation
         pose = Pose(x=float(pos.x), y=float(pos.y), z=float(pos.z), yaw=self._yaw_from_quat(ori))
         self._poses[entity] = pose
+        hist = self._pose_history.setdefault(entity, deque(maxlen=50))
+        hist.append(
+            {
+                "sim_time": round(self._sim_t, 4),
+                "x": round(pose.x, 4),
+                "y": round(pose.y, 4),
+                "z": round(pose.z, 4),
+                "yaw": round(pose.yaw, 4),
+            }
+        )
         prev = self._last_rx.get(topic)
         self._last_rx[topic] = self._sim_t
         self._counts[topic] = self._counts.get(topic, 0) + 1
@@ -131,6 +160,16 @@ class Ros2SimBackend:
         if prev is not None and self._sim_t > prev:
             self.topic_hz[self._topic_beacons] = 1.0 / (self._sim_t - prev)
 
+    def _on_rosout(self, msg: Any) -> None:
+        level = _ROSOUT_LEVELS.get(int(getattr(msg, "level", 20)), "INFO")
+        name = str(getattr(msg, "name", "ros"))
+        text = str(getattr(msg, "msg", ""))
+        self._logs.append(f"[{level}] [{name}]: {text}")
+
+    def pose_history(self) -> dict[str, list[dict[str, float]]]:
+        """Return recent pose trajectories per entity."""
+        return {k: list(v) for k, v in self._pose_history.items()}
+
     def all_poses(self) -> dict[str, Pose]:
         """Return a shallow snapshot of all known entity poses."""
         return dict(self._poses)
@@ -140,6 +179,7 @@ class Ros2SimBackend:
         return dict(self._counts)
 
     def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
+        self.last_cmd_vel = (float(vx), float(vy), float(wz))
         twist = self._twist_cls()
         twist.linear.x = float(vx)
         twist.linear.y = float(vy)
@@ -151,7 +191,7 @@ class Ros2SimBackend:
         return self._messages.get(topic)
 
     def log_lines(self) -> list[str]:
-        return []
+        return list(self._logs)
 
     def _on_clock(self, msg: Any) -> None:
         now_wall = time.monotonic()

@@ -49,7 +49,12 @@ def test_write_artifact_bundle_without_perception(tmp_path: Path) -> None:
 
     artifacts = write_artifact_bundle(output_dir, summary, timeline)
 
-    assert set(artifacts.keys()) == {"summary.json", "timeline.jsonl", "report.html"}
+    assert set(artifacts.keys()) == {
+        "summary.json",
+        "timeline.jsonl",
+        "diagnosis.json",
+        "report.html",
+    }
     assert "perception_eval.json" not in artifacts
     assert not (output_dir / "perception_eval.json").exists()
 
@@ -85,6 +90,7 @@ def test_write_artifact_bundle_with_perception_and_empty_timeline(tmp_path: Path
     assert set(artifacts.keys()) == {
         "summary.json",
         "timeline.jsonl",
+        "diagnosis.json",
         "report.html",
         "perception_eval.json",
     }

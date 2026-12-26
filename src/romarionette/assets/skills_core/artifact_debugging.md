@@ -1,0 +1,35 @@
+# Marionette Artifact Debugging Playbook
+
+Fast, structured triage guide for diagnosing failing or slow Marionette simulation and hardware test runs using the forensic artifact bundle.
+
+## Trigger Scope
+- A Tier 1, Tier 2, Tier 3, or HIL test fails, times out, or breaches a performance budget.
+- Investigating unexpected robot drift, missed convergence, stale topics, or high CPU/RSS/heap usage.
+- Reviewing a run bundle in `.marionette/artifacts/<run>/`.
+
+## Hard Constraints (Do / Don't)
+- **Read `diagnosis.json` first:** Always inspect `diagnosis.json` and `summary.json` before digging into raw logs or modifying robot code.
+- **Correlate sim-time, not wall-time:** Match entries across `timeline.jsonl`, `forensics.json`, `rosout.log`, and `profiles/telemetry.csv` using `sim_time`.
+- **Never weaken assertions to pass:** Fix the underlying robot controller, bridge, or readiness condition—never loosen tolerances or skip failing tests without root-cause evidence.
+
+## Reference Boilerplate
+
+### 1. 60-Second Triage Read Order
+1. `diagnosis.json` — Automated failure categories (`TOPIC_MISSING`, `CLOCK_STALL`, `DRIFT_EXCEEDED`, `POSE_CONVERGENCE`, `BUDGET_BREACH`, `ROS_LOG_ERROR`), last transitions, and `WARN`/`ERROR`/`FATAL` lines.
+2. `summary.json` — Pass/fail, `git_commit`, `model_sha256`, `sim_time_s`, and `budget_breaches`.
+3. `forensics.json` — Pre-teardown `poses`, `pose_history` trajectory ring buffer, `last_cmd_vel`, `topic_hz`, `topic_counts`, `stage_timings`, `rtf`, and `rss_mb`.
+4. `timeline.jsonl` — Chronological `isolation_scope`, `stage_*`, `step_*`, and 5s `heartbeat` events.
+5. `rosout.log` & `sim.log` — ROS 2 node logs and Gazebo/bridge stdout+stderr.
+6. `profiles/` — `rss_cpu_timeline.svg`, `cpu_flamegraph.svg`, `cpu_profile.txt`, `heap_summary.json`, `telemetry.csv`, and `summary.json`.
+
+### 2. Symptom -> Root-Cause Matrix
+- **`TOPIC_MISSING`:** Check `sim.log` for missing `ros_gz_bridge` mapping or crashed node; verify `topic_counts` in `forensics.json`.
+- **`CLOCK_STALL`:** Confirm Gazebo is running (`-r` unpaused) and `/clock` is bridged; check `ros_backend.sync_clock()`.
+- **`DRIFT_EXCEEDED`:** Inspect `pose_history` and `last_cmd_vel` in `forensics.json` to see if residual momentum or un-zeroed commands moved the chassis.
+- **`POSE_CONVERGENCE`:** Check `stage_timings["approach"]` and `pose_history` to see whether the robot stalled, overshot, or moved in the wrong direction.
+- **`BUDGET_BREACH`:** Open `profiles/rss_cpu_timeline.svg` and `profiles/heap_summary.json` for RTF dips or memory growth; open `profiles/cpu_flamegraph.svg` for hot functions.
+
+## Required Verification Command
+```bash
+romarionette audit && pytest --marionette-manifest=marionette.yaml --marionette-progress=on --marionette-artifact-dir=.marionette/artifacts/verify
+```
