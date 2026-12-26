@@ -176,3 +176,31 @@ def test_boolean_return_handling(
     assert client.pause() is expected
     assert client.unpause() is expected
     assert client.set_entity_pose("rover", Pose(x=1.0, y=2.0)) is expected
+
+
+def test_spawn_box_obstacle_builds_create_service_command() -> None:
+    calls: list[list[str]] = []
+
+    def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="data: true\n", stderr="")
+
+    client = SimBridgeClient("field_world", runner=fake_runner, ros_distro="humble")
+    assert client.spawn_box_obstacle("crate_1", Pose(1.0, 2.0, 0.5, 0.0), (0.4, 0.4, 1.0))
+    assert len(calls) == 1
+    assert "/world/field_world/create" in calls[0]
+    assert any("crate_1" in part and "0.4 0.4 1.0" in part for part in calls[0])
+
+
+def test_remove_entity_builds_remove_service_command() -> None:
+    calls: list[list[str]] = []
+
+    def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="data: true\n", stderr="")
+
+    client = SimBridgeClient("field_world", runner=fake_runner, ros_distro="jazzy")
+    assert client.remove_entity("crate_1")
+    assert len(calls) == 1
+    assert "/world/field_world/remove" in calls[0]
+    assert any('name: "crate_1"' in part and "type: MODEL" in part for part in calls[0])

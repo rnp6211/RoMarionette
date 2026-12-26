@@ -174,3 +174,34 @@ class SimBridgeClient:
             f"orientation: {{x: {qx}, y: {qy}, z: {qz}, w: {qw}}}"
         )
         return self._call_service("set_pose", "Pose", "Boolean", payload)
+
+    def spawn_box_obstacle(
+        self,
+        name: str,
+        pose: Pose,
+        size: tuple[float, float, float] = (0.5, 0.5, 1.0),
+        *,
+        static: bool = True,
+    ) -> bool:
+        """Spawn a box obstacle SDF model via ``/world/<world_name>/create``."""
+        entity = _require_non_empty(name, "name")
+        sx, sy, sz = size
+        static_str = "true" if static else "false"
+        sdf = (
+            f'<sdf version="1.8"><model name="{entity}">'
+            f"<static>{static_str}</static>"
+            f"<pose>{pose.x} {pose.y} {pose.z} 0 0 {pose.yaw}</pose>"
+            '<link name="link"><collision name="col"><geometry>'
+            f"<box><size>{sx} {sy} {sz}</size></box>"
+            "</geometry></collision></link></model></sdf>"
+        )
+        escaped_sdf = _escape_proto_string(sdf)
+        payload = f'sdf: "{escaped_sdf}"'
+        return self._call_service("create", "EntityFactory", "Boolean", payload)
+
+    def remove_entity(self, name: str) -> bool:
+        """Remove a model entity from the world via ``/world/<world_name>/remove``."""
+        entity = _require_non_empty(name, "name")
+        escaped_name = _escape_proto_string(entity)
+        payload = f'name: "{escaped_name}", type: MODEL'
+        return self._call_service("remove", "Entity", "Boolean", payload)
