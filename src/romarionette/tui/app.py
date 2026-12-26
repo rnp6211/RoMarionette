@@ -762,6 +762,23 @@ def _build_client_app(workspace_root: Path) -> Any:
             if event.button.id == "btn-close-help":
                 self.dismiss()
 
+    _FOCUS_RING: dict[str, tuple[str, ...]] = {
+        "client_control": ("#btn-c-ready", "#c-control-table", "#c-control-log"),
+        "client_endpoints": ("#btn-c-probe", "#c-endpoints-table"),
+        "client_generated": ("#c-gen-table",),
+        "client_dev": ("#c-skills-table",),
+    }
+    _TOOLBAR_BUTTONS: dict[str, tuple[str, ...]] = {
+        "client_control": ("#btn-c-ready", "#btn-c-sync", "#btn-c-doctor", "#btn-c-help"),
+        "client_endpoints": ("#btn-c-probe",),
+    }
+    _PRIMARY_TABLE: dict[str, str] = {
+        "client_control": "#c-control-table",
+        "client_endpoints": "#c-endpoints-table",
+        "client_generated": "#c-gen-table",
+        "client_dev": "#c-skills-table",
+    }
+
     class MarionetteClientCockpitApp(App[None]):
         """Dedicated 4-tab cockpit for Marionette Client (PWA) workspaces."""
 
@@ -898,9 +915,18 @@ def _build_client_app(workspace_root: Path) -> Any:
             for name, path in self._skills:
                 table.add_row(name, str(path))
 
+        def _active_tab_id(self) -> str:
+            return str(self.query_one(TabbedContent).active or CLIENT_TAB_IDS[0])
+
+        def _focus_active_table(self, tab_id: str) -> None:
+            selector = _PRIMARY_TABLE.get(tab_id)
+            if selector is not None:
+                self.query_one(selector, DataTable).focus()
+
         def action_select_tab(self, tab_id: str) -> None:
             self.query_one(TabbedContent).active = tab_id
             self._set_mirror_bar(_CLIENT_CLI_BY_ID[tab_id])
+            self._focus_active_table(tab_id)
 
         def action_prev_tab(self) -> None:
             cur = str(self.query_one(TabbedContent).active or CLIENT_TAB_IDS[0])
