@@ -98,15 +98,32 @@ class ScenarioSequence:
         self._stages[-1][1].append((label, fn))
         return self
 
-    def run(self, clock_fn: Callable[[], float]) -> list[dict[str, float | str]]:
+    def run(
+        self,
+        clock_fn: Callable[[], float],
+        *,
+        on_stage: Callable[[str, str, float], None] | None = None,
+        on_step: Callable[[str, str, str, float], None] | None = None,
+    ) -> list[dict[str, float | str]]:
         """Execute stages sequentially and record per-stage ``sim_time_s`` via ``clock_fn``."""
         results: list[dict[str, float | str]] = []
         for stage_name, steps in self._stages:
             start_s = float(clock_fn())
-            for _label, fn in steps:
+            if on_stage is not None:
+                on_stage("start", stage_name, 0.0)
+            for label, fn in steps:
+                step_start = float(clock_fn())
+                if on_step is not None:
+                    on_step("start", stage_name, label, 0.0)
                 fn()
+                step_end = float(clock_fn())
+                if on_step is not None:
+                    on_step("end", stage_name, label, step_end - step_start)
             end_s = float(clock_fn())
-            results.append({"stage": stage_name, "sim_time_s": end_s - start_s})
+            elapsed_s = end_s - start_s
+            if on_stage is not None:
+                on_stage("end", stage_name, elapsed_s)
+            results.append({"stage": stage_name, "sim_time_s": elapsed_s})
         return results
 
 

@@ -5,15 +5,32 @@ from __future__ import annotations
 import math
 import os
 import subprocess
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from types import TracebackType
 from typing import Any, Protocol, runtime_checkable
 
+from romarionette.core.profiler import TelemetrySample
 from romarionette.core.recorder import MARKER_TOPIC, RecordedEvent
 from romarionette.core.runner import ScenarioSequence
 from romarionette.core.sim_bridge import Pose
+
+
+def _sample_rss_mb() -> float | None:
+    """Return current process RSS in MB using stdlib (zero heavy deps)."""
+    statm = "/proc/self/statm"
+    if os.path.exists(statm):
+        try:
+            with open(statm, encoding="utf-8") as handle:
+                pages = int(handle.read().split()[1])
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            return (pages * page_size) / (1024.0 * 1024.0)
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
+
 
 _DEFAULT_SPIN_DT = 0.05
 _SIM_EPS = 1e-12
@@ -162,9 +179,65 @@ class FakeSimBackend:
 class MarionetteSimHelper:
     """High-level sim-time synchronization, control, and forensics helper."""
 
-    def __init__(self, backend: SimBackend) -> None:
+    def __init__(
+        self,
+        backend: SimBackend,
+        *,
+        progress_fn: Callable[[str], None] | None = None,
+        heartbeat_wall_s: float = 5.0,
+    ) -> None:
         self._backend: SimBackend = backend
         self.metrics: dict[str, float] = {}
+        self.timeline: list[dict[str, object]] = []
+        self.telemetry_samples: list[TelemetrySample] = []
+        self.stage_timings: dict[str, float] = {}
+        self._progress_fn = progress_fn
+        self._heartbeat_wall_s = max(0.2, float(heartbeat_wall_s))
+        self._current_stage = "default"
+        self._wall_start = time.monotonic()
+        self._last_forensics: dict[str, object] | None = None
+
+    def _rtf(self) -> float | None:
+        fn = getattr(self._backend, "rtf_sample", None)
+        if callable(fn):
+            val = fn()
+            return float(val) if val is not None else None
+        return None
+
+    def _emit_status(self, message: str, *, event_type: str = "progress", **data: object) -> None:
+        sim_t = self.sim_time()
+        wall_t = time.monotonic() - self._wall_start
+        rtf = self._rtf()
+        rss_mb = _sample_rss_mb()
+        self.timeline.append(
+            {
+                "event": event_type,
+                "stage": self._current_stage,
+                "sim_time": round(sim_t, 4),
+                "wall_time": round(wall_t, 4),
+                "rtf": round(rtf, 3) if rtf is not None else None,
+                "message": message,
+                **data,
+            }
+        )
+        hz_map = dict(getattr(self._backend, "topic_hz", {}) or {})
+        self.telemetry_samples.append(
+            TelemetrySample(
+                sim_time=sim_t,
+                wall_time=wall_t,
+                stage=self._current_stage,
+                rtf=rtf,
+                node_rss_mb={"pytest": rss_mb} if rss_mb is not None else {},
+                node_hz={k: float(v) for k, v in hz_map.items()},
+            )
+        )
+        if self._progress_fn is not None:
+            parts = [f"t={sim_t:.2f}s"]
+            if rtf is not None:
+                parts.append(f"RTF={rtf:.2f}")
+            if rss_mb is not None:
+                parts.append(f"RSS={rss_mb:.0f}MB")
+            self._progress_fn(f"[marionette]   [{' | '.join(parts)}] {message}")
 
     def sim_time(self) -> float:
         """Return the current simulation time from the backend."""
@@ -187,9 +260,12 @@ class MarionetteSimHelper:
         target_t: float,
         predicate: Callable[[], bool] | None = None,
         on_stall: Callable[[float], Exception],
+        description: str | None = None,
     ) -> bool:
         """Advance backend via ``spin_once`` until ``target_t`` or ``predicate()`` holds."""
         stalled_spins = 0
+        start_t = self._backend.sim_time()
+        last_hb = time.monotonic()
         while self._backend.sim_time() + _SIM_EPS < target_t:
             before = self._backend.sim_time()
             remaining = target_t - before
@@ -199,6 +275,15 @@ class MarionetteSimHelper:
 
             if predicate is not None and predicate():
                 return True
+
+            if description and (time.monotonic() - last_hb) >= self._heartbeat_wall_s:
+                last_hb = time.monotonic()
+                elapsed = after - start_t
+                total = target_t - start_t
+                self._emit_status(
+                    f"... waiting '{description}' ({elapsed:.2f}s / {total:.2f}s sim)",
+                    event_type="heartbeat",
+                )
 
             if after <= before:
                 stalled_spins += 1
@@ -241,6 +326,7 @@ class MarionetteSimHelper:
         matched = self._spin_until(
             target_t=target_t,
             predicate=predicate,
+            description=description,
             on_stall=lambda current_t: AssertionError(
                 f"Timed out waiting for {description!r}: sim-time stalled at {current_t:.3f}s "
                 f"(start={start_t:.3f}s, timeout={timeout:.3f}s)"
@@ -307,16 +393,82 @@ class MarionetteSimHelper:
         return float(age)
 
     def capture_forensics(self, entities: Sequence[str] = ()) -> dict[str, object]:
-        """Capture a JSON-serializable snapshot of sim time, metrics, and entity poses."""
+        """Capture a JSON-serializable snapshot of sim time, metrics, poses, and topic stats."""
         poses: dict[str, dict[str, float] | None] = {}
-        for entity in entities:
-            pose = self._backend.pose(entity)
-            poses[entity] = asdict(pose) if pose is not None else None
+        if entities:
+            for entity in entities:
+                pose = self._backend.pose(entity)
+                poses[entity] = asdict(pose) if pose is not None else None
+        else:
+            all_poses_fn = getattr(self._backend, "all_poses", None)
+            if callable(all_poses_fn):
+                for entity, pose in all_poses_fn().items():
+                    poses[entity] = asdict(pose)
+        counts_fn = getattr(self._backend, "topic_counts", None)
+        history_fn = getattr(self._backend, "pose_history", None)
         return {
             "sim_time": self.sim_time(),
             "metrics": dict(self.metrics),
             "poses": poses,
+            "pose_history": history_fn() if callable(history_fn) else {},
+            "last_cmd_vel": getattr(self._backend, "last_cmd_vel", None),
+            "stage_timings": dict(self.stage_timings),
+            "topic_hz": dict(getattr(self._backend, "topic_hz", {}) or {}),
+            "topic_counts": counts_fn() if callable(counts_fn) else {},
+            "rtf": self._rtf(),
+            "rss_mb": _sample_rss_mb(),
         }
+
+    def latest_forensics(self) -> dict[str, object]:
+        """Return pre-teardown forensics snapshot captured before ``isolation_scope`` resets."""
+        if self._last_forensics is not None:
+            return dict(self._last_forensics)
+        return self.capture_forensics()
+
+    def assert_converges(
+        self,
+        entity: str,
+        target: Pose,
+        *,
+        xy_tol: float,
+        sim_timeout_s: float,
+        hold_s: float = 0.0,
+        max_drift_m: float = 0.02,
+    ) -> float:
+        """Wait for ``entity`` to reach ``target`` within ``xy_tol`` and optionally hold steady."""
+        start_t = self.sim_time()
+        self.wait_until(
+            lambda: (
+                (p := self._backend.pose(entity)) is not None
+                and math.hypot(p.x - target.x, p.y - target.y) <= xy_tol
+            ),
+            sim_timeout_s=sim_timeout_s,
+            description=f"{entity} converging to ({target.x:.2f},{target.y:.2f})",
+        )
+        converge_s = self.sim_time() - start_t
+        self.metrics[f"{entity}.convergence_s"] = converge_s
+        self.assert_pose_within(entity, target, xy_tol=xy_tol)
+        if hold_s > 0.0:
+            self.assert_no_drift(entity, duration_s=hold_s, max_drift_m=max_drift_m)
+        return converge_s
+
+    def assert_topic_active(
+        self, topic: str, *, min_messages: int = 2, duration_s: float = 1.0
+    ) -> int:
+        """Assert ``topic`` message count increases by at least ``min_messages`` over sim-time."""
+        counts_fn = getattr(self._backend, "topic_message_count", None)
+        if not callable(counts_fn):
+            raise NotImplementedError("Backend does not support topic_message_count().")
+        before = int(counts_fn(topic))
+        self.wait_sim(duration_s)
+        delta = int(counts_fn(topic)) - before
+        self.metrics[f"{topic}.delta_msgs"] = float(delta)
+        if delta < min_messages:
+            raise AssertionError(
+                f"Topic {topic!r} received {delta} msgs in {duration_s:.2f}s sim "
+                f"(expected >= {min_messages})."
+            )
+        return delta
 
     def zero_cmd_vel(self) -> bool:
         """Publish zero velocity command if supported by the backend."""
@@ -348,9 +500,13 @@ class MarionetteSimHelper:
                 self._backend.set_entity_pose(entity, pose)
         cutoff = self.reset_topic_cache()
         self._backend.unpause()
+        if entity_poses:
+            summary = ", ".join(f"{k}=({v.x:.2f},{v.y:.2f})" for k, v in entity_poses.items())
+            self._emit_status(f"isolation_scope: reset {summary}", event_type="isolation_scope")
         try:
             yield cutoff
         finally:
+            self._last_forensics = self.capture_forensics()
             if zero_vel:
                 self.zero_cmd_vel()
             self.reset_topic_cache()
@@ -364,6 +520,7 @@ class MarionetteSimHelper:
         self._spin_until(
             target_t=target_t,
             predicate=lambda: self._backend.topic_age_s(topic) is not None,
+            description=f"topic {topic}",
             on_stall=lambda now: TimeoutError(f"Topic {topic!r} not seen at sim_time={now:.3f}."),
         )
         if self._backend.topic_age_s(topic) is None:

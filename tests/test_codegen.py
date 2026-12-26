@@ -97,6 +97,7 @@ def test_generate_ros_params_writes_runtime_and_subsystem_files(tmp_path: Path) 
                 "sim_seed": 123,
                 "readiness_topics": ["/clock", "/odom", "/scan"],
                 "require_clock": True,
+                "topics": {},
             }
         }
     }
@@ -151,6 +152,7 @@ def test_generate_ros_params_handles_empty_subsystems(tmp_path: Path) -> None:
                 "sim_seed": 42,
                 "readiness_topics": [],
                 "require_clock": True,
+                "topics": {},
             }
         }
     }

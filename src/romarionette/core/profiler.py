@@ -1,6 +1,12 @@
 """Telemetry sampling types and performance budget evaluation for Marionette."""
 
+import cProfile
+import html
+import io
 import math
+import os
+import pstats
+import tracemalloc
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -262,10 +268,173 @@ def sample_process_metrics(pid: int) -> dict[str, float]:
     }
 
 
+def sample_live_ros_processes(
+    patterns: tuple[str, ...] = (
+        "ign",
+        "parameter_bridge",
+        "beacon_vision_node",
+        "dock_control_node",
+    ),
+) -> dict[str, dict[str, float]]:
+    """Sample RSS MB, CPU time (s), threads, and open FDs from Linux ``/proc`` (zero-dep)."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return {}
+    clk_tck = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+    results: dict[str, dict[str, float]] = {}
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (
+                (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+            )
+            matched = next((pat for pat in patterns if pat in cmdline), None)
+            if matched is None:
+                continue
+            rss_mb = 0.0
+            threads = 1.0
+            for line in (
+                (entry / "status").read_text(encoding="utf-8", errors="ignore").splitlines()
+            ):
+                if line.startswith("VmRSS:"):
+                    rss_mb = float(line.split()[1]) / 1024.0
+                elif line.startswith("Threads:"):
+                    threads = float(line.split()[1])
+            stat_parts = (
+                (entry / "stat").read_text(encoding="utf-8", errors="ignore").split(")")[-1].split()
+            )
+            cpu_time_s = (float(stat_parts[11]) + float(stat_parts[12])) / clk_tck
+            fds = float(len(list((entry / "fd").iterdir())))
+            results[matched] = {
+                "pid": float(entry.name),
+                "rss_mb": round(rss_mb, 2),
+                "cpu_time_s": round(cpu_time_s, 3),
+                "threads": threads,
+                "fds": fds,
+            }
+        except (OSError, ValueError, IndexError):
+            continue
+    return results
+
+
+def render_rss_cpu_timeline_svg(samples: list[TelemetrySample]) -> str:
+    """Render a self-contained SVG chart of RSS MB and RTF over ``sim_time``."""
+    width, height, pad = 720, 220, 36
+    if not samples:
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><text x="20" y="40">No telemetry samples</text></svg>'
+    times = [s.sim_time for s in samples]
+    t_min, t_max = min(times), max(times)
+    t_span = max(t_max - t_min, 1e-6)
+    rss_vals = [max(s.node_rss_mb.values(), default=0.0) for s in samples]
+    rss_max = max(max(rss_vals), 1.0)
+    rtf_vals = [s.rtf if s.rtf is not None else 0.0 for s in samples]
+    rtf_max = max(max(rtf_vals), 1.0)
+
+    def _xy(t: float, val: float, v_max: float) -> str:
+        x = pad + ((t - t_min) / t_span) * (width - 2 * pad)
+        y = (height - pad) - (val / v_max) * (height - 2 * pad)
+        return f"{x:.1f},{y:.1f}"
+
+    rss_pts = " ".join(_xy(t, v, rss_max) for t, v in zip(times, rss_vals, strict=True))
+    rtf_pts = " ".join(_xy(t, v, rtf_max) for t, v in zip(times, rtf_vals, strict=True))
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        'style="background:#0f172a;color:#e2e8f0;font-family:monospace;border-radius:6px">'
+        f'<text x="{pad}" y="20" fill="#e2e8f0" font-size="12">'
+        f"RSS (cyan, max {rss_max:.1f} MB) &amp; RTF (amber, max {rtf_max:.2f}) vs sim_time ({t_min:.1f}s–{t_max:.1f}s)</text>"
+        f'<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="{rss_pts}"/>'
+        f'<polyline fill="none" stroke="#fbbf24" stroke-width="2" points="{rtf_pts}"/>'
+        f"</svg>"
+    )
+
+
+class SessionProfiler:
+    """Zero-dep stdlib profiler capturing ``cProfile`` CPU clock + ``tracemalloc`` heap."""
+
+    def __init__(self) -> None:
+        self._cp = cProfile.Profile()
+        self._active = False
+        self._started_tracemalloc = False
+
+    def start(self) -> None:
+        if self._active:
+            return
+        self._active = True
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            self._started_tracemalloc = True
+        self._cp.enable()
+
+    def stop(self) -> None:
+        if not self._active:
+            return
+        self._cp.disable()
+        self._active = False
+
+    def cpu_profile_text(self, top_n: int = 25) -> str:
+        stream = io.StringIO()
+        pstats.Stats(self._cp, stream=stream).sort_stats("cumulative").print_stats(top_n)
+        return stream.getvalue()
+
+    def heap_summary(self, top_n: int = 15) -> dict[str, object]:
+        if not tracemalloc.is_tracing():
+            return {"current_mb": 0.0, "peak_mb": 0.0, "top_allocations": []}
+        current, peak = tracemalloc.get_traced_memory()
+        snap = tracemalloc.take_snapshot()
+        top_stats = snap.statistics("lineno")[:top_n]
+        if self._started_tracemalloc:
+            tracemalloc.stop()
+            self._started_tracemalloc = False
+        return {
+            "current_mb": round(current / (1024.0 * 1024.0), 3),
+            "peak_mb": round(peak / (1024.0 * 1024.0), 3),
+            "top_allocations": [
+                {
+                    "location": str(stat.traceback[0]),
+                    "size_kb": round(stat.size / 1024.0, 2),
+                    "count": stat.count,
+                }
+                for stat in top_stats
+            ],
+        }
+
+    def render_cpu_flamegraph_svg(self, top_n: int = 20) -> str:
+        """Render a self-contained horizontal bar SVG flamegraph from cumulative CPU time."""
+        stats = pstats.Stats(self._cp).stats
+        rows = sorted(
+            ((v[3], f"{Path(k[0]).name}:{k[1]}:{k[2]}") for k, v in stats.items() if v[3] > 0.0),
+            reverse=True,
+        )[:top_n]
+        width = 720
+        bar_h = 20
+        height = max(60, 40 + len(rows) * (bar_h + 4))
+        total = max((r[0] for r in rows), default=1e-6)
+        bars: list[str] = []
+        for idx, (cum_s, label) in enumerate(rows):
+            y = 32 + idx * (bar_h + 4)
+            w = max(4.0, (cum_s / total) * (width - 24))
+            escaped = html.escape(f"{label} ({cum_s:.4f}s)", quote=True)
+            bars.append(
+                f'<rect x="12" y="{y}" width="{w:.1f}" height="{bar_h}" fill="#f97316" rx="2"/>'
+                f'<text x="18" y="{y + 14}" fill="#f8fafc" font-size="11">{escaped}</text>'
+            )
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            'style="background:#0f172a;font-family:monospace;border-radius:6px">'
+            '<text x="12" y="20" fill="#e2e8f0" font-size="12">CPU Cumulative Time Flamegraph (cProfile)</text>'
+            + "".join(bars)
+            + "</svg>"
+        )
+
+
 __all__ = [
     "BudgetBreach",
+    "SessionProfiler",
     "TelemetrySample",
     "build_deep_profile_command",
     "evaluate_budgets",
+    "render_rss_cpu_timeline_svg",
+    "sample_live_ros_processes",
     "sample_process_metrics",
 ]

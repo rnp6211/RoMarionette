@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import html
 import json
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 _HASH_CHUNK_SIZE = 65536
 
@@ -34,9 +36,62 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _render_html_report(summary: RunSummary, timeline_count: int) -> str:
-    """Render an HTML5 summary report with all dynamic values HTML-escaped."""
+def diagnose_run(
+    summary: RunSummary,
+    timeline: list[dict[str, object]],
+    *,
+    sim_logs: str | None = None,
+    budget_breaches: list[Any] | None = None,
+    forensics: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Classify run health and correlate evidence for fast failure triage."""
+    reason = summary.failure_reason or ""
+    warn_lines = [
+        line
+        for line in (sim_logs or "").splitlines()
+        if any(tag in line for tag in ("[WARN]", "[ERROR]", "[FATAL]"))
+    ]
+    categories: list[str] = []
+    if not summary.passed:
+        lower = reason.lower()
+        if "timed out waiting for topic" in lower:
+            categories.append("TOPIC_MISSING")
+        if "stalled" in lower:
+            categories.append("CLOCK_STALL")
+        if "drift" in lower:
+            categories.append("DRIFT_EXCEEDED")
+        if "xy error" in lower or "converg" in lower:
+            categories.append("POSE_CONVERGENCE")
+        if budget_breaches:
+            categories.append("BUDGET_BREACH")
+        if any("[FATAL]" in line or "[ERROR]" in line for line in warn_lines):
+            categories.append("ROS_LOG_ERROR")
+        if not categories:
+            categories.append("ASSERTION_FAILURE")
+    else:
+        categories.append("HEALTHY")
+
+    return {
+        "status": "PASSED" if summary.passed else "FAILED",
+        "categories": categories,
+        "failure_reason": summary.failure_reason,
+        "budget_breaches": [asdict(b) for b in (budget_breaches or [])],
+        "ros_log_warnings_errors": warn_lines[-25:],
+        "last_transitions": [str(e.get("message", "")) for e in timeline[-10:]],
+        "tests_with_forensics": sorted((forensics or {}).keys()),
+    }
+
+
+def _render_html_report(
+    summary: RunSummary,
+    timeline_count: int,
+    *,
+    diagnosis: dict[str, object] | None = None,
+    cases: list[dict[str, object]] | None = None,
+) -> str:
+    """Render a self-contained HTML5 dashboard with all dynamic values escaped."""
     status = "PASSED" if summary.passed else "FAILED"
+    badge_color = "#16a34a" if summary.passed else "#dc2626"
     transitions_text = " -> ".join(summary.last_transitions) if summary.last_transitions else "-"
     rows: list[tuple[str, str]] = [
         ("Suite", summary.suite),
@@ -53,6 +108,21 @@ def _render_html_report(summary: RunSummary, timeline_count: int) -> str:
         f"<td>{html.escape(value, quote=True)}</td></tr>"
         for label, value in rows
     )
+    diag_cats = ", ".join((diagnosis or {}).get("categories", [])) or status
+    cases_html = ""
+    if cases:
+        body = "\n".join(
+            f"      <tr><td>{html.escape(str(c.get('full_name', '')), quote=True)}</td>"
+            f"<td>{html.escape(str(c.get('status', '')), quote=True)}</td>"
+            f"<td>{float(c.get('sim_time_s', 0.0)):.2f}s</td>"
+            f"<td>{float(c.get('wall_time_s', 0.0)):.2f}s</td></tr>"
+            for c in cases
+        )
+        cases_html = (
+            "  <h2>Per-Test Results</h2>\n"
+            "  <table><thead><tr><th>Test</th><th>Status</th><th>Sim</th><th>Wall</th></tr></thead>\n"
+            f"  <tbody>\n{body}\n  </tbody></table>\n"
+        )
     escaped_suite = html.escape(summary.suite, quote=True)
     return (
         "<!DOCTYPE html>\n"
@@ -60,17 +130,77 @@ def _render_html_report(summary: RunSummary, timeline_count: int) -> str:
         "<head>\n"
         '  <meta charset="utf-8">\n'
         f"  <title>Marionette Report - {escaped_suite}</title>\n"
+        "  <style>"
+        "body{font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;margin:24px}"
+        "table{border-collapse:collapse;width:100%;margin:12px 0}"
+        "th,td{border:1px solid #334155;padding:8px;text-align:left}"
+        "th{background:#1e293b}a{color:#38bdf8}"
+        f".badge{{background:{badge_color};color:#fff;padding:3px 10px;border-radius:4px}}"
+        "img{max-width:100%;margin:8px 0;border-radius:6px}"
+        "</style>\n"
         "</head>\n"
         "<body>\n"
-        f"  <h1>Marionette Run Summary: {escaped_suite}</h1>\n"
+        f'  <h1>Marionette Run Summary: {escaped_suite} <span class="badge">{status}</span></h1>\n'
+        f"  <p><strong>Diagnosis:</strong> {html.escape(diag_cats, quote=True)}</p>\n"
+        "  <p><strong>Artifacts:</strong> "
+        '<a href="diagnosis.json">diagnosis.json</a> | '
+        '<a href="forensics.json">forensics.json</a> | '
+        '<a href="metrics.json">metrics.json</a> | '
+        '<a href="rosout.log">rosout.log</a> | '
+        '<a href="sim.log">sim.log</a> | '
+        '<a href="profiles/telemetry.csv">telemetry.csv</a> | '
+        '<a href="profiles/heap_summary.json">heap_summary.json</a> | '
+        '<a href="profiles/cpu_profile.txt">cpu_profile.txt</a></p>\n'
         "  <table>\n"
         "    <tbody>\n"
         f"{table_rows}\n"
         "    </tbody>\n"
         "  </table>\n"
+        f"{cases_html}"
+        "  <h2>Profiling &amp; Flamegraphs</h2>\n"
+        '  <img src="profiles/rss_cpu_timeline.svg" alt="RSS and RTF timeline">\n'
+        '  <img src="profiles/cpu_flamegraph.svg" alt="CPU flamegraph">\n'
         "</body>\n"
         "</html>\n"
     )
+
+
+def _write_telemetry_profiles(output_dir: Path, telemetry: list[Any]) -> dict[str, Path]:
+    """Write ``profiles/telemetry.csv`` and ``profiles/summary.json``."""
+    profiles_dir = output_dir / "profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = profiles_dir / "telemetry.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["sim_time", "wall_time", "stage", "rtf", "rss_mb", "topic_hz"])
+        for sample in telemetry:
+            rss_mb = sample.node_rss_mb.get("pytest", "") if sample.node_rss_mb else ""
+            hz_str = json.dumps(sample.node_hz, sort_keys=True) if sample.node_hz else "{}"
+            writer.writerow(
+                [
+                    f"{sample.sim_time:.4f}",
+                    f"{sample.wall_time:.4f}",
+                    sample.stage,
+                    f"{sample.rtf:.4f}" if sample.rtf is not None else "",
+                    f"{rss_mb:.2f}" if isinstance(rss_mb, (int, float)) else "",
+                    hz_str,
+                ]
+            )
+
+    rtf_vals = [s.rtf for s in telemetry if s.rtf is not None]
+    rss_vals = [v for s in telemetry for v in s.node_rss_mb.values()]
+    summary_data: dict[str, object] = {
+        "sample_count": len(telemetry),
+        "rtf_min": min(rtf_vals) if rtf_vals else None,
+        "rtf_mean": (sum(rtf_vals) / len(rtf_vals)) if rtf_vals else None,
+        "peak_rss_mb": max(rss_vals) if rss_vals else None,
+    }
+    summary_path = profiles_dir / "summary.json"
+    summary_path.write_text(json.dumps(summary_data, indent=2) + "\n", encoding="utf-8")
+    return {
+        "profiles/telemetry.csv": csv_path,
+        "profiles/summary.json": summary_path,
+    }
 
 
 def write_artifact_bundle(
@@ -78,12 +208,26 @@ def write_artifact_bundle(
     summary: RunSummary,
     timeline: list[dict[str, object]],
     perception: dict[str, object] | None = None,
+    *,
+    metrics: dict[str, object] | None = None,
+    forensics: dict[str, object] | None = None,
+    telemetry: list[Any] | None = None,
+    budget_breaches: list[Any] | None = None,
+    sim_logs: str | None = None,
+    cases: list[dict[str, object]] | None = None,
+    heap_summary: dict[str, object] | None = None,
+    cpu_profile_text: str | None = None,
+    cpu_flamegraph_svg: str | None = None,
+    rss_cpu_timeline_svg: str | None = None,
 ) -> dict[str, Path]:
-    """Write ``summary.json``, ``timeline.jsonl``, ``report.html``, and optional perception eval."""
+    """Write self-contained artifact bundle including logs, diagnosis, forensics, and profiles."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    summary_payload = asdict(summary)
+    if budget_breaches is not None:
+        summary_payload["budget_breaches"] = [asdict(b) for b in budget_breaches]
     summary_path = output_dir / "summary.json"
-    summary_path.write_text(json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8")
+    summary_path.write_text(json.dumps(summary_payload, indent=2) + "\n", encoding="utf-8")
 
     timeline_path = output_dir / "timeline.jsonl"
     timeline_content = "\n".join(json.dumps(entry) for entry in timeline)
@@ -91,18 +235,72 @@ def write_artifact_bundle(
         timeline_content += "\n"
     timeline_path.write_text(timeline_content, encoding="utf-8")
 
+    diagnosis = diagnose_run(
+        summary,
+        timeline,
+        sim_logs=sim_logs,
+        budget_breaches=budget_breaches,
+        forensics=forensics,
+    )
+    diagnosis_path = output_dir / "diagnosis.json"
+    diagnosis_path.write_text(json.dumps(diagnosis, indent=2) + "\n", encoding="utf-8")
+
     report_path = output_dir / "report.html"
-    report_path.write_text(_render_html_report(summary, len(timeline)), encoding="utf-8")
+    report_path.write_text(
+        _render_html_report(summary, len(timeline), diagnosis=diagnosis, cases=cases),
+        encoding="utf-8",
+    )
 
     artifacts: dict[str, Path] = {
         "summary.json": summary_path,
         "timeline.jsonl": timeline_path,
+        "diagnosis.json": diagnosis_path,
         "report.html": report_path,
     }
+    if sim_logs is not None:
+        rosout_path = output_dir / "rosout.log"
+        rosout_path.write_text(
+            sim_logs + ("\n" if sim_logs and not sim_logs.endswith("\n") else ""), encoding="utf-8"
+        )
+        artifacts["rosout.log"] = rosout_path
     if perception is not None:
         perception_path = output_dir / "perception_eval.json"
         perception_path.write_text(json.dumps(perception, indent=2) + "\n", encoding="utf-8")
         artifacts["perception_eval.json"] = perception_path
+    if metrics is not None:
+        metrics_path = output_dir / "metrics.json"
+        metrics_path.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+        artifacts["metrics.json"] = metrics_path
+    if forensics is not None:
+        forensics_path = output_dir / "forensics.json"
+        forensics_path.write_text(json.dumps(forensics, indent=2) + "\n", encoding="utf-8")
+        artifacts["forensics.json"] = forensics_path
+    if telemetry:
+        artifacts.update(_write_telemetry_profiles(output_dir, telemetry))
+    if (
+        heap_summary is not None
+        or cpu_profile_text is not None
+        or cpu_flamegraph_svg is not None
+        or rss_cpu_timeline_svg is not None
+    ):
+        profiles_dir = output_dir / "profiles"
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        if heap_summary is not None:
+            p = profiles_dir / "heap_summary.json"
+            p.write_text(json.dumps(heap_summary, indent=2) + "\n", encoding="utf-8")
+            artifacts["profiles/heap_summary.json"] = p
+        if cpu_profile_text is not None:
+            p = profiles_dir / "cpu_profile.txt"
+            p.write_text(cpu_profile_text, encoding="utf-8")
+            artifacts["profiles/cpu_profile.txt"] = p
+        if cpu_flamegraph_svg is not None:
+            p = profiles_dir / "cpu_flamegraph.svg"
+            p.write_text(cpu_flamegraph_svg, encoding="utf-8")
+            artifacts["profiles/cpu_flamegraph.svg"] = p
+        if rss_cpu_timeline_svg is not None:
+            p = profiles_dir / "rss_cpu_timeline.svg"
+            p.write_text(rss_cpu_timeline_svg, encoding="utf-8")
+            artifacts["profiles/rss_cpu_timeline.svg"] = p
 
     return artifacts
 

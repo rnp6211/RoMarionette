@@ -21,12 +21,12 @@ def test_client_sample_sync_emits_only_ts_and_matches_contract_sha(tmp_path: Pat
     shutil.copytree(
         _EXAMPLES_ROOT / "warehouse_fleet_sample",
         fleet_dir,
-        ignore=shutil.ignore_patterns(".marionette"),
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
     )
     shutil.copytree(
         _EXAMPLES_ROOT / "warehouse_client_sample",
         client_dir,
-        ignore=shutil.ignore_patterns(".marionette"),
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
     )
 
     assert runner.invoke(app, ["sync", "--path", str(client_dir)]).exit_code == 0

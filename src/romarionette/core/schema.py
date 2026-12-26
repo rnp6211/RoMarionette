@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 from ruamel.yaml import YAML
 
 PRIORITY_ALIASES: dict[str, int] = {"P0": 0, "P1": 10, "P2": 50, "P3": 100}
@@ -164,12 +164,21 @@ class MarionetteConfig(_StrictModel):
     target: TargetConfig
     simulation: SimulationConfig = Field(default_factory=SimulationConfig)
     readiness: ReadinessConfig = Field(default_factory=ReadinessConfig)
+    topics: dict[str, str] = Field(default_factory=dict)
     subsystems: dict[str, SubsystemConfig] = Field(default_factory=dict)
     test_suites: dict[str, TestSuiteConfig] = Field(default_factory=dict)
     models: dict[str, ModelArtifactConfig] = Field(default_factory=dict)
     performance_budgets: PerformanceBudgetsConfig = Field(default_factory=PerformanceBudgetsConfig)
     audit: AuditConfig = Field(default_factory=AuditConfig)
     robots: dict[str, RobotConfig] = Field(default_factory=dict)
+
+    @field_validator("topics")
+    @classmethod
+    def _validate_topics(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, topic in value.items():
+            if not topic.startswith("/"):
+                raise ValueError(f"Topic {key!r} must start with '/', got {topic!r}.")
+        return value
 
 
 class ClientEndpointsConfig(_StrictModel):

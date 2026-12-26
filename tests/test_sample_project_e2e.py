@@ -30,8 +30,16 @@ runner = CliRunner()
 def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     fleet_dir = tmp_path / "warehouse_fleet_sample"
     client_dir = tmp_path / "warehouse_client_sample"
-    shutil.copytree(_FLEET_SAMPLE, fleet_dir, ignore=shutil.ignore_patterns(".marionette"))
-    shutil.copytree(_CLIENT_SAMPLE, client_dir, ignore=shutil.ignore_patterns(".marionette"))
+    shutil.copytree(
+        _FLEET_SAMPLE,
+        fleet_dir,
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+    )
+    shutil.copytree(
+        _CLIENT_SAMPLE,
+        client_dir,
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+    )
 
     # 1. Init (idempotent patchers), ready --ci, sync, doctor, and SSoT freshness.
     res_init = runner.invoke(app, ["init", "--path", str(fleet_dir)])
@@ -70,7 +78,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
         check=False,
     )
     assert proc_all.returncode == 0, proc_all.stdout + proc_all.stderr
-    assert "7 passed" in proc_all.stdout
+    assert "8 passed" in proc_all.stdout
 
     proc_t1 = subprocess.run(
         [
