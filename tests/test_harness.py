@@ -387,13 +387,15 @@ def test_isolation_scope_resets_and_restores_on_exception() -> None:
     backend.topic_ages["/odom"] = 0.2
     helper = MarionetteSimHelper(backend)
 
-    with pytest.raises(RuntimeError, match="boom"):
-        with helper.isolation_scope({"bot": Pose(2.0, 3.0, 0.0, 0.5)}) as cutoff:
-            assert cutoff == pytest.approx(1.0)
-            assert backend.poses["bot"] == Pose(2.0, 3.0, 0.0, 0.5)
-            assert backend.topic_ages == {}
-            assert not backend.paused
-            raise RuntimeError("boom")
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        helper.isolation_scope({"bot": Pose(2.0, 3.0, 0.0, 0.5)}) as cutoff,
+    ):
+        assert cutoff == pytest.approx(1.0)
+        assert backend.poses["bot"] == Pose(2.0, 3.0, 0.0, 0.5)
+        assert backend.topic_ages == {}
+        assert not backend.paused
+        raise RuntimeError("boom")
 
     assert not backend.paused
     assert backend.last_cmd_vel == (0.0, 0.0, 0.0)
@@ -408,7 +410,9 @@ def test_wait_for_ready_and_fresh_message() -> None:
     backend.messages = {"/odom": (0.5, {"x": 1.0})}
     helper = MarionetteSimHelper(backend)
 
-    ready_cfg = ReadinessConfig(topics=["/odom"], tf_frames=[["odom", "base_link"]], sim_timeout_s=2.0)
+    ready_cfg = ReadinessConfig(
+        topics=["/odom"], tf_frames=[["odom", "base_link"]], sim_timeout_s=2.0
+    )
     assert helper.wait_for_ready(ready_cfg) >= 0.0
     assert helper.wait_for_fresh_message("/odom", after_sim_s=0.1, timeout_s=1.0) == {"x": 1.0}
     with pytest.raises(TimeoutError):
