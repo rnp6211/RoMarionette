@@ -131,15 +131,55 @@ def patch_agents_md(workspace_root: Path, profile: str) -> Path:
     )
 
 
-def detect_ros_packages(workspace_root: Path) -> list[str]:
-    """Return sorted ROS package directory names found under ``<workspace_root>/src``."""
+_SKIP_DIRS = frozenset({".git", ".venv", ".marionette", "build", "install", "log", "__pycache__"})
+
+
+def _scan_root(workspace_root: Path) -> Path:
+    """Prefer ``src/`` when present; otherwise scan the repository root."""
     src_dir = workspace_root / "src"
-    if not src_dir.is_dir():
+    return src_dir if src_dir.is_dir() else workspace_root
+
+
+def _iter_workspace_files(workspace_root: Path, suffix: str) -> list[Path]:
+    root = _scan_root(workspace_root)
+    if not root.is_dir():
         return []
-    packages = {
-        pkg_xml.parent.name for pkg_xml in src_dir.rglob("package.xml") if pkg_xml.is_file()
-    }
+    matches: list[Path] = []
+    for path in root.rglob(f"*{suffix}"):
+        if not path.is_file():
+            continue
+        if any(part in _SKIP_DIRS for part in path.relative_to(workspace_root).parts):
+            continue
+        matches.append(path)
+    return sorted(matches)
+
+
+def detect_ros_packages(workspace_root: Path) -> list[str]:
+    """Return sorted ROS package names found under ``src/`` or root (multi-layout)."""
+    root = _scan_root(workspace_root)
+    if not root.is_dir():
+        return []
+    packages: set[str] = set()
+    for pkg_xml in root.rglob("package.xml"):
+        if not pkg_xml.is_file():
+            continue
+        if any(part in _SKIP_DIRS for part in pkg_xml.relative_to(workspace_root).parts):
+            continue
+        packages.add(pkg_xml.parent.name)
     return sorted(packages)
+
+
+def detect_launch_files(workspace_root: Path) -> list[Path]:
+    """Return sorted ``*.launch.py`` files under ``src/`` or root."""
+    return _iter_workspace_files(workspace_root, ".launch.py")
+
+
+def detect_world_files(workspace_root: Path) -> list[Path]:
+    """Return sorted Gazebo ``*.sdf`` / ``*.world`` files under ``src/`` or root."""
+    return sorted(
+        _iter_workspace_files(workspace_root, ".sdf")
+        + _iter_workspace_files(workspace_root, ".world")
+    )
 
 
 def _write_yaml_if_missing(path: Path, payload: dict[str, Any]) -> None:
@@ -169,6 +209,8 @@ def init_workspace(
 
     if role == "robot":
         manifest_path = workspace_root / "marionette.yaml"
+        packages = detect_ros_packages(workspace_root)
+        worlds = detect_world_files(workspace_root)
         payload: dict[str, Any] = {
             "version": 1,
             "project": workspace_root.name,
@@ -179,6 +221,15 @@ def init_workspace(
                 "gazebo": spec.gazebo,
             },
         }
+        if worlds:
+            payload["simulation"] = {"world_name": worlds[0].stem}
+        if packages:
+            payload["test_suites"] = {
+                "unit": {
+                    "runner": "colcon",
+                    "packages": packages,
+                }
+            }
     else:
         manifest_path = workspace_root / "marionette-client.yaml"
         payload = {
