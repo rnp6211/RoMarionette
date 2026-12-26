@@ -1,0 +1,29 @@
+services:
+  mock-agent:
+    image: python:3.11-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ../warehouse_fleet_sample:/fleet:ro
+      - ../..:/romarionette:ro
+    ports:
+      - "8081:8081"
+    command:
+      [
+        "sh",
+        "-c",
+        "pip install -q '/romarionette[agent]' && romarionette mock-agent --serve --host 0.0.0.0 --port 8081 --bag /fleet/recordings/beacon_clip.jsonl --path /fleet --client-dist /workspace/dist",
+      ]
+
+  test:
+    image: python:3.11-slim
+    working_dir: /examples/warehouse_client_sample
+    volumes:
+      - ..:/examples
+      - ../..:/romarionette:ro
+    command:
+      [
+        "sh",
+        "-c",
+        "pip install -q /romarionette pytest && romarionette sync --path . && pytest tests -v",
+      ]

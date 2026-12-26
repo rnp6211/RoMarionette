@@ -1,0 +1,16 @@
+# Node / Python
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+src/generated/
+
+# >>> marionette >>>
+.marionette/refs/
+.marionette/skills/core/
+.marionette/generated/
+.marionette/artifacts/
+.marionette/client_dist/
+# <<< marionette <<<
