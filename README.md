@@ -1,8 +1,6 @@
 # RoMarionette
 
-> **Marionette pulls the strings; it is not the puppet.**
-
-RoMarionette is an external, agent-driven robotics control and verification harness for ROS environments. It separates core orchestration, skill execution, and workspace state from the target robot stack so an agent can inspect, drive, and verify ROS systems reproducibly without embedding itself inside the robot runtime.
+RoMarionette is an external control plane, deterministic sim-time test harness, profiler, static auditor, hardware exporter, and client bridge for ROS 2 robotics. It keeps robot runtime stacks decoupled from orchestration, testing, and field Ground Control Station (GCS) tooling.
 
 ## Quickstart
 
@@ -14,39 +12,45 @@ uv sync --extra dev
 uv run romarionette --help
 ```
 
-### Docker Compose (Recommended for Windows/Linux Parity)
+### Docker Compose Profiles
 
-```bash
-docker compose -f .docker/docker-compose.yml run --rm dev uv run romarionette --help
-docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest
-```
+| Profile / Service | Command | Purpose |
+| --- | --- | --- |
+| `dev` | `docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest -q` | Fast Gazebo-free unit test & lint parity |
+| `e2e` | `docker compose -f .docker/docker-compose.yml run --rm e2e` | Integration suite + headless Textual TUI pilot tests |
+| `mock-agent` | `docker compose -f .docker/docker-compose.yml --profile e2e up mock-agent` | Synthetic/bag replay Agent on `http://localhost:8081` |
+| `ros-e2e` | `docker compose -f .docker/docker-compose.yml --profile ros run --build --rm ros-e2e` | Live ROS 2 Humble + Gazebo Fortress Tier 2 & Tier 3 E2E with forensic artifacts |
+| `ros-client` | `docker compose -f .docker/docker-compose.yml --profile ros-client up --build` | Live Gazebo Fortress + Agent + pure `tsc` GCS website at `http://localhost:8081` |
+| `ros-python-client` | `docker compose -f .docker/docker-compose.yml --profile ros-python-client run --build --rm ros-python-client-e2e` | Live Python GCS Client ↔ Gazebo Fortress interop E2E |
+| `client-ci` | `docker compose -f .docker/docker-compose.yml --profile client-ci run --rm client-ci` | Node C0 contract tests for the TypeScript client |
 
 ## CLI Commands (`romarionette` / `rmar`)
 
-Both `romarionette` and its short alias `rmar` expose the same CLI surface:
+Running `romarionette` (or `rmar`) with no arguments launches the Textual TUI cockpit.
 
 | Command | Purpose |
 | --- | --- |
-| `rmar init` | Initialize a `.marionette/` workspace in the current repository |
-| `rmar doctor` | Verify Python, ROS, Docker, and workspace toolchain health |
-| `rmar status` | Show current Marionette state, active targets, and generated artifacts |
-| `rmar --version` | Print installed RoMarionette version |
-| `rmar --help` | List available commands and options |
+| `rmar` / `rmar ui` | Launch the Textual cockpit (5-tab Robot or 4-tab Client) |
+| `rmar init [--role robot\|client]` | Initialize `marionette.yaml` or `marionette-client.yaml`, patch `.gitignore` & `AGENTS.md` |
+| `rmar ready [--ci] [--with-client]` | Idempotently hydrate refs, core skills, generated codegen, and run `doctor` |
+| `rmar doctor [--profile sim\|hw]` | Verify Python, ROS, workspace manifests, managed blocks, and SSoT freshness |
+| `rmar sync` | Compile SSoT manifests into ROS YAMLs, `marionette_topics.py`, MCU `.h`, `marionette.contract.json`, and TS bindings |
+| `rmar refs sync [--target <p>]` | Sync read-only ROS/Gazebo reference mirror and `INDEX.md` |
+| `rmar audit [--changed]` | Run static AST, QoS, SDF collision, and 4-bucket package boundary checks |
+| `rmar test [--tier ...] [--changed]` | Run deterministic wave-scheduled tests with profiling & artifacts |
+| `rmar coverage` | Verify every `marionette.yaml` contract is covered at or below `required_tier` |
+| `rmar replay <clip>` | Replay recorded event/MCAP clips with markers |
+| `rmar harvest <artifact_dir>` | Deduplicate and copy anomaly snapshots for retraining |
+| `rmar agent [--profile sim\|hw]` | Start live Agent HTTP/WS gateway (auto-wires `LiveRos2AgentGateway` when `rclpy` is available) |
+| `rmar mock-agent` | Start lightweight synthetic/bag replay Agent for client development |
+| `rmar export --robot <id> --format bundle\|docker` | Export isolated single-robot artifact with `udev` rules & checksums |
+| `rmar deploy --robot <id> --host <ip>` | Atomic SSH deploy with rollback & remote health check |
 
-## Roadmap Status
+## Examples
 
-**Current Phase: Phase 0 — Foundation & Bootstrap**
-
-| Phase | Focus | Status |
-| --- | --- | --- |
-| Phase 0 | Repository bootstrap, packaging, Docker dev env, CI, core scaffolding | In Progress |
-| Phase 1 | Core workspace state, config schema, and diagnostics | Planned |
-| Phase 2 | ROS introspection and reference extraction | Planned |
-| Phase 3 | Skill runtime and generated client interfaces | Planned |
-| Phase 4 | Execution engine, telemetry, and artifact capture | Planned |
-| Phase 5 | Simulation & verification harness integration | Planned |
-| Phase 6 | Multi-target orchestration and safety gates | Planned |
-| Phase 7 | Hardening, release automation, and documentation polish | Planned |
+- **[examples/warehouse_fleet_sample/](examples/warehouse_fleet_sample/):** Two-robot ROS 2 Humble + Gazebo Fortress workspace (`rover_alpha` / `beacon_vision` + `rover_beta` / `dock_control`) with Unit, Tier 1, black-box Tier 2, and Tier 3 full-mission tests.
+- **[examples/warehouse_python_client_sample/](examples/warehouse_python_client_sample/):** Default Python client example (`language: python`) using the zero-dep `MarionetteHttpClient` SDK and universal `marionette.contract.json`.
+- **[examples/warehouse_client_sample/](examples/warehouse_client_sample/):** TypeScript GCS PWA example (`language: typescript`) compiled with pure `tsc` native ES modules.
 
 ## Documentation & Policies
 

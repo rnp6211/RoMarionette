@@ -48,16 +48,16 @@ Examples:
 Run `ruff` and `pytest` before opening or updating any pull request:
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
+uv run ruff check src tests examples
+uv run ruff format --check src tests examples
 uv run pytest
 ```
 
 Via Docker Compose:
 
 ```bash
-docker compose -f .docker/docker-compose.yml run --rm dev uv run ruff check .
-docker compose -f .docker/docker-compose.yml run --rm dev uv run ruff format --check .
+docker compose -f .docker/docker-compose.yml run --rm dev uv run ruff check src tests examples
+docker compose -f .docker/docker-compose.yml run --rm dev uv run ruff format --check src tests examples
 docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest
 ```
 
