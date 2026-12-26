@@ -1,7 +1,5 @@
 """Optional FastAPI HTTP + WebSocket server and QR pairing helper for the on-robot agent."""
 
-from __future__ import annotations
-
 import io
 import time
 from pathlib import Path
