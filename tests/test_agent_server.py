@@ -188,3 +188,33 @@ def test_create_agent_app_registers_health_and_mounts_static_when_present(
     assert isinstance(static_app, _FakeStaticFiles)
     assert static_app.directory == str(client_dist)
     assert static_app.html is True
+
+
+def test_cli_mock_agent_accepts_client_dist_option(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from typer.testing import CliRunner
+
+    from romarionette.cli.main import app
+
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    (dist_dir / "index.html").write_text("<html>pwa</html>", encoding="utf-8")
+
+    with (
+        patch("romarionette.cli.main.create_agent_app") as mock_create,
+        patch("romarionette.cli.main.serve_agent"),
+    ):
+        result = CliRunner().invoke(
+            app,
+            [
+                "mock-agent",
+                "--serve",
+                "--path",
+                str(tmp_path),
+                "--client-dist",
+                str(dist_dir),
+            ],
+        )
+    assert result.exit_code == 0
+    assert mock_create.call_args.kwargs["client_dist_dir"] == dist_dir

@@ -13,7 +13,6 @@ from romarionette.core import (
     WAVE_ORDER,
     DoctorCheck,
     TestCaseSpec,
-    allocate_domain_id,
     audit_workspace,
     filter_by_tier,
     init_workspace,
@@ -410,6 +409,10 @@ def agent(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print pairing QR code and exit without launching.")
     ] = False,
+    client_dist: Annotated[
+        Path | None,
+        typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
+    ] = None,
 ) -> None:
     """Run the Marionette target/companion agent."""
     try:
@@ -423,7 +426,7 @@ def agent(
         return
 
     try:
-        asgi_app = create_agent_app(path, profile=profile)
+        asgi_app = create_agent_app(path, profile=profile, client_dist_dir=client_dist)
         typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
         serve_agent(asgi_app, host=host, port=port)
     except RuntimeError as exc:
@@ -450,6 +453,10 @@ def mock_agent(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
+    client_dist: Annotated[
+        Path | None,
+        typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
+    ] = None,
 ) -> None:
     """Run a mocked Marionette agent for local verification."""
     if serve:
@@ -460,6 +467,7 @@ def mock_agent(
                 profile="mock",
                 deadman_timeout_s=deadman_ms / 1000.0,
                 bag_path=bag,
+                client_dist_dir=client_dist,
             )
             serve_agent(asgi_app, host=host, port=port)
         except (FileNotFoundError, RuntimeError, ValueError) as exc:

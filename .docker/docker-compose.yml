@@ -35,7 +35,7 @@ services:
       [
         "sh",
         "-c",
-        "uv sync --extra agent && uv run romarionette mock-agent --serve --host 0.0.0.0 --port 8081 --bag examples/warehouse_fleet_sample/recordings/beacon_clip.jsonl --path examples/warehouse_fleet_sample",
+        "uv sync --extra agent && uv run romarionette mock-agent --serve --host 0.0.0.0 --port 8081 --bag examples/warehouse_fleet_sample/recordings/beacon_clip.jsonl --path examples/warehouse_fleet_sample --client-dist examples/warehouse_client_sample/dist",
       ]
 
   ros:
