@@ -1,12 +1,17 @@
-"""Optional FastAPI server shell and QR pairing helper for the on-robot agent."""
+"""Optional FastAPI HTTP + WebSocket server and QR pairing helper for the on-robot agent."""
 
 from __future__ import annotations
 
 import io
+import time
 from pathlib import Path
 from typing import Any
 
-from romarionette.agent.safety import ControlLease
+from romarionette.agent.protocol import AgentProtocolHandler, decode_frame, encode_frame
+from romarionette.core.codegen import compute_config_sha256
+from romarionette.core.recorder import load_recorded_events
+from romarionette.core.schema import load_workspace_config
+from romarionette.core.workspace import run_doctor
 
 
 def _ascii_url_box(url: str) -> str:
@@ -34,35 +39,180 @@ def format_agent_qr(url: str) -> str:
     return f"{rendered}\n{url}"
 
 
+def _build_handler(
+    workspace_root: Path,
+    *,
+    profile: str,
+    deadman_timeout_s: float,
+    bag_path: Path | None,
+) -> AgentProtocolHandler:
+    project = workspace_root.name
+    config_sha256 = ""
+    manifest_path = workspace_root / "marionette.yaml"
+    if manifest_path.is_file():
+        cfg = load_workspace_config(manifest_path)
+        project = cfg.project
+        config_sha256 = compute_config_sha256(cfg)
+
+    doctor_checks = [
+        {"name": c.name, "ok": c.ok, "detail": c.detail}
+        for c in run_doctor(workspace_root, profile=profile)
+    ]
+    bag_events = load_recorded_events(bag_path) if bag_path is not None else ()
+    return AgentProtocolHandler(
+        project=project,
+        profile=profile,
+        config_sha256=config_sha256,
+        deadman_timeout_s=deadman_timeout_s,
+        bag_events=bag_events,
+        doctor_checks=doctor_checks,
+    )
+
+
 def create_agent_app(
     workspace_root: Path,
     *,
     profile: str = "sim",
     deadman_timeout_s: float = 0.2,
+    bag_path: Path | None = None,
+    client_dist_dir: Path | None = None,
 ) -> Any:
-    """Lazily import ``fastapi`` and build the optional on-robot agent ASGI app."""
+    """Lazily import ``fastapi`` and build the optional HTTP + WebSocket agent ASGI app."""
     try:
-        from fastapi import FastAPI
+        from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+        from fastapi.middleware.cors import CORSMiddleware
     except ImportError as exc:
         raise RuntimeError(
             "Install optional dependency: pip install 'romarionette[agent]'"
         ) from exc
 
-    lease = ControlLease(deadman_timeout_s=deadman_timeout_s)
+    handler = _build_handler(
+        workspace_root,
+        profile=profile,
+        deadman_timeout_s=deadman_timeout_s,
+        bag_path=bag_path,
+    )
     app = FastAPI(title="RoMarionette Agent")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health")
     def health() -> dict[str, object]:
-        return {"status": "ok", "profile": profile, "state": lease.state}
+        return {"status": "ok", "profile": profile, "state": handler.mock.lease.state}
 
-    client_dist = workspace_root / ".marionette" / "client_dist"
-    if client_dist.is_dir():
+    @app.get("/preflight")
+    def preflight() -> dict[str, object]:
+        return handler.preflight_info()
+
+    @app.get("/telemetry")
+    def telemetry() -> dict[str, object]:
+        return handler.telemetry(time.monotonic())
+
+    @app.post("/lease/acquire")
+    def lease_acquire(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "acquire_lease", **payload},
+            now=time.monotonic(),
+        )
+
+    @app.post("/lease/release")
+    def lease_release(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "release_lease", **payload},
+            now=time.monotonic(),
+        )
+
+    @app.post("/lease/heartbeat")
+    def lease_heartbeat(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "heartbeat", **payload},
+            now=time.monotonic(),
+        )
+
+    @app.post("/cmd_vel")
+    def cmd_vel(payload: dict[str, Any]) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "cmd_vel", **payload},
+            now=time.monotonic(),
+        )
+
+    @app.post("/estop")
+    def estop(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "estop", **(payload or {})},
+            now=time.monotonic(),
+        )
+
+    @app.post("/estop/reset")
+    def estop_reset(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "reset_estop", **(payload or {})},
+            now=time.monotonic(),
+        )
+
+    @app.post("/marker")
+    def marker(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return handler.handle_message(
+            {"type": "mark_clip", **(payload or {})},
+            now=time.monotonic(),
+        )
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        handler.active_subscribers += 1
+        try:
+            while True:
+                incoming = await websocket.receive()
+                if incoming.get("text") is not None:
+                    msg = decode_frame(incoming["text"])
+                    resp = handler.handle_message(msg, now=time.monotonic())
+                    await websocket.send_text(str(encode_frame(resp, binary=False)))
+                elif incoming.get("bytes") is not None:
+                    msg = decode_frame(incoming["bytes"])
+                    resp = handler.handle_message(msg, now=time.monotonic())
+                    raw = encode_frame(resp, binary=True)
+                    assert isinstance(raw, bytes)
+                    await websocket.send_bytes(raw)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            handler.active_subscribers = max(0, handler.active_subscribers - 1)
+
+    static_dir = client_dist_dir or (workspace_root / ".marionette" / "client_dist")
+    if static_dir.is_dir():
         try:
             from fastapi.staticfiles import StaticFiles
         except ImportError as exc:
             raise RuntimeError(
                 "Install optional dependency: pip install 'romarionette[agent]'"
             ) from exc
-        app.mount("/", StaticFiles(directory=str(client_dist), html=True), name="client")
+
+        @app.middleware("http")
+        async def _no_store_pwa(request: Any, call_next: Any) -> Any:
+            response = await call_next(request)
+            if request.url.path == "/" or request.url.path.endswith((".html", ".js", ".css")):
+                response.headers["Cache-Control"] = "no-store"
+            return response
+
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="client")
 
     return app
+
+
+def serve_agent(app: Any, *, host: str = "0.0.0.0", port: int = 8081) -> None:
+    """Lazily import ``uvicorn`` and serve the agent ASGI app."""
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install optional dependency: pip install 'romarionette[agent]'"
+        ) from exc
+    uvicorn.run(app, host=host, port=port)
+
+
+__all__ = ["create_agent_app", "format_agent_qr", "serve_agent"]

@@ -8,7 +8,7 @@ import typer
 
 from romarionette import __version__
 from romarionette.agent.mock_agent import MockAgent
-from romarionette.agent.server import create_agent_app, format_agent_qr
+from romarionette.agent.server import create_agent_app, format_agent_qr, serve_agent
 from romarionette.core import (
     WAVE_ORDER,
     DoctorCheck,
@@ -323,6 +323,7 @@ def harvest(
 @app.command("agent")
 def agent(
     profile: Annotated[str, typer.Option("--profile", help="Agent execution profile.")] = "sim",
+    host: Annotated[str, typer.Option("--host", help="Agent HTTP listen host.")] = "0.0.0.0",
     port: Annotated[int, typer.Option("--port", help="Agent HTTP listen port.")] = 8081,
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
@@ -343,11 +344,12 @@ def agent(
         return
 
     try:
-        create_agent_app(path, profile=profile)
+        asgi_app = create_agent_app(path, profile=profile)
+        typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
+        serve_agent(asgi_app, host=host, port=port)
     except RuntimeError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(f"Agent app ready for {config.project} (profile={profile}, port={port}).")
 
 
 @app.command("mock-agent")
@@ -358,8 +360,33 @@ def mock_agent(
     ticks: Annotated[
         int, typer.Option("--ticks", help="Number of synthetic sim-time steps to emit.")
     ] = 3,
+    bag: Annotated[
+        Path | None, typer.Option("--bag", help="Optional JSONL recording to replay.")
+    ] = None,
+    host: Annotated[str, typer.Option("--host", help="Mock server listen host.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Mock server listen port.")] = 8081,
+    serve: Annotated[
+        bool, typer.Option("--serve", help="Run a live HTTP/WebSocket mock server via uvicorn.")
+    ] = False,
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
 ) -> None:
     """Run a mocked Marionette agent for local verification."""
+    if serve:
+        typer.echo(format_agent_qr(f"http://{host}:{port}"))
+        try:
+            asgi_app = create_agent_app(
+                path,
+                profile="mock",
+                deadman_timeout_s=deadman_ms / 1000.0,
+                bag_path=bag,
+            )
+            serve_agent(asgi_app, host=host, port=port)
+        except (FileNotFoundError, RuntimeError, ValueError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        return
     try:
         if ticks < 0:
             raise ValueError("Ticks must be non-negative.")
