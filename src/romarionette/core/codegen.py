@@ -8,7 +8,12 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 from ruamel.yaml import YAML
 
-from romarionette.core.schema import MarionetteConfig
+from romarionette.core.schema import (
+    MarionetteClientConfig,
+    MarionetteConfig,
+    load_client_config,
+    load_workspace_config,
+)
 
 TEMPLATES_DIR: Path = Path(__file__).resolve().parent.parent / "assets" / "templates"
 
@@ -162,14 +167,56 @@ def check_generated_freshness(config: MarionetteConfig, workspace_root: Path) ->
     return expected in topics_path.read_text(encoding="utf-8")
 
 
+def resolve_client_contract(
+    client_config: MarionetteClientConfig,
+    workspace_root: Path,
+) -> MarionetteConfig:
+    """Resolve ``client_config.contract_source`` to a loaded ``MarionetteConfig``."""
+    raw = client_config.contract_source.strip()
+    if "://" in raw or raw.startswith("github:"):
+        raise ValueError(
+            f"Remote contract_source {raw!r} is not yet supported locally; "
+            "point to a local marionette.yaml path."
+        )
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = (workspace_root / candidate).resolve()
+    if not candidate.is_file():
+        raise FileNotFoundError(f"Client contract_source not found: {candidate}")
+    return load_workspace_config(candidate)
+
+
+def sync_client_generated(
+    client_config: MarionetteClientConfig,
+    workspace_root: Path,
+) -> list[Path]:
+    """Emit ONLY TypeScript bindings into ``workspace_root / client_config.generated_ts_dir``."""
+    robot_cfg = resolve_client_contract(client_config, workspace_root)
+    ts_dir = workspace_root / client_config.generated_ts_dir
+    return generate_ts_bindings(robot_cfg, ts_dir)
+
+
+def check_client_generated_freshness(
+    client_config: MarionetteClientConfig,
+    workspace_root: Path,
+) -> bool:
+    """Return True if generated ``marionette.client.ts`` matches the resolved contract SHA-256."""
+    client_ts = workspace_root / client_config.generated_ts_dir / "marionette.client.ts"
+    if not client_ts.is_file():
+        return False
+    robot_cfg = resolve_client_contract(client_config, workspace_root)
+    expected = f"MARIONETTE_CONFIG_SHA256 = {json.dumps(compute_config_sha256(robot_cfg))}"
+    return expected in client_ts.read_text(encoding="utf-8")
+
+
 def sync_generated(
     config: MarionetteConfig,
     workspace_root: Path,
     *,
     include_mcu: bool = True,
-    include_ts: bool = True,
+    include_ts: bool = False,
 ) -> list[Path]:
-    """Generate ROS 2 params, Python SSoT, MCU header, and TS bindings in ``.marionette/generated``."""
+    """Generate role-scoped robot artifacts (ROS 2 params, Python SSoT, MCU header) in ``.marionette/generated``."""
     generated_dir = workspace_root / ".marionette" / "generated"
     written = generate_ros_params(config, generated_dir)
     written.append(generate_python_ssot(config, generated_dir))
@@ -180,13 +227,26 @@ def sync_generated(
     return sorted(written)
 
 
+def sync_workspace(workspace_root: Path) -> list[Path]:
+    """Dispatch codegen strictly by workspace role (``marionette.yaml`` vs ``marionette-client.yaml``)."""
+    robot_manifest = workspace_root / "marionette.yaml"
+    client_manifest = workspace_root / "marionette-client.yaml"
+    if client_manifest.is_file() and not robot_manifest.is_file():
+        return sync_client_generated(load_client_config(client_manifest), workspace_root)
+    return sync_generated(load_workspace_config(robot_manifest), workspace_root)
+
+
 __all__ = [
     "TEMPLATES_DIR",
+    "check_client_generated_freshness",
     "check_generated_freshness",
     "compute_config_sha256",
     "generate_mcu_header",
     "generate_python_ssot",
     "generate_ros_params",
     "generate_ts_bindings",
+    "resolve_client_contract",
+    "sync_client_generated",
     "sync_generated",
+    "sync_workspace",
 ]

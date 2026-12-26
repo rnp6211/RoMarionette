@@ -1,10 +1,12 @@
-"""Optional 5-tab Textual cockpit shell with lazy ``textual`` import."""
+"""Optional dual Robot/Client Textual cockpit shell with lazy ``textual`` import."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
+from romarionette.core.workspace import detect_workspace_role
+from romarionette.tui import client_tabs
 from romarionette.tui.tabs import artifacts, control, dev_refs, profiler, tests
 
 
@@ -20,13 +22,23 @@ class TabViewModel(Protocol):
 
 
 TABS: tuple[TabViewModel, ...] = (control, tests, profiler, artifacts, dev_refs)
-
 _TAB_BY_ID: dict[str, TabViewModel] = {tab.TAB_ID: tab for tab in TABS}
+_TAB_IDS: tuple[str, ...] = tuple(tab.TAB_ID for tab in TABS)
+
+CLIENT_TAB_IDS: tuple[str, ...] = tuple(item[0] for item in client_tabs.CLIENT_TAB_META)
+_CLIENT_CLI_BY_ID: dict[str, str] = {item[0]: item[2] for item in client_tabs.CLIENT_TAB_META}
 
 _COCKPIT_CSS = """
 Screen {
     background: #0f172a;
     color: #e2e8f0;
+}
+.tab-hint {
+    background: #1e293b;
+    color: #94a3b8;
+    padding: 0 1;
+    margin: 0 0 1 0;
+    height: 1;
 }
 .toolbar {
     height: auto;
@@ -39,7 +51,7 @@ Screen {
 .panel-title {
     color: #38bdf8;
     text-style: bold;
-    margin: 1 0 0 1;
+    margin: 0 0 0 1;
 }
 .spark-box {
     border: round #334155;
@@ -54,7 +66,7 @@ DataTable {
     border: round #334155;
 }
 RichLog {
-    height: 10;
+    height: 9;
     margin: 0 1;
     border: round #334155;
     background: #020617;
@@ -77,16 +89,68 @@ RichLog {
     padding-left: 2;
 }
 #timeline-filter {
-    margin: 0 1 1 1;
+    margin: 0 1;
 }
 .preview-box {
     border: round #334155;
     background: #020617;
     padding: 0 1;
     margin: 0 1;
-    height: 10;
+    height: 9;
+}
+HelpScreen {
+    align: center middle;
+    background: rgba(2, 6, 23, 0.85);
+}
+#help-dialog {
+    width: 68;
+    height: auto;
+    border: round #38bdf8;
+    background: #0f172a;
+    padding: 1 2;
+}
+#help-title {
+    color: #38bdf8;
+    text-style: bold;
+    margin-bottom: 1;
 }
 """
+
+_ROBOT_HELP_TEXT = (
+    "Navigation\n"
+    "  1-5       Switch tabs (Control, Tests, Profiler, Artifacts, Dev & Refs)\n"
+    "  [ / ]     Previous / next tab\n"
+    "  j / k     Move table row down / up\n"
+    "  /         Focus timeline filter (Artifacts tab)\n"
+    "  Esc       Leave input box back to table\n"
+    "  Enter     Inspect selected Artifact run or Skill\n\n"
+    "Actions\n"
+    "  r         Ready workspace (romarionette ready)\n"
+    "  s         Sync robot configs (romarionette sync)\n"
+    "  a         Static audit (romarionette audit)\n"
+    "  c         Coverage check (romarionette coverage)\n"
+    "  t         Dry-run test plan (romarionette test --dry-run)\n"
+    "  f         Sync refs (romarionette refs sync)\n"
+    "  g         Toggle Profiler auto-refresh\n"
+    "  Ctrl+R    Refresh active tab\n"
+    "  ?         Open/close this help overlay\n"
+    "  q         Quit cockpit"
+)
+
+_CLIENT_HELP_TEXT = (
+    "Navigation\n"
+    "  1-4       Switch tabs (Control, Endpoints, TS & Dist, Dev & Skills)\n"
+    "  [ / ]     Previous / next tab\n"
+    "  j / k     Move table row down / up\n"
+    "  Enter     Preview selected TS/Dist file or Skill\n\n"
+    "Actions\n"
+    "  r         Ready client workspace\n"
+    "  s         Sync TypeScript bindings (romarionette sync)\n"
+    "  p         Probe all endpoint /health URLs\n"
+    "  Ctrl+R    Refresh active tab\n"
+    "  ?         Open/close this help overlay\n"
+    "  q         Quit cockpit"
+)
 
 
 def mirror_command(tab_id: str) -> str:
@@ -94,41 +158,83 @@ def mirror_command(tab_id: str) -> str:
     return _TAB_BY_ID[tab_id].DEFAULT_CLI_COMMAND
 
 
-def build_tui_app(workspace_root: Path) -> Any:
-    """Lazily import ``textual`` and construct the interactive 5-tab Marionette cockpit app."""
-    try:
-        from textual.app import App, ComposeResult
-        from textual.binding import Binding
-        from textual.containers import Horizontal, VerticalScroll
-        from textual.widgets import (
-            Button,
-            DataTable,
-            Footer,
-            Header,
-            Input,
-            RichLog,
-            Static,
-            TabbedContent,
-            TabPane,
-        )
-    except ImportError as exc:
-        raise RuntimeError("Install optional dependency: pip install 'romarionette[tui]'") from exc
+def _status_badge(label: str) -> str:
+    if label in {"OK", "COVERED", "PASS", "ONLINE", "FRESH"}:
+        return f"[bold green]{label}[/]"
+    if label in {"FAIL", "MISSING", "OFFLINE", "STALE"}:
+        return f"[bold red]{label}[/]"
+    if label in {"OVER-TIERED", "UNCHECKED"}:
+        return f"[bold yellow]{label}[/]"
+    return label
+
+
+def _build_robot_app(workspace_root: Path) -> Any:
+    from textual.app import App, ComposeResult
+    from textual.binding import Binding
+    from textual.containers import Horizontal, Vertical, VerticalScroll
+    from textual.screen import ModalScreen
+    from textual.widgets import (
+        Button,
+        DataTable,
+        Footer,
+        Header,
+        Input,
+        RichLog,
+        Static,
+        TabbedContent,
+        TabPane,
+    )
+
+    class HelpScreen(ModalScreen[None]):
+        BINDINGS: ClassVar[list[Binding]] = [
+            Binding("escape", "dismiss", "Close"),
+            Binding("?", "dismiss", "Close"),
+            Binding("q", "dismiss", "Close"),
+        ]
+
+        def compose(self) -> ComposeResult:
+            with Vertical(id="help-dialog"):
+                yield Static("Marionette Robot Cockpit — Controls & Keys", id="help-title")
+                yield Static(_ROBOT_HELP_TEXT)
+                yield Button("Close [Esc]", id="btn-close-help", variant="primary")
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            if event.button.id == "btn-close-help":
+                self.dismiss()
+
+    _PRIMARY_TABLE: dict[str, str] = {
+        "control": "#control-table",
+        "tests": "#tests-table",
+        "profiler": "#profiler-table",
+        "artifacts": "#artifacts-runs-table",
+        "dev_refs": "#dev-audit-table",
+    }
 
     class MarionetteCockpitApp(App[None]):
-        """Thin 5-tab Textual cockpit delegating all logic to ``romarionette.core``."""
+        """Snappy 5-tab Robot cockpit with lazy background workers and vim-style navigation."""
 
-        TITLE = "Marionette Cockpit"
+        TITLE = "Marionette Robot Cockpit"
         CSS = _COCKPIT_CSS
         BINDINGS: ClassVar[list[Binding]] = [
             *(
                 Binding(str(index), f"select_tab('{tab.TAB_ID}')", tab.TAB_TITLE)
                 for index, tab in enumerate(TABS, start=1)
             ),
+            Binding("[", "prev_tab", "Prev Tab", show=False),
+            Binding("]", "next_tab", "Next Tab", show=False),
+            Binding("j", "cursor_down", "Down", show=False),
+            Binding("k", "cursor_up", "Up", show=False),
+            Binding("/", "focus_filter", "Filter", show=False),
+            Binding("escape", "blur_input", "Back", show=False),
             Binding("r", "run_action('ready')", "Ready"),
             Binding("s", "run_action('sync')", "Sync"),
             Binding("a", "run_action('audit')", "Audit"),
+            Binding("c", "run_action('coverage')", "Coverage"),
             Binding("t", "run_action('test_dry')", "Test"),
+            Binding("f", "run_action('refs_sync')", "Refs", show=False),
+            Binding("g", "toggle_auto_refresh", "Auto", show=False),
             Binding("ctrl+r", "refresh_active", "Refresh"),
+            Binding("?", "toggle_help", "Help"),
             Binding("q", "quit", "Quit"),
         ]
 
@@ -138,69 +244,100 @@ def build_tui_app(workspace_root: Path) -> Any:
             self._current_timeline: list[Any] = []
             self._runs: list[artifacts.ArtifactRunItem] = []
             self._skills: list[dev_refs.SkillItem] = []
+            self._refs_index_text: str = ""
+            self._loaded_tabs: set[str] = set()
+            self._dirty_tabs: set[str] = set(_TAB_IDS)
+            self._auto_timer: Any = None
 
         def compose(self) -> ComposeResult:
             yield Header(show_clock=True)
             with TabbedContent(initial=TABS[0].TAB_ID):
                 with TabPane(control.TAB_TITLE, id=control.TAB_ID):
+                    yield Static(
+                        "Workspace health & actions  •  [r] Ready  [s] Sync  [a] Audit  [?] Help",
+                        classes="tab-hint",
+                    )
                     with Horizontal(classes="toolbar"):
-                        yield Button("Ready", id="btn-ready", variant="primary")
-                        yield Button("Sync", id="btn-sync", variant="success")
-                        yield Button("Audit", id="btn-audit", variant="warning")
+                        yield Button("[r] Ready", id="btn-ready", variant="primary")
+                        yield Button("[s] Sync", id="btn-sync", variant="success")
+                        yield Button("[a] Audit", id="btn-audit", variant="warning")
                         yield Button("Doctor", id="btn-doctor")
                         yield Button("Soft E-Stop", id="btn-estop", variant="error")
+                        yield Button("[?] Help", id="btn-help")
                     yield Static("Doctor Checks", classes="panel-title")
-                    yield DataTable(id="control-table")
+                    yield DataTable(id="control-table", cursor_type="row")
                     yield Static("Action Output", classes="panel-title")
                     yield RichLog(id="control-log", wrap=True, highlight=True)
 
                 with TabPane(tests.TAB_TITLE, id=tests.TAB_ID):
+                    yield Static(
+                        "Deterministic wave plan & @covers badges  •  [t] Dry-Run  [c] Coverage",
+                        classes="tab-hint",
+                    )
                     with Horizontal(classes="toolbar"):
-                        yield Button("Dry-Run Plan", id="btn-test-dry", variant="primary")
+                        yield Button("[t] Dry-Run", id="btn-test-dry", variant="primary")
+                        yield Button("[c] Coverage", id="btn-coverage")
                         yield Button("Run --changed", id="btn-test-changed", variant="success")
                         yield Button("Run All", id="btn-test-all", variant="warning")
                     yield Static("Contracts & Coverage", classes="panel-title")
-                    yield DataTable(id="tests-table")
+                    yield DataTable(id="tests-table", cursor_type="row")
                     yield Static("Test Runner Output", classes="panel-title")
                     yield RichLog(id="tests-log", wrap=True, highlight=True)
 
                 with TabPane(profiler.TAB_TITLE, id=profiler.TAB_ID):
+                    yield Static(
+                        "Performance budgets & sparklines  •  [g] Auto-Refresh  [Ctrl+R] Sample",
+                        classes="tab-hint",
+                    )
+                    with Horizontal(classes="toolbar"):
+                        yield Button("Sample Now", id="btn-prof-sample", variant="primary")
+                        yield Button("[g] Auto-Refresh: OFF", id="btn-prof-auto")
                     yield Static("Budgets & Live Sparklines", classes="panel-title")
-                    yield Static("", id="profiler-spark", classes="spark-box")
+                    yield Static(
+                        "Loading profiler snapshot...", id="profiler-spark", classes="spark-box"
+                    )
                     yield Static("Node Budgets", classes="panel-title")
-                    yield DataTable(id="profiler-table")
+                    yield DataTable(id="profiler-table", cursor_type="row")
 
                 with TabPane(artifacts.TAB_TITLE, id=artifacts.TAB_ID):
-                    yield Static("Recorded Runs", classes="panel-title")
-                    yield DataTable(id="artifacts-runs-table")
-                    yield Input(
-                        placeholder="Filter timeline topic or payload...", id="timeline-filter"
+                    yield Static(
+                        "Run bundles & timeline  •  j/k Move  Enter Inspect  / Filter  Esc Back",
+                        classes="tab-hint",
                     )
-                    yield DataTable(id="artifacts-timeline-table")
+                    yield Static("Recorded Runs", classes="panel-title")
+                    yield DataTable(id="artifacts-runs-table", cursor_type="row")
+                    yield Input(
+                        placeholder="[/] Filter timeline topic or payload (Esc to return)...",
+                        id="timeline-filter",
+                    )
+                    yield DataTable(id="artifacts-timeline-table", cursor_type="row")
+                    yield Static("Perception / Summary", classes="panel-title")
+                    with VerticalScroll(classes="preview-box"):
+                        yield Static("Select a run to inspect summary.json.", id="artifact-preview")
 
                 with TabPane(dev_refs.TAB_TITLE, id=dev_refs.TAB_ID):
+                    yield Static(
+                        "Audit violations, refs & skills  •  [f] Refs Sync  Enter Preview Skill",
+                        classes="tab-hint",
+                    )
                     with Horizontal(classes="toolbar"):
-                        yield Button(
-                            "Refresh Refs & Audit", id="btn-dev-refresh", variant="primary"
-                        )
+                        yield Button("[f] Refs Sync", id="btn-refs-sync", variant="primary")
+                        yield Button("Show INDEX.md", id="btn-show-index")
+                        yield Button("Re-run Audit", id="btn-dev-refresh", variant="warning")
                     yield Static("Audit Violations", classes="panel-title")
-                    yield DataTable(id="dev-audit-table")
+                    yield DataTable(id="dev-audit-table", cursor_type="row")
                     yield Static("Skills", classes="panel-title")
-                    yield DataTable(id="dev-skills-table")
+                    yield DataTable(id="dev-skills-table", cursor_type="row")
                     yield Static("INDEX.md / Skill Preview", classes="panel-title")
                     with VerticalScroll(classes="preview-box"):
                         yield Static("", id="dev-preview")
 
             with Horizontal(id="status-row"):
                 yield Static(f"$ {mirror_command(TABS[0].TAB_ID)}", id="cli-mirror-bar")
-                yield Static("Status: Idle", id="worker-status")
+                yield Static("Status: Loading...", id="worker-status")
             yield Footer()
 
         def on_mount(self) -> None:
-            self._init_tables()
-            self._refresh_all()
-
-        def _init_tables(self) -> None:
             self.query_one("#control-table", DataTable).add_columns("Status", "Check", "Detail")
             self.query_one("#tests-table", DataTable).add_columns(
                 "Subsystem", "Contract", "Tier", "Priority", "Wave", "Coverage"
@@ -216,71 +353,119 @@ def build_tui_app(workspace_root: Path) -> Any:
             )
             self.query_one("#dev-audit-table", DataTable).add_columns("Location", "Rule", "Message")
             self.query_one("#dev-skills-table", DataTable).add_columns("Skill", "Source", "Path")
+            self._request_tab_load("control")
 
-        def _refresh_all(self) -> None:
-            self._refresh_control()
-            self._refresh_tests()
-            self._refresh_profiler()
-            self._refresh_artifacts()
-            self._refresh_dev_refs()
-
-        def _refresh_control(self) -> None:
-            snap = control.load_control_snapshot(self._workspace_root)
-            self.sub_title = f"{snap.project} [{snap.target_profile}]"
-            table = self.query_one("#control-table", DataTable)
-            table.clear()
-            for chk in snap.checks:
-                table.add_row("OK" if chk.ok else "FAIL", chk.name, chk.detail)
-
-        def _refresh_tests(self) -> None:
-            snap = tests.load_tests_snapshot(self._workspace_root)
-            table = self.query_one("#tests-table", DataTable)
-            table.clear()
-            for row in snap.rows:
-                table.add_row(
-                    row.subsystem,
-                    row.contract,
-                    row.tier,
-                    str(row.priority),
-                    row.wave,
-                    row.coverage_status,
-                )
-
-        def _refresh_profiler(self) -> None:
-            snap = profiler.load_profiler_snapshot(self._workspace_root)
-            live = (
-                f" | live RSS={snap.live_rss_mb:.1f}MB CPU={snap.live_cpu_pct:.1f}%"
-                if snap.live_rss_mb is not None and snap.live_cpu_pct is not None
-                else ""
+        def _request_tab_load(self, tab_id: str, *, force: bool = False) -> None:
+            if not force and tab_id in self._loaded_tabs and tab_id not in self._dirty_tabs:
+                return
+            self._dirty_tabs.discard(tab_id)
+            self._set_worker_status(f"Loading {tab_id}...")
+            self.run_worker(
+                lambda: self._load_tab_bg(tab_id),
+                thread=True,
+                group=f"load-{tab_id}",
+                exclusive=True,
             )
-            spark_text = (
-                f"min_rtf={snap.min_rtf}  max_rss_growth={snap.max_rss_growth}  "
-                f"max_idle_cpu={snap.max_idle_cpu}{live}\n"
-                f"RTF: {snap.rtf_sparkline or '(no samples yet)'}\n"
-                f"RSS: {snap.rss_sparkline or '(no samples yet)'}"
-            )
-            self.query_one("#profiler-spark", Static).update(spark_text)
-            table = self.query_one("#profiler-table", DataTable)
-            table.clear()
-            for row in snap.node_rows:
-                table.add_row(row.node, row.max_rss_mb, row.p95_latency_ms, row.min_hz)
 
-        def _refresh_artifacts(self) -> None:
-            self._runs = artifacts.list_artifact_runs(self._workspace_root)
-            table = self.query_one("#artifacts-runs-table", DataTable)
-            table.clear()
-            for item in self._runs:
-                status = (
-                    "PASS" if item.passed is True else ("FAIL" if item.passed is False else "?")
-                )
-                table.add_row(item.name, item.suite, status, "yes" if item.has_recording else "no")
-            if self._runs:
-                detail = artifacts.load_artifact_detail(self._runs[0].path)
-                self._current_timeline = detail.timeline
-                self._render_timeline(self.query_one("#timeline-filter", Input).value)
+        def _load_tab_bg(self, tab_id: str) -> None:
+            if tab_id == "control":
+                data: Any = control.load_control_snapshot(self._workspace_root)
+            elif tab_id == "tests":
+                data = tests.load_tests_snapshot(self._workspace_root)
+            elif tab_id == "profiler":
+                data = profiler.load_profiler_snapshot(self._workspace_root)
+            elif tab_id == "artifacts":
+                runs = artifacts.list_artifact_runs(self._workspace_root)
+                detail = artifacts.load_artifact_detail(runs[0].path) if runs else None
+                data = (runs, detail)
             else:
-                self._current_timeline = []
-                self.query_one("#artifacts-timeline-table", DataTable).clear()
+                data = dev_refs.load_dev_refs_snapshot(self._workspace_root, include_audit=True)
+            self.call_from_thread(self._apply_tab_data, tab_id, data)
+
+        def _apply_tab_data(self, tab_id: str, data: Any) -> None:
+            self._loaded_tabs.add(tab_id)
+            if tab_id == "control":
+                self.sub_title = f"{data.project} [{data.target_profile}]"
+                table = self.query_one("#control-table", DataTable)
+                table.clear()
+                for chk in data.checks:
+                    table.add_row(_status_badge("OK" if chk.ok else "FAIL"), chk.name, chk.detail)
+            elif tab_id == "tests":
+                table = self.query_one("#tests-table", DataTable)
+                table.clear()
+                for row in data.rows:
+                    table.add_row(
+                        row.subsystem,
+                        row.contract,
+                        row.tier,
+                        str(row.priority),
+                        row.wave,
+                        _status_badge(row.coverage_status),
+                    )
+            elif tab_id == "profiler":
+                live = (
+                    f" | live RSS={data.live_rss_mb:.1f}MB CPU={data.live_cpu_pct:.1f}%"
+                    if data.live_rss_mb is not None and data.live_cpu_pct is not None
+                    else ""
+                )
+                spark_text = (
+                    f"min_rtf={data.min_rtf}  max_rss_growth={data.max_rss_growth}  "
+                    f"max_idle_cpu={data.max_idle_cpu}{live}\n"
+                    f"RTF: {data.rtf_sparkline or '(no samples yet)'}\n"
+                    f"RSS: {data.rss_sparkline or '(no samples yet)'}"
+                )
+                self.query_one("#profiler-spark", Static).update(spark_text)
+                table = self.query_one("#profiler-table", DataTable)
+                table.clear()
+                for row in data.node_rows:
+                    table.add_row(row.node, row.max_rss_mb, row.p95_latency_ms, row.min_hz)
+            elif tab_id == "artifacts":
+                runs, detail = data
+                self._runs = runs
+                table = self.query_one("#artifacts-runs-table", DataTable)
+                table.clear()
+                for item in runs:
+                    st = (
+                        "PASS" if item.passed is True else ("FAIL" if item.passed is False else "?")
+                    )
+                    table.add_row(
+                        item.name,
+                        item.suite,
+                        _status_badge(st),
+                        "yes" if item.has_recording else "no",
+                    )
+                if detail is not None:
+                    self._apply_artifact_detail(detail)
+                else:
+                    self._current_timeline = []
+                    self.query_one("#artifacts-timeline-table", DataTable).clear()
+                    self.query_one("#artifact-preview", Static).update("No recorded runs yet.")
+            elif tab_id == "dev_refs":
+                audit_table = self.query_one("#dev-audit-table", DataTable)
+                audit_table.clear()
+                for row in data.violations:
+                    audit_table.add_row(row.location, row.rule, row.message)
+                self._skills = data.skills
+                skills_table = self.query_one("#dev-skills-table", DataTable)
+                skills_table.clear()
+                for skill in data.skills:
+                    skills_table.add_row(skill.name, skill.source, str(skill.path))
+                self._refs_index_text = data.refs_index_text
+                self.query_one("#dev-preview", Static).update(data.refs_index_text)
+            self._set_worker_status("Status: Ready")
+
+        def _apply_artifact_detail(self, detail: artifacts.ArtifactDetail) -> None:
+            self._current_timeline = detail.timeline
+            self._render_timeline(self.query_one("#timeline-filter", Input).value)
+            perc_lines = [
+                f"  {cls}: TP={tp} FP={fp} FN={fn} P={prec:.2f} R={rec:.2f} IDsw={sw}"
+                for cls, tp, fp, fn, prec, rec, sw in detail.perception_rows
+            ]
+            text = detail.summary_text
+            if perc_lines:
+                text += "\n\nPerception:\n" + "\n".join(perc_lines)
+            self.query_one("#artifact-preview", Static).update(text)
+            self._set_mirror_bar(detail.replay_command)
 
         def _render_timeline(self, query: str) -> None:
             table = self.query_one("#artifacts-timeline-table", DataTable)
@@ -288,26 +473,63 @@ def build_tui_app(workspace_root: Path) -> Any:
             for ev in artifacts.filter_timeline_events(self._current_timeline, query=query):
                 table.add_row(f"{ev.sim_time:.3f}", ev.topic, str(ev.payload))
 
-        def _refresh_dev_refs(self) -> None:
-            snap = dev_refs.load_dev_refs_snapshot(self._workspace_root, include_audit=True)
-            audit_table = self.query_one("#dev-audit-table", DataTable)
-            audit_table.clear()
-            for row in snap.violations:
-                audit_table.add_row(row.location, row.rule, row.message)
-            self._skills = snap.skills
-            skills_table = self.query_one("#dev-skills-table", DataTable)
-            skills_table.clear()
-            for skill in snap.skills:
-                skills_table.add_row(skill.name, skill.source, str(skill.path))
-            self.query_one("#dev-preview", Static).update(snap.refs_index_text)
+        def _active_tab_id(self) -> str:
+            return str(self.query_one(TabbedContent).active or _TAB_IDS[0])
+
+        def _focus_active_table(self, tab_id: str) -> None:
+            selector = _PRIMARY_TABLE.get(tab_id)
+            if selector is not None:
+                self.query_one(selector, DataTable).focus()
 
         def action_select_tab(self, tab_id: str) -> None:
             self.query_one(TabbedContent).active = tab_id
             self._set_mirror_bar(mirror_command(tab_id))
+            self._request_tab_load(tab_id)
+            self._focus_active_table(tab_id)
+
+        def action_prev_tab(self) -> None:
+            idx = _TAB_IDS.index(self._active_tab_id()) if self._active_tab_id() in _TAB_IDS else 0
+            self.action_select_tab(_TAB_IDS[(idx - 1) % len(_TAB_IDS)])
+
+        def action_next_tab(self) -> None:
+            idx = _TAB_IDS.index(self._active_tab_id()) if self._active_tab_id() in _TAB_IDS else 0
+            self.action_select_tab(_TAB_IDS[(idx + 1) % len(_TAB_IDS)])
+
+        def action_cursor_down(self) -> None:
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_down()
+
+        def action_cursor_up(self) -> None:
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_up()
+
+        def action_focus_filter(self) -> None:
+            if self._active_tab_id() == "artifacts":
+                self.query_one("#timeline-filter", Input).focus()
+
+        def action_blur_input(self) -> None:
+            if isinstance(self.focused, Input):
+                self._focus_active_table(self._active_tab_id())
+
+        def action_toggle_help(self) -> None:
+            self.push_screen(HelpScreen())
+
+        def action_toggle_auto_refresh(self) -> None:
+            btn = self.query_one("#btn-prof-auto", Button)
+            if self._auto_timer is None:
+                self._auto_timer = self.set_interval(
+                    2.0, lambda: self._request_tab_load("profiler", force=True)
+                )
+                btn.label = "[g] Auto-Refresh: ON"
+                self._set_worker_status("Status: Auto-Refresh ON (2s)")
+            else:
+                self._auto_timer.stop()
+                self._auto_timer = None
+                btn.label = "[g] Auto-Refresh: OFF"
+                self._set_worker_status("Status: Auto-Refresh OFF")
 
         def action_refresh_active(self) -> None:
-            self._refresh_all()
-            self._set_worker_status("Status: Refreshed")
+            self._request_tab_load(self._active_tab_id(), force=True)
 
         def action_run_action(self, action_name: str) -> None:
             self._set_worker_status(f"RUNNING: {action_name}")
@@ -322,15 +544,27 @@ def build_tui_app(workspace_root: Path) -> Any:
             if action_name in {"ready", "sync", "audit", "doctor", "estop"}:
                 result = control.run_control_action(self._workspace_root, action_name)
                 log_id = "#control-log"
+                dirty = {"control", "dev_refs"}
+            elif action_name == "coverage":
+                result = tests.run_coverage_action(self._workspace_root)
+                log_id = "#tests-log"
+                dirty = {"tests"}
+            elif action_name == "refs_sync":
+                result = dev_refs.run_refs_sync_action(self._workspace_root)
+                log_id = "#control-log"
+                dirty = {"dev_refs"}
             elif action_name == "test_dry":
                 result = tests.run_tests_action(self._workspace_root, dry_run=True)
                 log_id = "#tests-log"
+                dirty = {"tests"}
             elif action_name == "test_changed":
                 result = tests.run_tests_action(self._workspace_root, changed=True)
                 log_id = "#tests-log"
+                dirty = {"tests", "artifacts", "profiler"}
             else:
                 result = tests.run_tests_action(self._workspace_root)
                 log_id = "#tests-log"
+                dirty = {"tests", "artifacts", "profiler"}
 
             def _apply() -> None:
                 self._set_mirror_bar(result.cli_command)
@@ -338,7 +572,10 @@ def build_tui_app(workspace_root: Path) -> Any:
                 log_widget.write(f"=== {result.title} ({'OK' if result.ok else 'FAIL'}) ===")
                 log_widget.write(result.output)
                 self._set_worker_status(f"Status: {result.title} {'OK' if result.ok else 'FAIL'}")
-                self._refresh_all()
+                self._dirty_tabs.update(dirty)
+                active = self._active_tab_id()
+                if active in self._dirty_tabs:
+                    self._request_tab_load(active, force=True)
 
             self.call_from_thread(_apply)
 
@@ -350,14 +587,33 @@ def build_tui_app(workspace_root: Path) -> Any:
                 "btn-audit": "audit",
                 "btn-doctor": "doctor",
                 "btn-estop": "estop",
+                "btn-coverage": "coverage",
+                "btn-refs-sync": "refs_sync",
                 "btn-test-dry": "test_dry",
                 "btn-test-changed": "test_changed",
                 "btn-test-all": "test_all",
             }
             if bid in mapping:
                 self.action_run_action(mapping[bid])
+            elif bid == "btn-help":
+                self.action_toggle_help()
+            elif bid == "btn-prof-sample":
+                self._request_tab_load("profiler", force=True)
+            elif bid == "btn-prof-auto":
+                self.action_toggle_auto_refresh()
+            elif bid == "btn-show-index":
+                self.query_one("#dev-preview", Static).update(self._refs_index_text)
             elif bid == "btn-dev-refresh":
-                self._refresh_dev_refs()
+                self._request_tab_load("dev_refs", force=True)
+
+        def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+            tid = event.data_table.id
+            if tid == "artifacts-runs-table" and 0 <= event.cursor_row < len(self._runs):
+                detail = artifacts.load_artifact_detail(self._runs[event.cursor_row].path)
+                self._apply_artifact_detail(detail)
+            elif tid == "dev-skills-table" and 0 <= event.cursor_row < len(self._skills):
+                preview = dev_refs.read_skill_preview(self._skills[event.cursor_row].path)
+                self.query_one("#dev-preview", Static).update(preview)
 
         def on_input_changed(self, event: Input.Changed) -> None:
             if event.input.id == "timeline-filter":
@@ -367,6 +623,7 @@ def build_tui_app(workspace_root: Path) -> Any:
             pane_id = event.pane.id
             if pane_id is not None and pane_id in _TAB_BY_ID:
                 self._set_mirror_bar(mirror_command(pane_id))
+                self._request_tab_load(pane_id)
 
         def _set_mirror_bar(self, command: str) -> None:
             self.query_one("#cli-mirror-bar", Static).update(f"$ {command}")
@@ -377,9 +634,296 @@ def build_tui_app(workspace_root: Path) -> Any:
     return MarionetteCockpitApp()
 
 
-def launch_tui(workspace_root: Path) -> None:
-    """Lazily import ``textual`` and launch the 5-tab Marionette cockpit."""
-    build_tui_app(workspace_root).run()
+def _build_client_app(workspace_root: Path) -> Any:
+    from textual.app import App, ComposeResult
+    from textual.binding import Binding
+    from textual.containers import Horizontal, Vertical, VerticalScroll
+    from textual.screen import ModalScreen
+    from textual.widgets import (
+        Button,
+        DataTable,
+        Footer,
+        Header,
+        RichLog,
+        Static,
+        TabbedContent,
+        TabPane,
+    )
+
+    class ClientHelpScreen(ModalScreen[None]):
+        BINDINGS: ClassVar[list[Binding]] = [
+            Binding("escape", "dismiss", "Close"),
+            Binding("?", "dismiss", "Close"),
+            Binding("q", "dismiss", "Close"),
+        ]
+
+        def compose(self) -> ComposeResult:
+            with Vertical(id="help-dialog"):
+                yield Static("Marionette Client Cockpit — Controls & Keys", id="help-title")
+                yield Static(_CLIENT_HELP_TEXT)
+                yield Button("Close [Esc]", id="btn-close-help", variant="primary")
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            if event.button.id == "btn-close-help":
+                self.dismiss()
+
+    class MarionetteClientCockpitApp(App[None]):
+        """Dedicated 4-tab cockpit for Marionette Client (PWA) workspaces."""
+
+        TITLE = "Marionette Client Cockpit"
+        CSS = _COCKPIT_CSS
+        BINDINGS: ClassVar[list[Binding]] = [
+            *(
+                Binding(str(i), f"select_tab('{tid}')", title)
+                for i, (tid, title, _cmd) in enumerate(client_tabs.CLIENT_TAB_META, start=1)
+            ),
+            Binding("[", "prev_tab", "Prev Tab", show=False),
+            Binding("]", "next_tab", "Next Tab", show=False),
+            Binding("j", "cursor_down", "Down", show=False),
+            Binding("k", "cursor_up", "Up", show=False),
+            Binding("r", "run_action('ready')", "Ready"),
+            Binding("s", "run_action('sync')", "Sync TS"),
+            Binding("p", "probe_endpoints", "Probe"),
+            Binding("ctrl+r", "refresh_active", "Refresh"),
+            Binding("?", "toggle_help", "Help"),
+            Binding("q", "quit", "Quit"),
+        ]
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._workspace_root = workspace_root
+            self._gen_files: list[tuple[str, Path]] = []
+            self._skills: list[tuple[str, Path]] = []
+
+        def compose(self) -> ComposeResult:
+            yield Header(show_clock=True)
+            with TabbedContent(initial=CLIENT_TAB_IDS[0]):
+                with TabPane("Control", id="client_control"):
+                    yield Static(
+                        "Client contract health  •  [r] Ready  [s] Sync TS  [?] Help",
+                        classes="tab-hint",
+                    )
+                    with Horizontal(classes="toolbar"):
+                        yield Button("[r] Ready", id="btn-c-ready", variant="primary")
+                        yield Button("[s] Sync TS", id="btn-c-sync", variant="success")
+                        yield Button("Doctor", id="btn-c-doctor")
+                        yield Button("[?] Help", id="btn-c-help")
+                    yield Static("Client Doctor Checks", classes="panel-title")
+                    yield DataTable(id="c-control-table", cursor_type="row")
+                    yield Static("Action Output", classes="panel-title")
+                    yield RichLog(id="c-control-log", wrap=True, highlight=True)
+
+                with TabPane("Endpoints", id="client_endpoints"):
+                    yield Static(
+                        "Configured sim/field agents  •  [p] Probe /health",
+                        classes="tab-hint",
+                    )
+                    with Horizontal(classes="toolbar"):
+                        yield Button("[p] Probe /health", id="btn-c-probe", variant="primary")
+                    yield DataTable(id="c-endpoints-table", cursor_type="row")
+
+                with TabPane("TS & Dist", id="client_generated"):
+                    yield Static(
+                        "Generated TypeScript & built PWA files  •  Enter Preview",
+                        classes="tab-hint",
+                    )
+                    yield DataTable(id="c-gen-table", cursor_type="row")
+                    yield Static("File Preview", classes="panel-title")
+                    with VerticalScroll(classes="preview-box"):
+                        yield Static("Select a file to preview.", id="c-gen-preview")
+
+                with TabPane("Dev & Skills", id="client_dev"):
+                    yield Static(
+                        "Client skills & guidelines  •  Enter Preview",
+                        classes="tab-hint",
+                    )
+                    yield DataTable(id="c-skills-table", cursor_type="row")
+                    yield Static("Skill Preview", classes="panel-title")
+                    with VerticalScroll(classes="preview-box"):
+                        yield Static("Select a skill to preview.", id="c-skill-preview")
+
+            with Horizontal(id="status-row"):
+                yield Static(f"$ {_CLIENT_CLI_BY_ID[CLIENT_TAB_IDS[0]]}", id="cli-mirror-bar")
+                yield Static("Status: Ready", id="worker-status")
+            yield Footer()
+
+        def on_mount(self) -> None:
+            self.query_one("#c-control-table", DataTable).add_columns("Status", "Check", "Detail")
+            self.query_one("#c-endpoints-table", DataTable).add_columns(
+                "Group", "URL", "Status", "Detail"
+            )
+            self.query_one("#c-gen-table", DataTable).add_columns("Kind", "Path")
+            self.query_one("#c-skills-table", DataTable).add_columns("Skill", "Path")
+            self._refresh_control()
+            self._refresh_endpoints()
+            self._refresh_gen()
+            self._refresh_skills()
+
+        def _refresh_control(self) -> None:
+            snap = client_tabs.load_client_control_snapshot(self._workspace_root)
+            self.sub_title = (
+                f"client → {snap.resolved_project} ({'FRESH' if snap.ts_fresh else 'STALE'})"
+            )
+            table = self.query_one("#c-control-table", DataTable)
+            table.clear()
+            for chk in snap.checks:
+                table.add_row(_status_badge("OK" if chk.ok else "FAIL"), chk.name, chk.detail)
+
+        def _refresh_endpoints(self, rows: list[client_tabs.EndpointRow] | None = None) -> None:
+            data = (
+                rows
+                if rows is not None
+                else client_tabs.list_configured_endpoints(self._workspace_root)
+            )
+            table = self.query_one("#c-endpoints-table", DataTable)
+            table.clear()
+            for row in data:
+                table.add_row(row.group, row.url, _status_badge(row.status), row.detail)
+
+        def _refresh_gen(self) -> None:
+            self._gen_files = client_tabs.list_client_generated_files(self._workspace_root)
+            table = self.query_one("#c-gen-table", DataTable)
+            table.clear()
+            for kind, path in self._gen_files:
+                table.add_row(kind, str(path))
+
+        def _refresh_skills(self) -> None:
+            self._skills = client_tabs.list_client_skills(self._workspace_root)
+            table = self.query_one("#c-skills-table", DataTable)
+            table.clear()
+            for name, path in self._skills:
+                table.add_row(name, str(path))
+
+        def action_select_tab(self, tab_id: str) -> None:
+            self.query_one(TabbedContent).active = tab_id
+            self._set_mirror_bar(_CLIENT_CLI_BY_ID[tab_id])
+
+        def action_prev_tab(self) -> None:
+            cur = str(self.query_one(TabbedContent).active or CLIENT_TAB_IDS[0])
+            idx = CLIENT_TAB_IDS.index(cur) if cur in CLIENT_TAB_IDS else 0
+            self.action_select_tab(CLIENT_TAB_IDS[(idx - 1) % len(CLIENT_TAB_IDS)])
+
+        def action_next_tab(self) -> None:
+            cur = str(self.query_one(TabbedContent).active or CLIENT_TAB_IDS[0])
+            idx = CLIENT_TAB_IDS.index(cur) if cur in CLIENT_TAB_IDS else 0
+            self.action_select_tab(CLIENT_TAB_IDS[(idx + 1) % len(CLIENT_TAB_IDS)])
+
+        def action_cursor_down(self) -> None:
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_down()
+
+        def action_cursor_up(self) -> None:
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_up()
+
+        def action_toggle_help(self) -> None:
+            self.push_screen(ClientHelpScreen())
+
+        def action_refresh_active(self) -> None:
+            self._refresh_control()
+            self._refresh_gen()
+            self._refresh_skills()
+
+        def action_run_action(self, action_name: str) -> None:
+            self._set_worker_status(f"RUNNING: {action_name}")
+            self.run_worker(
+                lambda: self._run_action_bg(action_name),
+                thread=True,
+                exclusive=True,
+                group="client-action",
+            )
+
+        def _run_action_bg(self, action_name: str) -> None:
+            result = client_tabs.run_client_action(self._workspace_root, action_name)
+
+            def _apply() -> None:
+                self._set_mirror_bar(result.cli_command)
+                log_widget = self.query_one("#c-control-log", RichLog)
+                log_widget.write(f"=== {result.title} ({'OK' if result.ok else 'FAIL'}) ===")
+                log_widget.write(result.output)
+                self._refresh_control()
+                self._refresh_gen()
+                self._set_worker_status(f"Status: {result.title} {'OK' if result.ok else 'FAIL'}")
+
+            self.call_from_thread(_apply)
+
+        def action_probe_endpoints(self) -> None:
+            self._set_worker_status("RUNNING: probe /health")
+            self.run_worker(
+                lambda: self.call_from_thread(
+                    self._apply_probe,
+                    client_tabs.probe_all_endpoints(self._workspace_root),
+                ),
+                thread=True,
+                exclusive=True,
+                group="client-probe",
+            )
+
+        def _apply_probe(self, rows: list[client_tabs.EndpointRow]) -> None:
+            self._refresh_endpoints(rows)
+            self._set_worker_status("Status: Probe complete")
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            bid = event.button.id
+            if bid == "btn-c-ready":
+                self.action_run_action("ready")
+            elif bid == "btn-c-sync":
+                self.action_run_action("sync")
+            elif bid == "btn-c-doctor":
+                self.action_run_action("doctor")
+            elif bid == "btn-c-probe":
+                self.action_probe_endpoints()
+            elif bid == "btn-c-help":
+                self.action_toggle_help()
+
+        def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+            tid = event.data_table.id
+            if tid == "c-gen-table" and 0 <= event.cursor_row < len(self._gen_files):
+                preview = client_tabs.read_text_preview(self._gen_files[event.cursor_row][1])
+                self.query_one("#c-gen-preview", Static).update(preview)
+            elif tid == "c-skills-table" and 0 <= event.cursor_row < len(self._skills):
+                preview = client_tabs.read_text_preview(self._skills[event.cursor_row][1])
+                self.query_one("#c-skill-preview", Static).update(preview)
+
+        def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
+            pane_id = event.pane.id
+            if pane_id is not None and pane_id in _CLIENT_CLI_BY_ID:
+                self._set_mirror_bar(_CLIENT_CLI_BY_ID[pane_id])
+
+        def _set_mirror_bar(self, command: str) -> None:
+            self.query_one("#cli-mirror-bar", Static).update(f"$ {command}")
+
+        def _set_worker_status(self, text: str) -> None:
+            self.query_one("#worker-status", Static).update(text)
+
+    return MarionetteClientCockpitApp()
 
 
-__all__ = ["TABS", "TabViewModel", "build_tui_app", "launch_tui", "mirror_command"]
+def build_tui_app(workspace_root: Path, *, role: str | None = None) -> Any:
+    """Lazily import ``textual`` and construct the Robot or Client Marionette cockpit app."""
+    effective_role = role or detect_workspace_role(workspace_root)
+    if effective_role not in {"robot", "client"}:
+        raise ValueError(f"Invalid TUI role {effective_role!r}: expected 'robot' or 'client'.")
+    try:
+        import textual  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError("Install optional dependency: pip install 'romarionette[tui]'") from exc
+
+    if effective_role == "client":
+        return _build_client_app(workspace_root)
+    return _build_robot_app(workspace_root)
+
+
+def launch_tui(workspace_root: Path, *, role: str | None = None) -> None:
+    """Lazily import ``textual`` and launch the Robot or Client Marionette cockpit."""
+    build_tui_app(workspace_root, role=role).run()
+
+
+__all__ = [
+    "CLIENT_TAB_IDS",
+    "TABS",
+    "TabViewModel",
+    "build_tui_app",
+    "launch_tui",
+    "mirror_command",
+]

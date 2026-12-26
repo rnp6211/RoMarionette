@@ -166,6 +166,36 @@ def run_tests_action(
     )
 
 
+def run_coverage_action(workspace_root: Path) -> ActionResult:
+    """Verify static ``@covers`` contract coverage via ``core/coverage.py``."""
+    cli_cmd = "romarionette coverage"
+    config, error = load_optional_config(workspace_root)
+    if config is None:
+        return ActionResult(
+            ok=False,
+            cli_command=cli_cmd,
+            title="Coverage",
+            output=f"Error: {error or 'Missing marionette.yaml'}",
+        )
+    try:
+        entries = scan_covers_decorators(workspace_root / "tests")
+        gaps = verify_coverage(config, entries)
+    except Exception as exc:  # noqa: BLE001
+        return ActionResult(ok=False, cli_command=cli_cmd, title="Coverage", output=f"Error: {exc}")
+    if not gaps:
+        return ActionResult(
+            ok=True,
+            cli_command=cli_cmd,
+            title="Coverage",
+            output=f"Coverage passed: {len(entries)} test marker(s) checked.",
+        )
+    lines = [
+        f"[GAP] {g.subsystem}.{g.contract}: {g.reason} (required={g.required_tier}, found={g.found_tiers})"
+        for g in gaps
+    ]
+    return ActionResult(ok=False, cli_command=cli_cmd, title="Coverage", output="\n".join(lines))
+
+
 def build_summary(workspace_root: Path) -> str:
     """Render deterministic wave plan and test-suite overview for ``workspace_root``."""
     config, error = load_optional_config(workspace_root)

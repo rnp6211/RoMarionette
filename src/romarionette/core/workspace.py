@@ -4,14 +4,19 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 from ruamel.yaml import YAML, YAMLError
 
-from romarionette.core.codegen import check_generated_freshness, sync_generated
+from romarionette.core.codegen import (
+    check_client_generated_freshness,
+    check_generated_freshness,
+    sync_client_generated,
+    sync_generated,
+)
 from romarionette.core.refs import get_target_profile, sync_refs
-from romarionette.core.schema import load_workspace_config
+from romarionette.core.schema import load_client_config, load_workspace_config
 from romarionette.core.skills import hydrate_core_skills, list_core_skills
 
 GITIGNORE_START = "# >>> marionette >>>"
@@ -331,8 +336,46 @@ def run_doctor(workspace_root: Path, *, profile: str = "sim") -> list[DoctorChec
                         ),
                     )
                 )
+    elif client_manifest.is_file():
+        try:
+            client_cfg = load_client_config(client_manifest)
+        except (OSError, ValidationError, ValueError, YAMLError) as exc:
+            checks.append(DoctorCheck(name="manifest_valid", ok=False, detail=str(exc)))
+        else:
+            checks.append(
+                DoctorCheck(
+                    name="manifest_valid",
+                    ok=True,
+                    detail=f"Valid marionette-client.yaml (contract_source={client_cfg.contract_source}).",
+                )
+            )
+            try:
+                is_fresh = check_client_generated_freshness(client_cfg, workspace_root)
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                checks.append(DoctorCheck(name="generated-ts-freshness", ok=False, detail=str(exc)))
+            else:
+                checks.append(
+                    DoctorCheck(
+                        name="generated-ts-freshness",
+                        ok=is_fresh,
+                        detail=(
+                            "Generated TypeScript bindings are up to date."
+                            if is_fresh
+                            else "Generated TypeScript bindings are stale; run `romarionette sync`."
+                        ),
+                    )
+                )
 
     return checks
+
+
+def detect_workspace_role(workspace_root: Path) -> Literal["robot", "client"]:
+    """Detect whether ``workspace_root`` is a ``robot`` or ``client`` workspace."""
+    robot_manifest = workspace_root / "marionette.yaml"
+    client_manifest = workspace_root / "marionette-client.yaml"
+    if client_manifest.is_file() and not robot_manifest.is_file():
+        return "client"
+    return "robot"
 
 
 def ready_workspace(
@@ -342,7 +385,14 @@ def ready_workspace(
     with_client: bool = False,
     client_dist_source: Path | None = None,
 ) -> list[DoctorCheck]:
-    """Hydrate workspace refs, skills, and generated ROS params, then run doctor checks."""
+    """Hydrate workspace refs, skills, and role-scoped generated files, then run doctor checks."""
+    if detect_workspace_role(workspace_root) == "client":
+        client_cfg = load_client_config(workspace_root / "marionette-client.yaml")
+        if not ci:
+            hydrate_core_skills(workspace_root)
+        sync_client_generated(client_cfg, workspace_root)
+        return run_doctor(workspace_root)
+
     config = load_workspace_config(workspace_root / "marionette.yaml")
     if not ci:
         sync_refs(workspace_root, config.target.profile)
@@ -363,6 +413,7 @@ __all__ = [
     "GITIGNORE_START",
     "DoctorCheck",
     "detect_ros_packages",
+    "detect_workspace_role",
     "init_workspace",
     "patch_agents_md",
     "patch_gitignore",
