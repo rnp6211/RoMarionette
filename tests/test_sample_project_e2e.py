@@ -70,7 +70,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
         check=False,
     )
     assert proc_all.returncode == 0, proc_all.stdout + proc_all.stderr
-    assert "4 passed" in proc_all.stdout
+    assert "7 passed" in proc_all.stdout
 
     proc_t1 = subprocess.run(
         [

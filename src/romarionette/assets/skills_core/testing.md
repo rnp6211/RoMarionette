@@ -10,6 +10,7 @@ Activate when writing, organizing, or debugging unit, simulation, or HIL tests u
 - **Do** bind every test with `@covers(subsystem=..., contract=..., tier=..., priority=...)` (e.g. `priority="P1"` or `10`; orders within a wave only, never filters).
 - **Do** mock subprocess and ROS/Gazebo calls in `RoMarionette`'s own tests so the suite runs without Gazebo.
 - **Don't** use `time.sleep()` in tests or harnesses; synchronize exclusively via `/clock` sim-time (`marionette_sim.wait_sim` / `wait_until`).
+- **Don't** cheat test tiers: never import robot controllers/nodes or manually `.step()` them inside a `tier=2` or `tier=3` test body, and never use `marionette_sim` as a decorative prop. Direct class/function calls belong in `tier="unit"`. Always disclose explicitly when an offline/mock backend is used instead of live ROS 2/Gazebo.
 
 ## Reference Boilerplate
 

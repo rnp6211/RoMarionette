@@ -95,3 +95,18 @@ def test_cli_test_compare_only_detects_regression_exit_3(tmp_path: Path) -> None
         ],
     )
     assert result.exit_code == 3
+
+
+def test_cli_test_runs_real_pytest_suite_and_writes_artifacts(tmp_path: Path) -> None:
+    _write_minimal_manifest(tmp_path)
+    tfile = tmp_path / "test_real.py"
+    tfile.write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+
+    out_dir = tmp_path / "artifacts"
+    result = runner.invoke(
+        app,
+        ["test", "--path", str(tmp_path), "--suite", "unit", "--output", str(out_dir)],
+    )
+    assert result.exit_code == 0, result.stdout
+    for name in ("summary.json", "timeline.jsonl", "report.html", "junit.xml"):
+        assert (out_dir / name).is_file()

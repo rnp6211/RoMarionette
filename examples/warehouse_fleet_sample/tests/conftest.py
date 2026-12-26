@@ -1,0 +1,73 @@
+"""Pytest fixtures for warehouse_fleet_sample providing an offline black-box SimBackend.
+
+NOTE: This offline backend runs the simulated robot controller inside ``spin_once(dt)``
+so fast Python CI can execute the exact same black-box Tier 2 tests without Gazebo.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from romarionette.core.harness import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim_bridge import Pose
+
+_SAMPLE_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
+sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
+
+from mission_controller import DockMissionController
+
+
+class WarehouseSimBackend(FakeSimBackend):
+    """Offline SimBackend stepping ``DockMissionController`` internally on ``spin_once``."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            sim_t=0.0,
+            dt=0.1,
+            poses={"rover_beta": Pose(0.0, 0.0, 0.0, 0.0)},
+            topic_ages={"/odom": 0.0, "/vision/beacons": 0.0},
+        )
+        self.topic_hz = {"/odom": 20.0, "/vision/beacons": 15.0}
+        self.tfs = {("odom", "base_link")}
+        self.logs: list[str] = ["INFO: warehouse_sim offline backend ready"]
+        self._ctrl = DockMissionController(target_xy=(1.0, 0.0), arrival_tol_m=0.03)
+        self._ctrl.start()
+        self._cmd_zeroed = False
+
+    def set_entity_pose(self, entity: str, pose: Pose) -> bool:
+        ok = super().set_entity_pose(entity, pose)
+        if entity == "rover_beta":
+            self._ctrl = DockMissionController(target_xy=(1.0, 0.0), arrival_tol_m=0.03)
+            self._ctrl.pose = (pose.x, pose.y, pose.yaw)
+            self._ctrl.start()
+            self._cmd_zeroed = False
+        return ok
+
+    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
+        self._cmd_zeroed = vx == 0.0 and vy == 0.0 and wz == 0.0
+        return super().publish_cmd_vel(vx, vy, wz)
+
+    def spin_once(self, timeout_s: float = 0.1) -> None:
+        super().spin_once(timeout_s)
+        if self.paused:
+            return
+        if not self._cmd_zeroed:
+            self._ctrl.step(dt=timeout_s, beacon_visible=True)
+        self.poses["rover_beta"] = Pose(
+            x=self._ctrl.pose[0],
+            y=self._ctrl.pose[1],
+            z=0.0,
+            yaw=self._ctrl.pose[2],
+        )
+        self.topic_ages["/odom"] = 0.01
+        self.topic_ages["/vision/beacons"] = 0.02
+
+
+@pytest.fixture
+def marionette_sim() -> MarionetteSimHelper:
+    """Provide a black-box ``MarionetteSimHelper`` backed by ``WarehouseSimBackend``."""
+    return MarionetteSimHelper(WarehouseSimBackend())
