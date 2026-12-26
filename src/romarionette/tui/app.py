@@ -164,6 +164,15 @@ def _status_badge(label: str) -> str:
     return label
 
 
+def _cmd_button(label: str, *, button_id: str, danger: bool = False) -> Any:
+    """Create a flat Marionette button with plain text so ``[r]``/``[s]`` aren't parsed as markup."""
+    from rich.text import Text
+    from textual.widgets import Button
+
+    classes = "cmd-btn cmd-btn-danger" if danger else "cmd-btn"
+    return Button(Text(label), id=button_id, classes=classes)
+
+
 def _build_robot_app(workspace_root: Path) -> Any:
     from textual.app import App, ComposeResult
     from textual.binding import Binding
@@ -299,12 +308,12 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[r] Ready", id="btn-ready", classes="cmd-btn")
-                        yield Button("[s] Sync", id="btn-sync", classes="cmd-btn")
-                        yield Button("[a] Audit", id="btn-audit", classes="cmd-btn")
-                        yield Button("[d] Doctor", id="btn-doctor", classes="cmd-btn")
-                        yield Button("[e] E-Stop", id="btn-estop", classes="cmd-btn cmd-btn-danger")
-                        yield Button("[?] Help", id="btn-help", classes="cmd-btn")
+                        yield _cmd_button("[r] Ready", button_id="btn-ready")
+                        yield _cmd_button("[s] Sync", button_id="btn-sync")
+                        yield _cmd_button("[a] Audit", button_id="btn-audit")
+                        yield _cmd_button("[d] Doctor", button_id="btn-doctor")
+                        yield _cmd_button("[e] E-Stop", button_id="btn-estop", danger=True)
+                        yield _cmd_button("[?] Help", button_id="btn-help")
                     yield Static("Doctor Checks", classes="panel-title")
                     yield DataTable(id="control-table", cursor_type="row")
                     yield Static("Action Output", classes="panel-title")
@@ -316,10 +325,10 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[t] Dry-Run", id="btn-test-dry", classes="cmd-btn")
-                        yield Button("[c] Coverage", id="btn-coverage", classes="cmd-btn")
-                        yield Button("[m] --changed", id="btn-test-changed", classes="cmd-btn")
-                        yield Button("[x] Run All", id="btn-test-all", classes="cmd-btn")
+                        yield _cmd_button("[t] Dry-Run", button_id="btn-test-dry")
+                        yield _cmd_button("[c] Coverage", button_id="btn-coverage")
+                        yield _cmd_button("[m] --changed", button_id="btn-test-changed")
+                        yield _cmd_button("[x] Run All", button_id="btn-test-all")
                     yield Static("Contracts & Coverage", classes="panel-title")
                     yield DataTable(id="tests-table", cursor_type="row")
                     yield Static("Test Runner Output", classes="panel-title")
@@ -331,8 +340,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[n] Sample Now", id="btn-prof-sample", classes="cmd-btn")
-                        yield Button("[g] Auto: OFF", id="btn-prof-auto", classes="cmd-btn")
+                        yield _cmd_button("[n] Sample Now", button_id="btn-prof-sample")
+                        yield _cmd_button("[g] Auto: OFF", button_id="btn-prof-auto")
                     yield Static("Budgets & Live Sparklines", classes="panel-title")
                     yield Static(
                         "Loading profiler snapshot...", id="profiler-spark", classes="spark-box"
@@ -354,7 +363,11 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     yield DataTable(id="artifacts-timeline-table", cursor_type="row")
                     yield Static("Perception / Summary", classes="panel-title")
                     with VerticalScroll(id="artifact-preview-scroll", classes="preview-box"):
-                        yield Static("Select a run to inspect summary.json.", id="artifact-preview")
+                        yield Static(
+                            "Select a run to inspect summary.json.",
+                            id="artifact-preview",
+                            markup=False,
+                        )
 
                 with TabPane(dev_refs.TAB_TITLE, id=dev_refs.TAB_ID):
                     yield Static(
@@ -362,16 +375,16 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[f] Refs Sync", id="btn-refs-sync", classes="cmd-btn")
-                        yield Button("[i] INDEX.md", id="btn-show-index", classes="cmd-btn")
-                        yield Button("[Ctrl+R] Audit", id="btn-dev-refresh", classes="cmd-btn")
+                        yield _cmd_button("[f] Refs Sync", button_id="btn-refs-sync")
+                        yield _cmd_button("[i] INDEX.md", button_id="btn-show-index")
+                        yield _cmd_button("[Ctrl+R] Audit", button_id="btn-dev-refresh")
                     yield Static("Audit Violations", classes="panel-title")
                     yield DataTable(id="dev-audit-table", cursor_type="row")
                     yield Static("Skills", classes="panel-title")
                     yield DataTable(id="dev-skills-table", cursor_type="row")
                     yield Static("INDEX.md / Skill Preview", classes="panel-title")
                     with VerticalScroll(id="dev-preview-scroll", classes="preview-box"):
-                        yield Static("", id="dev-preview")
+                        yield Static("", id="dev-preview", markup=False)
 
             with Horizontal(id="status-row"):
                 yield Static(f"$ {mirror_command(TABS[0].TAB_ID)}", id="cli-mirror-bar")
@@ -394,6 +407,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             )
             self.query_one("#dev-audit-table", DataTable).add_columns("Location", "Rule", "Message")
             self.query_one("#dev-skills-table", DataTable).add_columns("Skill", "Source", "Path")
+            self._focus_active_table("control")
             self._request_tab_load("control")
 
         def _request_tab_load(self, tab_id: str, *, force: bool = False) -> None:
@@ -756,7 +770,7 @@ def _build_client_app(workspace_root: Path) -> Any:
             with Vertical(id="help-dialog"):
                 yield Static("Marionette Client Cockpit — Controls & Keys", id="help-title")
                 yield Static(_CLIENT_HELP_TEXT)
-                yield Button("Close [Esc]", id="btn-close-help", variant="primary")
+                yield _cmd_button("Close [Esc]", button_id="btn-close-help")
 
         def on_button_pressed(self, event: Button.Pressed) -> None:
             if event.button.id == "btn-close-help":
@@ -765,8 +779,8 @@ def _build_client_app(workspace_root: Path) -> Any:
     _FOCUS_RING: dict[str, tuple[str, ...]] = {
         "client_control": ("#btn-c-ready", "#c-control-table", "#c-control-log"),
         "client_endpoints": ("#btn-c-probe", "#c-endpoints-table"),
-        "client_generated": ("#c-gen-table",),
-        "client_dev": ("#c-skills-table",),
+        "client_generated": ("#c-gen-table", "#c-gen-preview-scroll"),
+        "client_dev": ("#c-skills-table", "#c-skill-preview-scroll"),
     }
     _TOOLBAR_BUTTONS: dict[str, tuple[str, ...]] = {
         "client_control": ("#btn-c-ready", "#btn-c-sync", "#btn-c-doctor", "#btn-c-help"),
@@ -825,10 +839,10 @@ def _build_client_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[r] Ready", id="btn-c-ready", classes="cmd-btn")
-                        yield Button("[s] Sync TS", id="btn-c-sync", classes="cmd-btn")
-                        yield Button("[d] Doctor", id="btn-c-doctor", classes="cmd-btn")
-                        yield Button("[?] Help", id="btn-c-help", classes="cmd-btn")
+                        yield _cmd_button("[r] Ready", button_id="btn-c-ready")
+                        yield _cmd_button("[s] Sync TS", button_id="btn-c-sync")
+                        yield _cmd_button("[d] Doctor", button_id="btn-c-doctor")
+                        yield _cmd_button("[?] Help", button_id="btn-c-help")
                     yield Static("Client Doctor Checks", classes="panel-title")
                     yield DataTable(id="c-control-table", cursor_type="row")
                     yield Static("Action Output", classes="panel-title")
@@ -840,7 +854,7 @@ def _build_client_app(workspace_root: Path) -> Any:
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
-                        yield Button("[p] Probe /health", id="btn-c-probe", classes="cmd-btn")
+                        yield _cmd_button("[p] Probe /health", button_id="btn-c-probe")
                     yield DataTable(id="c-endpoints-table", cursor_type="row")
 
                 with TabPane("TS & Dist", id="client_generated"):
@@ -850,8 +864,12 @@ def _build_client_app(workspace_root: Path) -> Any:
                     )
                     yield DataTable(id="c-gen-table", cursor_type="row")
                     yield Static("File Preview", classes="panel-title")
-                    with VerticalScroll(classes="preview-box"):
-                        yield Static("Select a file to preview.", id="c-gen-preview")
+                    with VerticalScroll(id="c-gen-preview-scroll", classes="preview-box"):
+                        yield Static(
+                            "Select a file to preview.",
+                            id="c-gen-preview",
+                            markup=False,
+                        )
 
                 with TabPane("Dev & Skills", id="client_dev"):
                     yield Static(
@@ -860,8 +878,12 @@ def _build_client_app(workspace_root: Path) -> Any:
                     )
                     yield DataTable(id="c-skills-table", cursor_type="row")
                     yield Static("Skill Preview", classes="panel-title")
-                    with VerticalScroll(classes="preview-box"):
-                        yield Static("Select a skill to preview.", id="c-skill-preview")
+                    with VerticalScroll(id="c-skill-preview-scroll", classes="preview-box"):
+                        yield Static(
+                            "Select a skill to preview.",
+                            id="c-skill-preview",
+                            markup=False,
+                        )
 
             with Horizontal(id="status-row"):
                 yield Static(f"$ {_CLIENT_CLI_BY_ID[CLIENT_TAB_IDS[0]]}", id="cli-mirror-bar")
@@ -879,6 +901,7 @@ def _build_client_app(workspace_root: Path) -> Any:
             self._refresh_endpoints()
             self._refresh_gen()
             self._refresh_skills()
+            self._focus_active_table("client_control")
 
         def _refresh_control(self) -> None:
             snap = client_tabs.load_client_control_snapshot(self._workspace_root)
@@ -996,9 +1019,6 @@ def _build_client_app(workspace_root: Path) -> Any:
         def action_toolbar_down(self) -> None:
             if isinstance(self.focused, Button):
                 self._focus_active_table(self._active_tab_id())
-
-        def action_show_index(self) -> None:
-            self.query_one("#dev-preview", Static).update(self._refs_index_text)
 
         def action_toggle_help(self) -> None:
             self.push_screen(ClientHelpScreen())

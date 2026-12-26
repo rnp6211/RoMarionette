@@ -120,3 +120,78 @@ def test_pilot_help_modal_opens_and_closes_with_keyboard(tmp_path: Path) -> None
             assert len(app.screen_stack) == 1
 
     asyncio.run(_run())
+
+
+def test_pilot_buttons_preserve_key_badges_without_markup_corruption(tmp_path: Path) -> None:
+    from textual.widgets import Button
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            for btn in app.query(Button):
+                plain = btn.label.plain
+                assert not plain.startswith(" "), (
+                    f"{btn.id} has eaten tag / leading space: {plain!r}"
+                )
+                assert "[" in plain and "]" in plain, f"{btn.id} lost key badge brackets: {plain!r}"
+
+    asyncio.run(_run())
+
+
+def test_pilot_viewing_testing_md_skill_does_not_raise_markup_error(tmp_path: Path) -> None:
+    from romarionette.core.skills import hydrate_core_skills
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    hydrate_core_skills(tmp_path)
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("5")
+            await pilot.pause(0.4)
+            tbl = app.query_one("#dev-skills-table", DataTable)
+            for idx, skill in enumerate(app._skills):
+                if skill.name == "testing.md":
+                    tbl.move_cursor(row=idx)
+                    tbl.focus()
+                    await pilot.press("enter")
+                    await pilot.pause()
+                    break
+            rendered = str(app.query_one("#dev-preview", Static).render())
+            assert "Deterministic Testing Skill" in rendered
+
+    asyncio.run(_run())
+
+
+def test_pilot_client_cockpit_focus_and_tab_cycling(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="client", target_profile="humble-fortress")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path, role="client")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "c-control-table"
+
+            await pilot.press("3")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "c-gen-table"
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "c-gen-preview-scroll"
+
+            await pilot.press("4")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "c-skills-table"
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "c-skill-preview-scroll"
+
+    asyncio.run(_run())

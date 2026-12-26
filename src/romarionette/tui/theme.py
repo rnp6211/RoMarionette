@@ -70,9 +70,12 @@ Button.cmd-btn {{
     color: {BTN_FG};
     border: none;
     height: 1;
-    min-width: 8;
-    padding: 0 1;
+    width: auto;
+    min-width: 0;
+    padding: 0 2;
     margin-right: 1;
+    content-align: center middle;
+    text-align: center;
 }}
 Button.cmd-btn:hover {{
     background: {BORDER_IDLE};
