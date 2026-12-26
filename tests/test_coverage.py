@@ -42,7 +42,9 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
         "subsystem": "localization",
         "contract": "loc.odom",
         "tier": 1,
-        "priority": 100,
+        "priority": None,
+        "wave": None,
+        "stage": None,
     }
 
     p0_mark = covers("localization", "loc.odom", "unit", priority="p0")
@@ -51,6 +53,8 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
         "contract": "loc.odom",
         "tier": "unit",
         "priority": 0,
+        "wave": None,
+        "stage": None,
     }
 
     int_mark = covers("navigation", "nav.goal", "hil", 25)
@@ -59,6 +63,8 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
         "contract": "nav.goal",
         "tier": "hil",
         "priority": 25,
+        "wave": None,
+        "stage": None,
     }
 
 

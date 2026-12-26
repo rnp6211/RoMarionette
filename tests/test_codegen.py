@@ -180,6 +180,7 @@ def test_sync_generated_writes_into_marionette_generated_dir(tmp_path: Path) -> 
             generated_dir / "marionette.types.ts",
             generated_dir / "marionette_config.h",
             generated_dir / "marionette_runtime.yaml",
+            generated_dir / "marionette_topics.py",
             generated_dir / "navigation_params.yaml",
         ]
     )
@@ -216,6 +217,7 @@ def test_sync_generated_respects_include_flags(tmp_path: Path) -> None:
     assert written_yaml_only == sorted(
         [
             gen_yaml_only / "marionette_runtime.yaml",
+            gen_yaml_only / "marionette_topics.py",
             gen_yaml_only / "navigation_params.yaml",
         ]
     )
@@ -227,6 +229,7 @@ def test_sync_generated_respects_include_flags(tmp_path: Path) -> None:
         [
             gen_mcu_only / "marionette_config.h",
             gen_mcu_only / "marionette_runtime.yaml",
+            gen_mcu_only / "marionette_topics.py",
             gen_mcu_only / "navigation_params.yaml",
         ]
     )
@@ -239,6 +242,7 @@ def test_sync_generated_respects_include_flags(tmp_path: Path) -> None:
             gen_ts_only / "marionette.client.ts",
             gen_ts_only / "marionette.types.ts",
             gen_ts_only / "marionette_runtime.yaml",
+            gen_ts_only / "marionette_topics.py",
             gen_ts_only / "navigation_params.yaml",
         ]
     )
