@@ -31,4 +31,11 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
-    return LaunchDescription([gazebo, bridge])
+    controller = Node(
+        package="dock_control",
+        executable="dock_control_node",
+        parameters=[{"use_sim_time": True}],
+        output="screen",
+    )
+
+    return LaunchDescription([gazebo, bridge, controller])

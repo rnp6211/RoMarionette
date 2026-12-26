@@ -27,8 +27,16 @@ runner = CliRunner()
 def _copy_samples(tmp_path: Path) -> tuple[Path, Path]:
     fleet_dir = tmp_path / "warehouse_fleet_sample"
     client_dir = tmp_path / "warehouse_client_sample"
-    shutil.copytree(_FLEET_SAMPLE, fleet_dir, ignore=shutil.ignore_patterns(".marionette"))
-    shutil.copytree(_CLIENT_SAMPLE, client_dir, ignore=shutil.ignore_patterns(".marionette"))
+    shutil.copytree(
+        _FLEET_SAMPLE,
+        fleet_dir,
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+    )
+    shutil.copytree(
+        _CLIENT_SAMPLE,
+        client_dir,
+        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+    )
     return fleet_dir, client_dir
 
 
