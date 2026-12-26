@@ -228,6 +228,16 @@ def init_workspace(
                 "ros_distro": spec.ros_distro,
                 "gazebo": spec.gazebo,
             },
+            "readiness": {
+                "require_clock": True,
+                "topics": ["/odom"],
+                "sim_timeout_s": 20.0,
+            },
+            "topics": {
+                "clock": "/clock",
+                "odom": "/odom",
+                "cmd_vel": "/cmd_vel",
+            },
         }
         if worlds:
             payload["simulation"] = {"world_name": worlds[0].stem}
