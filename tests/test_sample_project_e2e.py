@@ -38,7 +38,9 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     shutil.copytree(
         _CLIENT_SAMPLE,
         client_dir,
-        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+        ignore=shutil.ignore_patterns(
+            ".marionette", "build", "install", "log", "node_modules", "dist"
+        ),
     )
 
     # 1. Init (idempotent patchers), ready --ci, sync, doctor, and SSoT freshness.
@@ -181,7 +183,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     contract_path = (client_dir / client_cfg.contract_source).resolve()
     assert contract_path == (fleet_dir / "marionette.yaml").resolve()
 
-    ts_out = client_dir / client_cfg.generated_ts_dir
+    ts_out = client_dir / client_cfg.generated_dir
     generate_ts_bindings(cfg, ts_out)
     types_ts = (ts_out / "marionette.types.ts").read_text(encoding="utf-8")
     client_ts = (ts_out / "marionette.client.ts").read_text(encoding="utf-8")
@@ -189,7 +191,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     assert '"rover_alpha"' in types_ts and '"rover_beta"' in types_ts
     assert "DEFAULT_DEADMAN_MS = 200" in client_ts
 
-    assert (client_dir / client_cfg.dist_dir / "index.html").is_file()
+    assert (client_dir / "index.html").is_file()
     res_client_dev = runner.invoke(app, ["client", "dev", "--dry-run", "--path", str(client_dir)])
     assert res_client_dev.exit_code == 0, res_client_dev.stdout
 

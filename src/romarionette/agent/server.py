@@ -47,11 +47,24 @@ def _build_handler(
 ) -> AgentProtocolHandler:
     project = workspace_root.name
     config_sha256 = ""
+    odom_topic = "/odom"
+    cmd_vel_topic = "/cmd_vel"
     manifest_path = workspace_root / "marionette.yaml"
     if manifest_path.is_file():
         cfg = load_workspace_config(manifest_path)
         project = cfg.project
         config_sha256 = compute_config_sha256(cfg)
+        odom_topic = cfg.topics.get("odom", "/odom")
+        cmd_vel_topic = cfg.topics.get("cmd_vel", "/cmd_vel")
+
+    gateway = None
+    if profile in {"sim", "hw"}:
+        try:
+            from romarionette.agent.ros_gateway import LiveRos2AgentGateway
+
+            gateway = LiveRos2AgentGateway(odom_topic=odom_topic, cmd_vel_topic=cmd_vel_topic)
+        except (ImportError, RuntimeError):
+            gateway = None
 
     doctor_checks = [
         {"name": c.name, "ok": c.ok, "detail": c.detail}
@@ -65,6 +78,7 @@ def _build_handler(
         deadman_timeout_s=deadman_timeout_s,
         bag_events=bag_events,
         doctor_checks=doctor_checks,
+        gateway=gateway,
     )
 
 
@@ -249,6 +263,8 @@ def create_agent_app(
             handler.active_subscribers = max(0, handler.active_subscribers - 1)
 
     static_dir = client_dist_dir or (workspace_root / ".marionette" / "client_dist")
+    if client_dist_dir is not None:
+        static_dir.mkdir(parents=True, exist_ok=True)
     if static_dir.is_dir():
         try:
             from fastapi.staticfiles import StaticFiles

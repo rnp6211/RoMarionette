@@ -30,12 +30,16 @@ def _copy_samples(tmp_path: Path) -> tuple[Path, Path]:
     shutil.copytree(
         _FLEET_SAMPLE,
         fleet_dir,
-        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+        ignore=shutil.ignore_patterns(
+            ".marionette", "build", "install", "log", "node_modules", "dist"
+        ),
     )
     shutil.copytree(
         _CLIENT_SAMPLE,
         client_dir,
-        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+        ignore=shutil.ignore_patterns(
+            ".marionette", "build", "install", "log", "node_modules", "dist"
+        ),
     )
     return fleet_dir, client_dir
 
@@ -183,15 +187,22 @@ def test_examples_live_agent_http_and_websocket_e2e(tmp_path: Path) -> None:
     except (ImportError, RuntimeError):
         pytest.skip("Optional [agent] extra (fastapi, httpx, msgpack) not installed")
 
-    fleet_dir, client_dir = _copy_samples(tmp_path)
+    fleet_dir, _client_dir = _copy_samples(tmp_path)
     cfg = load_workspace_config(fleet_dir / "marionette.yaml")
     expected_sha = compute_config_sha256(cfg)
+
+    built_dist = tmp_path / "built_client_dist"
+    built_dist.mkdir(parents=True, exist_ok=True)
+    (built_dist / "index.html").write_text(
+        "<!doctype html><html><body>PWA</body></html>\n", encoding="utf-8"
+    )
+    (built_dist / "app.js").write_text("// built client\n", encoding="utf-8")
 
     asgi_app = create_agent_app(
         fleet_dir,
         profile="mock",
         bag_path=fleet_dir / "recordings" / "beacon_clip.jsonl",
-        client_dist_dir=client_dir / "dist",
+        client_dist_dir=built_dist,
     )
     with TestClient(asgi_app) as client:
         # Static PWA + Cache-Control: no-store

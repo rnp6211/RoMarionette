@@ -217,7 +217,7 @@ def probe_all_endpoints(workspace_root: Path, *, timeout_s: float = 1.0) -> list
 
 
 def list_client_generated_files(workspace_root: Path) -> list[tuple[str, Path]]:
-    """List files in ``generated_ts_dir`` and ``dist_dir``."""
+    """List files in ``generated_dir`` and ``dist_dir``."""
     manifest = workspace_root / "marionette-client.yaml"
     if not manifest.is_file():
         return []
@@ -226,7 +226,7 @@ def list_client_generated_files(workspace_root: Path) -> list[tuple[str, Path]]:
     except Exception:  # noqa: BLE001
         return []
     items: list[tuple[str, Path]] = []
-    for label, rel_dir in (("generated_ts", cfg.generated_ts_dir), ("dist", cfg.dist_dir)):
+    for label, rel_dir in (("generated", cfg.generated_dir), ("dist", cfg.dist_dir)):
         target = workspace_root / rel_dir
         if target.is_dir():
             for file_path in sorted(p for p in target.rglob("*") if p.is_file()):

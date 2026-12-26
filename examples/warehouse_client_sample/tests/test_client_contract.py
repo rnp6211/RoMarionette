@@ -26,14 +26,20 @@ def test_client_sample_sync_emits_only_ts_and_matches_contract_sha(tmp_path: Pat
     shutil.copytree(
         _EXAMPLES_ROOT / "warehouse_client_sample",
         client_dir,
-        ignore=shutil.ignore_patterns(".marionette", "build", "install", "log"),
+        ignore=shutil.ignore_patterns(
+            ".marionette", "build", "install", "log", "node_modules", "dist"
+        ),
     )
 
     assert runner.invoke(app, ["sync", "--path", str(client_dir)]).exit_code == 0
 
     ts_dir = client_dir / "src" / "generated"
     generated_names = sorted(p.name for p in ts_dir.iterdir() if p.is_file())
-    assert generated_names == ["marionette.client.ts", "marionette.types.ts"]
+    assert generated_names == [
+        "marionette.client.ts",
+        "marionette.contract.json",
+        "marionette.types.ts",
+    ]
     assert not (client_dir / ".marionette" / "generated").exists()
 
     client_cfg = load_client_config(client_dir / "marionette-client.yaml")

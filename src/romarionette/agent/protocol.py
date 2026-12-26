@@ -131,7 +131,17 @@ class AgentProtocolHandler:
         }
 
     def telemetry(self, sim_time: float) -> dict[str, object]:
-        """Return current telemetry snapshot (replaying ``bag_events`` if configured)."""
+        """Return live gateway odom if attached, else bag replay or mock telemetry."""
+        if self.gateway is not None:
+            odom = self.gateway.latest_odom() or {"x": 0.0, "y": 0.0, "yaw": 0.0}
+            return {
+                "sim_time": sim_time,
+                "state": self.mock.lease.state,
+                "holder_id": self.mock.lease.holder_id,
+                "mission_state": self.mission_state,
+                "last_cmd_vel": list(self.mock.last_cmd_vel),
+                "pose": odom,
+            }
         if self._bag_events:
             event = self._bag_events[self._bag_index % len(self._bag_events)]
             self._bag_index += 1

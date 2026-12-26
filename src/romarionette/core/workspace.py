@@ -244,7 +244,8 @@ def init_workspace(
             "version": 1,
             "role": "client",
             "contract_source": "../marionette.yaml",
-            "generated_ts_dir": "src/generated",
+            "language": "python",
+            "generated_dir": "src/generated",
             "dist_dir": "dist",
         }
 
