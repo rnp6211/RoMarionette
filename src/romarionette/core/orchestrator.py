@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -124,6 +125,8 @@ class TestRunConfig:
     domain_id: int | None = None
     dry_run: bool = False
     git_commit: str = "unknown"
+    backend: str | None = None
+    progress: str = "auto"
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,9 +159,12 @@ def run_test_session(
     if run_cfg.retries < 0:
         raise ValueError(f"retries must be >= 0, got {run_cfg.retries!r}")
 
-    domain_id = (
-        run_cfg.domain_id if run_cfg.domain_id is not None else allocate_domain_id(config.project)
-    )
+    if run_cfg.domain_id is not None:
+        domain_id = run_cfg.domain_id
+    elif run_cfg.attach and os.environ.get("ROS_DOMAIN_ID", "").isdigit():
+        domain_id = int(os.environ["ROS_DOMAIN_ID"])
+    else:
+        domain_id = allocate_domain_id(config.project)
     selected_suites = dict(config.test_suites)
     if run_cfg.suite is not None:
         if run_cfg.suite not in selected_suites:
@@ -189,6 +195,13 @@ def run_test_session(
             root_cause_card=None,
         )
 
+    workspace_root = workspace_root.resolve()
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    raw_artifact_dir = run_cfg.output_dir or (
+        workspace_root / ".marionette" / "artifacts" / f"{timestamp}_{config.project}"
+    )
+    artifact_dir = raw_artifact_dir.resolve()
+    manifest_path = (workspace_root / "marionette.yaml").resolve()
     cases: list[CaseReport] = []
     timeline: list[dict[str, object]] = []
     for suite_name, suite_cfg in ordered_suites:
@@ -203,6 +216,13 @@ def run_test_session(
                 workspace_root,
                 domain_id=domain_id,
                 runner=runner,
+                manifest_path=manifest_path if manifest_path.is_file() else None,
+                backend=run_cfg.backend,
+                progress=run_cfg.progress,
+                tier=run_cfg.tier,
+                stage=run_cfg.stage,
+                artifact_dir=artifact_dir / suite_name,
+                profile=run_cfg.profile,
             )
             timeline.append(
                 {
@@ -232,10 +252,6 @@ def run_test_session(
             break
 
     any_failed = any(c.status in {"failed", "error"} for c in cases)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    artifact_dir = run_cfg.output_dir or (
-        workspace_root / ".marionette" / "artifacts" / f"{timestamp}_{config.project}"
-    )
     summary = RunSummary(
         suite=run_cfg.suite or config.project,
         passed=not any_failed,

@@ -27,3 +27,16 @@ services:
         "-c",
         "pip install -q /romarionette pytest && romarionette sync --path . && pytest tests -v",
       ]
+
+  tui:
+    profiles: ["tui"]
+    image: python:3.11-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ../..:/romarionette:ro
+    environment:
+      - TERM=xterm-256color
+    tty: true
+    stdin_open: true
+    command: ["sh", "-c", "pip install -q '/romarionette[tui]' && romarionette --path /workspace"]

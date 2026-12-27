@@ -127,12 +127,33 @@ _ROBOT_HELP_TEXT = (
     "  j/k, Up/Dn  Move table row or scroll focused log/preview\n"
     "  /           Focus timeline filter (Artifacts tab)\n"
     "  Esc         Return focus from input to table\n"
-    "  Enter       Activate button or inspect Artifact/Skill\n\n"
+    "  Enter / o   Activate button, inspect Artifact/Skill, or open Violation\n\n"
     "Actions\n"
     "  r  Ready    s  Sync     a  Audit    d  Doctor   e  Soft E-Stop\n"
     "  t  Dry-Run  c  Coverage m  --changed x Run All  n  Sample Now\n"
     "  g  Auto-Ref f  RefsSync i  INDEX.md  ?  Help    q  Quit"
 )
+
+_SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+_ROBOT_ACTION_META: dict[str, tuple[str, str]] = {
+    "ready": ("Ready", "romarionette ready"),
+    "sync": ("Sync", "romarionette sync"),
+    "audit": ("Audit", "romarionette audit"),
+    "doctor": ("Doctor", "romarionette doctor"),
+    "estop": ("Soft E-Stop", "romarionette estop"),
+    "coverage": ("Coverage", "romarionette coverage"),
+    "refs_sync": ("Refs Sync", "romarionette refs sync"),
+    "test_dry": ("Test Dry-Run", "romarionette test --dry-run"),
+    "test_changed": ("Test --changed", "romarionette test --changed"),
+    "test_all": ("Test All", "romarionette test"),
+}
+
+_CLIENT_ACTION_META: dict[str, tuple[str, str]] = {
+    "ready": ("Ready", "romarionette ready"),
+    "sync": ("Sync TS", "romarionette sync"),
+    "doctor": ("Doctor", "romarionette doctor"),
+}
 
 _CLIENT_HELP_TEXT = (
     "Navigation\n"
@@ -282,6 +303,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("n", "refresh_active", "Sample", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
             Binding("i", "show_index", "INDEX", show=False),
+            Binding("o", "open_audit_violation", "Open", show=False),
             Binding("g", "toggle_auto_refresh", "Auto", show=False),
             Binding("ctrl+r", "refresh_active", "Refresh"),
             Binding("?", "toggle_help", "Help"),
@@ -294,10 +316,16 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self._current_timeline: list[Any] = []
             self._runs: list[artifacts.ArtifactRunItem] = []
             self._skills: list[dev_refs.SkillItem] = []
+            self._violations: list[dev_refs.AuditRow] = []
             self._refs_index_text: str = ""
             self._loaded_tabs: set[str] = set()
             self._dirty_tabs: set[str] = set(_TAB_IDS)
+            self._auto_enabled: bool = False
             self._auto_timer: Any = None
+            self._spinner_timer: Any = None
+            self._spinner_idx: int = 0
+            self._active_task_label: str | None = None
+            self._active_task_started: float = 0.0
 
         def compose(self) -> ComposeResult:
             yield Header(show_clock=True)
@@ -342,6 +370,11 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     with Horizontal(classes="toolbar"):
                         yield _cmd_button("[n] Sample Now", button_id="btn-prof-sample")
                         yield _cmd_button("[g] Auto: OFF", button_id="btn-prof-auto")
+                    yield Static(
+                        "Idle — press [n] Sample Now or [g] Auto-Refresh (2s).",
+                        id="profiler-activity",
+                        classes="tab-hint",
+                    )
                     yield Static("Budgets & Live Sparklines", classes="panel-title")
                     yield Static(
                         "Loading profiler snapshot...", id="profiler-spark", classes="spark-box"
@@ -371,13 +404,18 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
                 with TabPane(dev_refs.TAB_TITLE, id=dev_refs.TAB_ID):
                     yield Static(
-                        "Audit violations, refs & skills  •  [f] Refs Sync  [i] INDEX  Tab Panels",
+                        "Audit violations, refs & skills  •  [f] Refs Sync  [i] INDEX  Enter/o Open",
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
                         yield _cmd_button("[f] Refs Sync", button_id="btn-refs-sync")
                         yield _cmd_button("[i] INDEX.md", button_id="btn-show-index")
                         yield _cmd_button("[Ctrl+R] Audit", button_id="btn-dev-refresh")
+                    yield Static(
+                        "Idle — select an audit row + Enter/o to open, or [f] Refs Sync.",
+                        id="dev-activity",
+                        classes="tab-hint",
+                    )
                     yield Static("Audit Violations", classes="panel-title")
                     yield DataTable(id="dev-audit-table", cursor_type="row")
                     yield Static("Skills", classes="panel-title")
@@ -470,6 +508,11 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     f"RSS: {data.rss_sparkline or '(no samples yet)'}"
                 )
                 self.query_one("#profiler-spark", Static).update(spark_text)
+                auto_state = "ON (2s)" if self._auto_enabled else "OFF"
+                self.query_one("#profiler-activity", Static).update(
+                    f"✓ Sampled at {data.last_sampled_at or 'now'}  •  "
+                    f"ROS procs: {data.live_ros_nodes}  •  Auto: {auto_state}"
+                )
                 table = self.query_one("#profiler-table", DataTable)
                 table.clear()
                 for row in data.node_rows:
@@ -496,6 +539,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     self.query_one("#artifacts-timeline-table", DataTable).clear()
                     self.query_one("#artifact-preview", Static).update("No recorded runs yet.")
             elif tab_id == "dev_refs":
+                self._violations = list(data.violations)
                 audit_table = self.query_one("#dev-audit-table", DataTable)
                 audit_table.clear()
                 for row in data.violations:
@@ -507,7 +551,11 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     skills_table.add_row(skill.name, skill.source, str(skill.path))
                 self._refs_index_text = data.refs_index_text
                 self.query_one("#dev-preview", Static).update(data.refs_index_text)
-            self._set_worker_status("Status: Ready")
+                self.query_one("#dev-activity", Static).update(
+                    f"✓ Loaded {len(data.violations)} violation(s), {len(data.skills)} skill(s)."
+                )
+            if self._active_task_label is None:
+                self._set_worker_status("[bold green]✓ Ready[/]")
 
         def _apply_artifact_detail(self, detail: artifacts.ArtifactDetail) -> None:
             self._current_timeline = detail.timeline
@@ -536,9 +584,64 @@ def _build_robot_app(workspace_root: Path) -> Any:
             if selector is not None:
                 self.query_one(selector, DataTable).focus()
 
+        def _start_spinner(self, label: str) -> None:
+            import time
+
+            self._active_task_label = label
+            self._active_task_started = time.monotonic()
+            self._spinner_idx = 0
+            self._set_worker_status(
+                f"[bold yellow]{_SPINNER_FRAMES[0]} Running {label} (0.0s)...[/]"
+            )
+            if self._spinner_timer is None:
+                self._spinner_timer = self.set_interval(0.2, self._tick_spinner)
+
+        def _tick_spinner(self) -> None:
+            import time
+
+            if self._active_task_label is None:
+                return
+            self._spinner_idx = (self._spinner_idx + 1) % len(_SPINNER_FRAMES)
+            elapsed = time.monotonic() - self._active_task_started
+            frame = _SPINNER_FRAMES[self._spinner_idx]
+            self._set_worker_status(
+                f"[bold yellow]{frame} Running {self._active_task_label} ({elapsed:.1f}s)...[/]"
+            )
+
+        def _stop_spinner(self, final_label: str, *, ok: bool) -> float:
+            import time
+
+            elapsed = (
+                time.monotonic() - self._active_task_started
+                if self._active_task_started > 0.0
+                else 0.0
+            )
+            self._active_task_label = None
+            if self._spinner_timer is not None:
+                self._spinner_timer.stop()
+                self._spinner_timer = None
+            badge = (
+                f"[bold green]✓ {final_label} OK ({elapsed:.1f}s)[/]"
+                if ok
+                else f"[bold red]✗ {final_label} FAIL ({elapsed:.1f}s)[/]"
+            )
+            self._set_worker_status(badge)
+            return elapsed
+
+        def _sync_profiler_auto_timer(self, active_tab_id: str) -> None:
+            if self._auto_enabled and active_tab_id == "profiler":
+                if self._auto_timer is None:
+                    self._auto_timer = self.set_interval(
+                        2.0, lambda: self._request_tab_load("profiler", force=True)
+                    )
+            elif self._auto_timer is not None:
+                self._auto_timer.stop()
+                self._auto_timer = None
+
         def action_select_tab(self, tab_id: str) -> None:
             self.query_one(TabbedContent).active = tab_id
             self._set_mirror_bar(mirror_command(tab_id))
+            self._sync_profiler_auto_timer(tab_id)
             self._request_tab_load(tab_id)
             self._focus_active_table(tab_id)
 
@@ -611,6 +714,30 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
         def action_show_index(self) -> None:
             self.query_one("#dev-preview", Static).update(self._refs_index_text)
+            self.query_one("#dev-activity", Static).update("Showing .marionette/refs/INDEX.md")
+
+        def action_open_audit_violation(self) -> None:
+            if self._active_tab_id() != "dev_refs":
+                return
+            table = self.query_one("#dev-audit-table", DataTable)
+            row_idx = table.cursor_row
+            if 0 <= row_idx < len(self._violations):
+                self._open_violation_row(self._violations[row_idx])
+
+        def _open_violation_row(self, row: dev_refs.AuditRow) -> None:
+            result = dev_refs.open_audit_location(self._workspace_root, row.location)
+            self._set_mirror_bar(result.cli_command)
+            self.query_one("#dev-activity", Static).update(
+                f"{'✓' if result.ok else '✗'} {result.output}"
+            )
+            self.query_one("#dev-preview", Static).update(
+                f"{row.location} [{row.rule}]\n{row.message}\n\n{result.output}"
+            )
+            self.notify(
+                result.output,
+                title=result.title,
+                severity="information" if result.ok else "error",
+            )
 
         def action_focus_filter(self) -> None:
             if self._active_tab_id() == "artifacts":
@@ -624,24 +751,48 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self.push_screen(HelpScreen())
 
         def action_toggle_auto_refresh(self) -> None:
+            from rich.text import Text
+
             btn = self.query_one("#btn-prof-auto", Button)
-            if self._auto_timer is None:
-                self._auto_timer = self.set_interval(
-                    2.0, lambda: self._request_tab_load("profiler", force=True)
+            self._auto_enabled = not self._auto_enabled
+            if self._auto_enabled:
+                btn.label = Text("[g] Auto: ON")
+                self._sync_profiler_auto_timer(self._active_tab_id())
+                self.query_one("#profiler-activity", Static).update(
+                    "↻ Auto-Refresh ON (2s interval, pauses when leaving Profiler tab)."
                 )
-                btn.label = "[g] Auto-Refresh: ON"
-                self._set_worker_status("Status: Auto-Refresh ON (2s)")
+                self._set_worker_status("[bold cyan]↻ Auto-Refresh ON (2s)[/]")
+                self.notify("Profiler auto-refresh enabled (2s).", title="Profiler")
             else:
-                self._auto_timer.stop()
-                self._auto_timer = None
-                btn.label = "[g] Auto-Refresh: OFF"
-                self._set_worker_status("Status: Auto-Refresh OFF")
+                btn.label = Text("[g] Auto: OFF")
+                self._sync_profiler_auto_timer(self._active_tab_id())
+                self.query_one("#profiler-activity", Static).update("Auto-Refresh OFF.")
+                self._set_worker_status("[bold green]✓ Auto-Refresh OFF[/]")
+                self.notify("Profiler auto-refresh disabled.", title="Profiler")
 
         def action_refresh_active(self) -> None:
-            self._request_tab_load(self._active_tab_id(), force=True)
+            active = self._active_tab_id()
+            if active == "profiler":
+                self.query_one("#profiler-activity", Static).update("▶ Sampling now...")
+            elif active == "dev_refs":
+                self.query_one("#dev-activity", Static).update("▶ Refreshing audit & skills...")
+            self._start_spinner(f"refresh {active}")
+            self._request_tab_load(active, force=True)
 
         def action_run_action(self, action_name: str) -> None:
-            self._set_worker_status(f"RUNNING: {action_name}")
+            title, cli_cmd = _ROBOT_ACTION_META.get(
+                action_name, (action_name, f"romarionette {action_name}")
+            )
+            self._set_mirror_bar(cli_cmd)
+            self._start_spinner(title)
+            banner = f"▶ Starting {title} ($ {cli_cmd})..."
+            if action_name in {"ready", "sync", "audit", "doctor", "estop"}:
+                self.query_one("#control-log", RichLog).write(banner)
+            elif action_name == "refs_sync":
+                self.query_one("#dev-activity", Static).update(banner)
+                self.query_one("#dev-preview", Static).update(banner)
+            else:
+                self.query_one("#tests-log", RichLog).write(banner)
             self.run_worker(
                 lambda: self._execute_action_bg(action_name),
                 thread=True,
@@ -660,7 +811,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 dirty = {"tests"}
             elif action_name == "refs_sync":
                 result = dev_refs.run_refs_sync_action(self._workspace_root)
-                log_id = "#control-log"
+                log_id = "#dev-preview"
                 dirty = {"dev_refs"}
             elif action_name == "test_dry":
                 result = tests.run_tests_action(self._workspace_root, dry_run=True)
@@ -677,10 +828,24 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
             def _apply() -> None:
                 self._set_mirror_bar(result.cli_command)
-                log_widget = self.query_one(log_id, RichLog)
-                log_widget.write(f"=== {result.title} ({'OK' if result.ok else 'FAIL'}) ===")
-                log_widget.write(result.output)
-                self._set_worker_status(f"Status: {result.title} {'OK' if result.ok else 'FAIL'}")
+                elapsed = self._stop_spinner(result.title, ok=result.ok)
+                if log_id == "#dev-preview":
+                    self.query_one("#dev-activity", Static).update(
+                        f"{'✓' if result.ok else '✗'} {result.title} ({elapsed:.1f}s)"
+                    )
+                    self.query_one("#dev-preview", Static).update(result.output)
+                else:
+                    log_widget = self.query_one(log_id, RichLog)
+                    log_widget.write(
+                        f"=== {'✓' if result.ok else '✗'} {result.title} "
+                        f"({'OK' if result.ok else 'FAIL'}, {elapsed:.1f}s) ==="
+                    )
+                    log_widget.write(result.output)
+                self.notify(
+                    f"{result.title} {'OK' if result.ok else 'FAILED'} ({elapsed:.1f}s)",
+                    title=result.title,
+                    severity="information" if result.ok else "error",
+                )
                 self._dirty_tabs.update(dirty)
                 active = self._active_tab_id()
                 if active in self._dirty_tabs:
@@ -707,12 +872,16 @@ def _build_robot_app(workspace_root: Path) -> Any:
             elif bid == "btn-help":
                 self.action_toggle_help()
             elif bid == "btn-prof-sample":
+                self.query_one("#profiler-activity", Static).update("▶ Sampling now...")
+                self._start_spinner("Sample Now")
                 self._request_tab_load("profiler", force=True)
             elif bid == "btn-prof-auto":
                 self.action_toggle_auto_refresh()
             elif bid == "btn-show-index":
-                self.query_one("#dev-preview", Static).update(self._refs_index_text)
+                self.action_show_index()
             elif bid == "btn-dev-refresh":
+                self.query_one("#dev-activity", Static).update("▶ Running audit & skill refresh...")
+                self._start_spinner("Audit Refresh")
                 self._request_tab_load("dev_refs", force=True)
 
         def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
@@ -721,8 +890,12 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 detail = artifacts.load_artifact_detail(self._runs[event.cursor_row].path)
                 self._apply_artifact_detail(detail)
             elif tid == "dev-skills-table" and 0 <= event.cursor_row < len(self._skills):
-                preview = dev_refs.read_skill_preview(self._skills[event.cursor_row].path)
+                skill = self._skills[event.cursor_row]
+                preview = dev_refs.read_skill_preview(skill.path)
                 self.query_one("#dev-preview", Static).update(preview)
+                self.query_one("#dev-activity", Static).update(f"Viewing skill: {skill.name}")
+            elif tid == "dev-audit-table" and 0 <= event.cursor_row < len(self._violations):
+                self._open_violation_row(self._violations[event.cursor_row])
 
         def on_input_changed(self, event: Input.Changed) -> None:
             if event.input.id == "timeline-filter":
@@ -732,6 +905,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             pane_id = event.pane.id
             if pane_id is not None and pane_id in _TAB_BY_ID:
                 self._set_mirror_bar(mirror_command(pane_id))
+                self._sync_profiler_auto_timer(pane_id)
                 self._request_tab_load(pane_id)
 
         def _set_mirror_bar(self, command: str) -> None:
@@ -855,6 +1029,11 @@ def _build_client_app(workspace_root: Path) -> Any:
                     )
                     with Horizontal(classes="toolbar"):
                         yield _cmd_button("[p] Probe /health", button_id="btn-c-probe")
+                    yield Static(
+                        "Idle — press [p] Probe /health to check configured agents.",
+                        id="c-endpoints-activity",
+                        classes="tab-hint",
+                    )
                     yield DataTable(id="c-endpoints-table", cursor_type="row")
 
                 with TabPane("TS & Dist", id="client_generated"):
@@ -1029,7 +1208,12 @@ def _build_client_app(workspace_root: Path) -> Any:
             self._refresh_skills()
 
         def action_run_action(self, action_name: str) -> None:
-            self._set_worker_status(f"RUNNING: {action_name}")
+            title, cli_cmd = _CLIENT_ACTION_META.get(
+                action_name, (action_name, f"romarionette {action_name}")
+            )
+            self._set_mirror_bar(cli_cmd)
+            self._set_worker_status(f"[bold yellow]⠋ Running {title}...[/]")
+            self.query_one("#c-control-log", RichLog).write(f"▶ Starting {title} ($ {cli_cmd})...")
             self.run_worker(
                 lambda: self._run_action_bg(action_name),
                 thread=True,
@@ -1043,16 +1227,31 @@ def _build_client_app(workspace_root: Path) -> Any:
             def _apply() -> None:
                 self._set_mirror_bar(result.cli_command)
                 log_widget = self.query_one("#c-control-log", RichLog)
-                log_widget.write(f"=== {result.title} ({'OK' if result.ok else 'FAIL'}) ===")
+                log_widget.write(
+                    f"=== {'✓' if result.ok else '✗'} {result.title} "
+                    f"({'OK' if result.ok else 'FAIL'}) ==="
+                )
                 log_widget.write(result.output)
                 self._refresh_control()
                 self._refresh_gen()
-                self._set_worker_status(f"Status: {result.title} {'OK' if result.ok else 'FAIL'}")
+                self._set_worker_status(
+                    f"[bold green]✓ {result.title} OK[/]"
+                    if result.ok
+                    else f"[bold red]✗ {result.title} FAIL[/]"
+                )
+                self.notify(
+                    f"{result.title} {'OK' if result.ok else 'FAILED'}",
+                    title=result.title,
+                    severity="information" if result.ok else "error",
+                )
 
             self.call_from_thread(_apply)
 
         def action_probe_endpoints(self) -> None:
-            self._set_worker_status("RUNNING: probe /health")
+            self._set_worker_status("[bold yellow]⠋ Probing /health...[/]")
+            self.query_one("#c-endpoints-activity", Static).update(
+                "▶ Probing configured endpoints (/health)..."
+            )
             self.run_worker(
                 lambda: self.call_from_thread(
                     self._apply_probe,
@@ -1065,7 +1264,11 @@ def _build_client_app(workspace_root: Path) -> Any:
 
         def _apply_probe(self, rows: list[client_tabs.EndpointRow]) -> None:
             self._refresh_endpoints(rows)
-            self._set_worker_status("Status: Probe complete")
+            online = sum(1 for r in rows if r.status == "ONLINE")
+            msg = f"✓ Probed {len(rows)} endpoint(s) — {online} ONLINE"
+            self.query_one("#c-endpoints-activity", Static).update(msg)
+            self._set_worker_status(f"[bold green]{msg}[/]")
+            self.notify(msg, title="Endpoint Probe")
 
         def on_button_pressed(self, event: Button.Pressed) -> None:
             bid = event.button.id

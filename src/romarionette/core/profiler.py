@@ -428,8 +428,141 @@ class SessionProfiler:
         )
 
 
+class DeepProfilerManager:
+    """Optional live subprocess profiler (``py-spy`` / ``memray``) with honest status JSON."""
+
+    def __init__(
+        self,
+        artifact_dir: Path,
+        *,
+        tool: Literal["py-spy", "memray", "ros2_tracing"] = "py-spy",
+        pids: list[int] | None = None,
+        popen_factory: object | None = None,
+        which_fn: object | None = None,
+    ) -> None:
+        self.artifact_dir = Path(artifact_dir)
+        self.tool = tool
+        self._explicit_pids = pids
+        self._popen_factory = popen_factory
+        self._which_fn = which_fn
+        self._procs: list[tuple[int, Path, object]] = []
+        self._status: dict[str, object] = {}
+
+    def discover_target_pids(self) -> list[int]:
+        """Return explicit PIDs or discover live ROS 2 Python node PIDs from ``/proc``."""
+        if self._explicit_pids is not None:
+            return [int(p) for p in self._explicit_pids]
+        return [
+            int(info["pid"])
+            for info in sample_live_ros_processes().values()
+            if int(info["pid"]) != os.getpid()
+        ]
+
+    def _write_status(self, payload: dict[str, object]) -> dict[str, object]:
+        import json
+
+        profiles_dir = self.artifact_dir / "profiles"
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        (profiles_dir / "deep_profile_status.json").write_text(
+            json.dumps(payload, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self._status = payload
+        return payload
+
+    def start(self) -> Path | None:
+        """Start deep profiling if binary and target PIDs are available; else record skipped."""
+        import shutil
+        import subprocess
+
+        which = self._which_fn if callable(self._which_fn) else shutil.which
+        binary = self.tool if self.tool != "ros2_tracing" else "ros2"
+        if which(binary) is None:
+            self._status = {
+                "tool": self.tool,
+                "status": "skipped",
+                "reason": f"{self.tool} binary not found on PATH.",
+                "outputs": [],
+            }
+            return None
+
+        pids = self.discover_target_pids()
+        if not pids:
+            self._status = {
+                "tool": self.tool,
+                "status": "skipped",
+                "reason": "No target ROS 2 process PIDs discovered.",
+                "outputs": [],
+            }
+            return None
+
+        profiles_dir = self.artifact_dir / "profiles"
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        ext = "svg" if self.tool == "py-spy" else ("bin" if self.tool == "memray" else "trace")
+        popen = self._popen_factory if callable(self._popen_factory) else subprocess.Popen
+        first_output: Path | None = None
+        for pid in pids:
+            out_path = profiles_dir / f"{self.tool.replace('-', '_')}_{pid}.{ext}"
+            cmd = build_deep_profile_command(self.tool, pid, out_path)
+            if self.tool == "py-spy":
+                cmd.extend(["--format", "flamegraph", "--nonblocking"])
+            try:
+                proc = popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError as exc:
+                self._status = {
+                    "tool": self.tool,
+                    "status": "skipped",
+                    "reason": f"Failed to spawn {self.tool}: {exc}",
+                    "outputs": [],
+                }
+                return None
+            self._procs.append((pid, out_path, proc))
+            if first_output is None:
+                first_output = out_path
+        return first_output
+
+    def stop(self, timeout_s: float = 5.0) -> dict[str, object]:
+        """Stop active profiler subprocesses cleanly and persist ``deep_profile_status.json``."""
+        import signal
+
+        if not self._procs:
+            payload = self._status or {
+                "tool": self.tool,
+                "status": "skipped",
+                "reason": "Deep profiler was not started.",
+                "outputs": [],
+            }
+            return self._write_status(payload)
+
+        outputs: list[str] = []
+        for _pid, out_path, proc in self._procs:
+            try:
+                if os.name == "nt" or not hasattr(proc, "send_signal"):
+                    proc.terminate()  # type: ignore[attr-defined]
+                else:
+                    proc.send_signal(signal.SIGINT)  # type: ignore[attr-defined]
+                proc.wait(timeout=timeout_s)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            if out_path.is_file():
+                outputs.append(str(out_path))
+        self._procs.clear()
+        return self._write_status(
+            {
+                "tool": self.tool,
+                "status": "ok" if outputs else "skipped",
+                "reason": None if outputs else "Profiler exited without writing output.",
+                "outputs": outputs,
+            }
+        )
+
+
 __all__ = [
     "BudgetBreach",
+    "DeepProfilerManager",
     "SessionProfiler",
     "TelemetrySample",
     "build_deep_profile_command",

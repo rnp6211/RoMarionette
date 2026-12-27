@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 tui = ["textual>=0.70.0", "rich>=13.7.0"]
 profiler = ["psutil>=6.0.0"]
+mcap = ["mcap>=1.1"]
 agent = [
     "fastapi>=0.111.0",
     "uvicorn>=0.30.0",

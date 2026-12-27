@@ -57,18 +57,28 @@ def read_skill_preview(skill_path: Path, max_lines: int = 80) -> str:
 
 
 def run_refs_sync_action(workspace_root: Path) -> ActionResult:
-    """Sync reference materials via ``core/refs.py``."""
+    """Sync reference materials (ROS + ``refs.sources`` + self-refs) via ``core/refs.py``."""
+    from romarionette.core.refs import resolve_workspace_refs_context
+
     cli_cmd = "romarionette refs sync"
-    config, error = load_optional_config(workspace_root)
-    if config is None:
+    try:
+        profile, ref_sources = resolve_workspace_refs_context(workspace_root)
+        refs_dir = sync_refs(workspace_root, profile, ref_sources=ref_sources)
+        index_path = refs_dir / INDEX_FILENAME
+        index_text = index_path.read_text(encoding="utf-8") if index_path.is_file() else ""
+        notes: list[str] = [f"Synced refs to {refs_dir}"]
+        if ref_sources:
+            notes.append(f"Declared deps: {', '.join(s.name for s in ref_sources)}")
+        if "FAILED (" in index_text:
+            notes.append("Warning: one or more refs.sources failed — see INDEX.md")
+        elif "NOT SYNCED" in index_text and not ref_sources:
+            notes.append("Warning: ROS 2/Gazebo refs NOT SYNCED on this host (no /opt/ros).")
         return ActionResult(
-            ok=False,
+            ok=True,
             cli_command=cli_cmd,
             title="Refs Sync",
-            output=f"Error: {error or 'Missing marionette.yaml'}",
+            output="\n".join(notes),
         )
-    try:
-        refs_dir = sync_refs(workspace_root, config.target.profile)
     except Exception as exc:  # noqa: BLE001
         return ActionResult(
             ok=False,
@@ -76,12 +86,6 @@ def run_refs_sync_action(workspace_root: Path) -> ActionResult:
             title="Refs Sync",
             output=f"Error: {exc}",
         )
-    return ActionResult(
-        ok=True,
-        cli_command=cli_cmd,
-        title="Refs Sync",
-        output=f"Synced refs to {refs_dir}",
-    )
 
 
 def load_dev_refs_snapshot(
@@ -127,6 +131,63 @@ def load_dev_refs_snapshot(
         skills=skills,
         violations=violations,
         error=error,
+    )
+
+
+def build_editor_jump_command(location: str, *, editor: str | None = None) -> list[str]:
+    """Build an editor argv list to jump directly to a ``file:line`` audit violation."""
+    import os
+
+    chosen = (editor or os.environ.get("EDITOR") or "code").strip()
+    if ":" in location:
+        file_part, line_part = location.rsplit(":", 1)
+        if line_part.isdigit():
+            if chosen in {"code", "code-insiders", "codium"}:
+                return [chosen, "--goto", f"{file_part}:{line_part}"]
+            return [chosen, f"+{line_part}", file_part]
+    return [chosen, location]
+
+
+def open_audit_location(
+    workspace_root: Path,
+    location: str,
+    *,
+    editor: str | None = None,
+    launcher: object | None = None,
+) -> ActionResult:
+    """Resolve an audit ``file:line`` location and invoke the configured editor command."""
+    import shlex
+    import subprocess
+
+    target = location
+    if ":" in location:
+        file_part, line_part = location.rsplit(":", 1)
+        candidate = Path(file_part)
+        resolved = candidate if candidate.is_absolute() else (workspace_root / candidate)
+        target = f"{resolved}:{line_part}" if line_part.isdigit() else str(resolved)
+    else:
+        candidate = Path(location)
+        target = str(candidate if candidate.is_absolute() else (workspace_root / candidate))
+
+    cmd = build_editor_jump_command(target, editor=editor)
+    cli_cmd = " ".join(shlex.quote(part) for part in cmd)
+    try:
+        if callable(launcher):
+            launcher(cmd)
+        else:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        return ActionResult(
+            ok=False,
+            cli_command=cli_cmd,
+            title="Open Violation",
+            output=f"Could not launch editor ({cli_cmd}): {exc}",
+        )
+    return ActionResult(
+        ok=True,
+        cli_command=cli_cmd,
+        title="Open Violation",
+        output=f"Launched: {cli_cmd}",
     )
 
 

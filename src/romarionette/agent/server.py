@@ -6,7 +6,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from romarionette.agent.protocol import AgentProtocolHandler, decode_frame, encode_frame
+from romarionette.agent.protocol import (
+    AgentProtocolHandler,
+    decode_frame,
+    encode_frame,
+    render_vision_preview_svg,
+)
 from romarionette.core.codegen import compute_config_sha256
 from romarionette.core.recorder import load_recorded_events
 from romarionette.core.schema import load_workspace_config
@@ -49,6 +54,7 @@ def _build_handler(
     config_sha256 = ""
     odom_topic = "/odom"
     cmd_vel_topic = "/cmd_vel"
+    allowed_topics: dict[str, str] = {}
     manifest_path = workspace_root / "marionette.yaml"
     if manifest_path.is_file():
         cfg = load_workspace_config(manifest_path)
@@ -56,6 +62,13 @@ def _build_handler(
         config_sha256 = compute_config_sha256(cfg)
         odom_topic = cfg.topics.get("odom", "/odom")
         cmd_vel_topic = cfg.topics.get("cmd_vel", "/cmd_vel")
+        for topic_name in cfg.topics.values():
+            allowed_topics.setdefault(topic_name, "unknown")
+        for topic_name in cfg.readiness.topics:
+            allowed_topics.setdefault(topic_name, "unknown")
+        for sub in cfg.subsystems.values():
+            for topic_name in sub.outputs:
+                allowed_topics.setdefault(topic_name, "unknown")
 
     gateway = None
     if profile in {"sim", "hw"}:
@@ -79,6 +92,7 @@ def _build_handler(
         bag_events=bag_events,
         doctor_checks=doctor_checks,
         gateway=gateway,
+        allowed_topics=allowed_topics or None,
     )
 
 
@@ -92,12 +106,17 @@ def create_agent_app(
 ) -> Any:
     """Lazily import ``fastapi`` and build the optional HTTP + WebSocket agent ASGI app."""
     try:
-        from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+        from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
         from fastapi.middleware.cors import CORSMiddleware
     except ImportError as exc:
         raise RuntimeError(
             "Install optional dependency: pip install 'romarionette[agent]'"
         ) from exc
+
+    from romarionette.agent.ros_gateway import TopicThrottle
+
+    preview_throttle = TopicThrottle(max_hz=2.0)
+    cached_preview_svg: dict[str, str] = {"svg": ""}
 
     handler = _build_handler(
         workspace_root,
@@ -124,6 +143,34 @@ def create_agent_app(
     @app.get("/telemetry")
     def telemetry() -> dict[str, object]:
         return handler.telemetry(time.monotonic())
+
+    @app.get("/topics")
+    def list_topics() -> dict[str, object]:
+        return {"topics": handler.topic_registry.list_topics()}
+
+    @app.get("/topics/latest")
+    def topic_latest(topic: str) -> dict[str, object]:
+        if topic not in handler.topic_registry.allowlist:
+            raise HTTPException(status_code=403, detail=f"Topic {topic!r} is not allowlisted.")
+        if handler.topic_registry.allowlist[topic] in {
+            "sensor_msgs/msg/Image",
+            "sensor_msgs/msg/PointCloud2",
+            "sensor_msgs/Image",
+            "sensor_msgs/PointCloud2",
+        }:
+            raise HTTPException(status_code=403, detail=f"Raw stream topic {topic!r} is blocked.")
+        return {"topic": topic, "sample": handler.topic_registry.get_latest(topic)}
+
+    @app.get("/vision/preview.svg")
+    def vision_preview_svg() -> Response:
+        now = time.monotonic()
+        if not cached_preview_svg["svg"] or preview_throttle.should_forward(now, 1):
+            cached_preview_svg["svg"] = render_vision_preview_svg(handler, now)
+        return Response(
+            content=cached_preview_svg["svg"],
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/lease/acquire")
     def lease_acquire(payload: dict[str, Any]) -> dict[str, Any]:

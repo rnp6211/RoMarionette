@@ -16,17 +16,20 @@ import pytest
 from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
 from romarionette.core.orchestrator import CaseReport, render_junit_xml
 from romarionette.core.profiler import (
+    DeepProfilerManager,
     SessionProfiler,
     evaluate_budgets,
     render_rss_cpu_timeline_svg,
 )
-from romarionette.core.reporter import RunSummary, write_artifact_bundle
+from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
+from romarionette.core.reporter import RunSummary, format_root_cause_card, write_artifact_bundle
 from romarionette.core.runner import WAVE_ORDER
 from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
 
 _HELPERS_KEY = "_marionette_helpers"
 _CASES_KEY = "_marionette_cases"
 _PROFILER_KEY = "_marionette_profiler"
+_DEEP_PROFILER_KEY = "_marionette_deep_profiler"
 
 
 def _progress_enabled(config: Any) -> bool:
@@ -279,6 +282,13 @@ def pytest_addoption(parser: Any) -> None:
         default=None,
         help="Directory to write Marionette forensic artifact bundle at session end.",
     )
+    group.addoption(
+        "--marionette-profile",
+        action="store",
+        choices=("standard", "deep"),
+        default=None,
+        help="Profiler mode: standard (default stdlib) or deep (live py-spy attach).",
+    )
 
 
 def pytest_configure(config: Any) -> None:
@@ -378,10 +388,15 @@ def pytest_runtest_makereport(item: Any, call: Any) -> None:
 
 
 def pytest_sessionstart(session: Any) -> None:
-    if session.config.getoption("--marionette-artifact-dir", default=None):
+    raw_dir = session.config.getoption("--marionette-artifact-dir", default=None)
+    if raw_dir:
         prof = SessionProfiler()
         prof.start()
         setattr(session.config, _PROFILER_KEY, prof)
+        if session.config.getoption("--marionette-profile", default=None) == "deep":
+            deep_mgr = DeepProfilerManager(Path(raw_dir))
+            deep_mgr.start()
+            setattr(session.config, _DEEP_PROFILER_KEY, deep_mgr)
 
 
 def _resolve_git_commit() -> str:
@@ -473,8 +488,38 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         render_junit_xml(summary.suite, cases), encoding="utf-8"
     )
     stream = getattr(sys, "__stderr__", None) or sys.stderr
+    if not passed:
+        ring = RollingRingBuffer(window_s=5.0)
+        for ev in all_timeline:
+            ring.push(
+                RecordedEvent(
+                    sim_time=float(ev.get("sim_time_s", 0.0) or 0.0),
+                    topic=str(ev.get("topic", "/marionette/event")),
+                    payload=dict(ev),
+                )
+            )
+        clip_path = artifact_dir / "failure_clip.jsonl"
+        ring.flush_jsonl(clip_path)
+        card = format_root_cause_card(summary, replay_path=clip_path)
+        (artifact_dir / "root_cause_card.txt").write_text(card + "\n", encoding="utf-8")
+        stream.write(card + "\n")
+    deep_mgr: DeepProfilerManager | None = getattr(session.config, _DEEP_PROFILER_KEY, None)
+    if deep_mgr is not None:
+        deep_status = deep_mgr.stop()
+        stream.write(
+            f"[marionette] Deep profile ({deep_status.get('tool')}): {deep_status.get('status')}\n"
+        )
     stream.write(f"[marionette] Artifacts written to: {artifact_dir}\n")
     stream.flush()
+
+
+@pytest.fixture
+def marionette_profiler(request: pytest.FixtureRequest) -> SessionProfiler:
+    """Provide the active session ``SessionProfiler`` (or a fresh instance if unset)."""
+    profiler = getattr(request.config, _PROFILER_KEY, None)
+    if isinstance(profiler, SessionProfiler):
+        return profiler
+    return SessionProfiler()
 
 
 @pytest.fixture

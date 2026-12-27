@@ -22,6 +22,11 @@
     <header>
       <strong>Warehouse Fleet Marionette Client</strong>
       <div>
+        <select id="endpoint-select" aria-label="Robot Endpoint">
+          <option value="origin">This Host</option>
+          <option value="http://localhost:8081">rover_alpha (:8081)</option>
+          <option value="http://localhost:8082">rover_beta (:8082)</option>
+        </select>
         <span id="state-pill" class="pill">READ_ONLY</span>
         <span id="rtt-pill" class="pill">RTT -- ms</span>
       </div>
@@ -34,6 +39,11 @@
     <section id="field-map">
       <h2>Live 2D Field Map (10 Hz)</h2>
       <canvas id="map-canvas" width="480" height="220"></canvas>
+    </section>
+    <section id="vision-section">
+      <h2>Vision Preview (&le; 2 Hz)</h2>
+      <button id="btn-toggle-preview">Enable Vision Preview</button>
+      <img id="vision-preview" alt="Vision preview" style="width:100%;max-width:480px;display:none;border:1px solid #334155;border-radius:6px;margin-top:8px;" />
     </section>
     <section id="controls">
       <h2>Control Lease &amp; Hold-to-Drive</h2>

@@ -3,10 +3,11 @@
 import os
 import shutil
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.schema import TargetProfileName
+from romarionette.core.schema import RefSourceConfig, TargetProfileName
 
 INDEX_FILENAME = "INDEX.md"
 
@@ -56,16 +57,28 @@ def get_target_profile(profile: str) -> TargetProfileSpec:
     return spec
 
 
-def build_index_markdown(refs_dir: Path, profile: TargetProfileSpec) -> str:
+def build_index_markdown(
+    refs_dir: Path,
+    profile: TargetProfileSpec,
+    *,
+    ros_status: str | None = None,
+    dep_warnings: Sequence[str] = (),
+) -> str:
     """Generate deterministic Markdown indexing the active profile and synced files."""
     if refs_dir.exists():
         relative_files = sorted(
             path.relative_to(refs_dir).as_posix()
             for path in refs_dir.rglob("*")
-            if path.is_file() and path.relative_to(refs_dir).as_posix() != INDEX_FILENAME
+            if path.is_file()
+            and ".git" not in path.relative_to(refs_dir).parts
+            and path.relative_to(refs_dir).as_posix() != INDEX_FILENAME
         )
     else:
         relative_files = []
+
+    dep_files = [p for p in relative_files if p.startswith("deps/")]
+    self_files = [p for p in relative_files if p.startswith("romarionette/")]
+    ros_files = [p for p in relative_files if not p.startswith(("deps/", "romarionette/"))]
 
     lines = [
         "# Marionette Reference Index",
@@ -76,13 +89,36 @@ def build_index_markdown(refs_dir: Path, profile: TargetProfileSpec) -> str:
         f"- **Gazebo:** `{profile.gazebo}`",
         f"- **EOL:** `{profile.eol}`",
         "",
-        "## Reference Files",
+        "## ROS 2 / Gazebo Refs",
         "",
     ]
-    if relative_files:
-        lines.extend(f"- `{rel_path}`" for rel_path in relative_files)
+    if ros_files:
+        if ros_status:
+            lines.append(f"Status: {ros_status}")
+            lines.append("")
+        lines.extend(f"- `{rel_path}`" for rel_path in ros_files)
     else:
-        lines.append("_No reference files synced._")
+        status = ros_status or (
+            f"NOT SYNCED — run `romarionette refs sync` inside a ROS 2 {profile.ros_distro} "
+            "container, pass `--source`, or configure `refs.sources` in `marionette.yaml`."
+        )
+        lines.append(f"Status: {status}")
+
+    lines.extend(["", "## Project Dependency Refs (`deps/`)", ""])
+    if dep_files:
+        lines.extend(f"- `{rel_path}`" for rel_path in dep_files)
+    if dep_warnings:
+        for warn in dep_warnings:
+            lines.append(f"- {warn}")
+    if not dep_files and not dep_warnings:
+        lines.append("_No project dependency repositories configured in `refs.sources`._")
+
+    lines.extend(["", "## RoMarionette API Refs (`romarionette/`)", ""])
+    if self_files:
+        lines.extend(f"- `{rel_path}`" for rel_path in self_files)
+    else:
+        lines.append("_No RoMarionette API refs synced._")
+
     lines.append("")
     return "\n".join(lines)
 
@@ -142,27 +178,132 @@ def _copy_source_files(source_dir: Path, refs_dir: Path) -> None:
         shutil.copy2(src_file, dest_file)
 
 
+def sync_marionette_self_refs(refs_dir: Path) -> Path:
+    """Mirror installed ``romarionette`` API modules (``core/``, ``agent/``, ``pytest_plugin/``)."""
+    import romarionette
+
+    pkg_root = Path(romarionette.__file__).resolve().parent
+    dest_root = refs_dir / "romarionette"
+    if dest_root.exists():
+        _clear_directory(dest_root)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for subdir_name in ("core", "agent", "pytest_plugin"):
+        src_sub = pkg_root / subdir_name
+        if not src_sub.is_dir():
+            continue
+        for py_file in sorted(src_sub.rglob("*.py")):
+            if "__pycache__" in py_file.parts:
+                continue
+            rel = py_file.relative_to(pkg_root)
+            target = dest_root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(py_file, target)
+    return dest_root
+
+
+def resolve_workspace_refs_context(
+    workspace_root: Path,
+    *,
+    target_override: str | None = None,
+) -> tuple[str, list[RefSourceConfig]]:
+    """Resolve ``(profile, ref_sources)`` for either a robot or client workspace."""
+    from romarionette.core.schema import load_client_config, load_workspace_config
+
+    robot_manifest = workspace_root / "marionette.yaml"
+    client_manifest = workspace_root / "marionette-client.yaml"
+    if robot_manifest.is_file():
+        cfg = load_workspace_config(robot_manifest)
+        profile = target_override if target_override is not None else cfg.target.profile
+        return profile, list(cfg.refs.sources)
+    if client_manifest.is_file():
+        client_cfg = load_client_config(client_manifest)
+        sources: list[RefSourceConfig] = []
+        profile = target_override or "humble-fortress"
+        contract_path = (workspace_root / client_cfg.contract_source).resolve()
+        if contract_path.is_file():
+            robot_cfg = load_workspace_config(contract_path)
+            if target_override is None:
+                profile = robot_cfg.target.profile
+            sources.extend(robot_cfg.refs.sources)
+        seen = {s.name for s in sources}
+        for local_src in client_cfg.refs.sources:
+            if local_src.name not in seen:
+                sources.append(local_src)
+                seen.add(local_src.name)
+        return profile, sources
+    if target_override is not None:
+        return target_override, []
+    raise FileNotFoundError(
+        f"No marionette.yaml or marionette-client.yaml found in {workspace_root}"
+    )
+
+
 def sync_refs(
     workspace_root: Path,
     profile: str,
     *,
     source_dir: Path | None = None,
     dry_run: bool = False,
+    include_self_refs: bool = True,
+    auto_ros_install: bool = True,
+    ref_sources: Sequence[RefSourceConfig] = (),
+    git_runner: object | None = None,
+    strict_sources: bool = False,
 ) -> Path:
     """Sync reference materials and `INDEX.md` into `workspace_root/.marionette/refs/`."""
+    import subprocess
+
     spec = get_target_profile(profile)
     refs_dir = workspace_root / ".marionette" / "refs"
     if dry_run:
         return refs_dir
 
+    ros_status: str | None = None
     if source_dir is not None:
         _copy_source_files(source_dir, refs_dir)
+        ros_status = f"synced from `{source_dir}`"
     else:
         refs_dir.mkdir(parents=True, exist_ok=True)
+        ros_root = Path(f"/opt/ros/{spec.ros_distro}")
+        if auto_ros_install and ros_root.is_dir():
+            sync_refs_from_ros_install(
+                refs_dir, ros_distro=spec.ros_distro, local_ros_root=ros_root
+            )
+            ros_status = f"synced from `{ros_root}`"
+
+    dep_warnings: list[str] = []
+    for src in ref_sources:
+        dest = refs_dir / "deps" / src.name
+        if dest.exists():
+            _clear_directory(dest)
+            if dest.is_dir() and not any(dest.iterdir()):
+                dest.rmdir()
+        try:
+            sync_refs_from_git(
+                dest,
+                repo_url=src.repo_url,
+                ref=src.ref,
+                sparse_paths=src.sparse_paths,
+                runner=git_runner,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            if strict_sources:
+                raise
+            if dest.exists():
+                _clear_directory(dest)
+                if dest.is_dir() and not any(dest.iterdir()):
+                    dest.rmdir()
+            dep_warnings.append(f"`{src.name}` ({src.repo_url}@{src.ref}): FAILED ({exc})")
+
+    if include_self_refs:
+        sync_marionette_self_refs(refs_dir)
 
     index_path = refs_dir / INDEX_FILENAME
     _make_writable(index_path)
-    index_path.write_text(build_index_markdown(refs_dir, spec), encoding="utf-8")
+    index_path.write_text(
+        build_index_markdown(refs_dir, spec, ros_status=ros_status, dep_warnings=dep_warnings),
+        encoding="utf-8",
+    )
 
     for path in refs_dir.rglob("*"):
         if path.is_file():
@@ -239,6 +380,8 @@ __all__ = [
     "TargetProfileSpec",
     "build_index_markdown",
     "get_target_profile",
+    "resolve_workspace_refs_context",
+    "sync_marionette_self_refs",
     "sync_refs",
     "sync_refs_from_git",
     "sync_refs_from_ros_install",

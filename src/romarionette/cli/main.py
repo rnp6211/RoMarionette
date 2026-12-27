@@ -32,7 +32,7 @@ from romarionette.core.orchestrator import (
     format_trend_report,
     run_test_session,
 )
-from romarionette.core.recorder import load_recorded_events
+from romarionette.core.recorder import load_mcap_events
 from romarionette.core.reporter import harvest_anomalies
 from romarionette.tui import launch_tui
 
@@ -127,17 +127,32 @@ def ui(
 def init(
     role: str = typer.Option("robot", "--role", help="Workspace role (robot or client)."),
     target: str = typer.Option("humble-fortress", "--target", help="Target LTS profile."),
+    lang: str = typer.Option(
+        "python", "--lang", help="Client language (python, typescript, or generic)."
+    ),
+    ready: bool = typer.Option(
+        False,
+        "--ready/--no-ready",
+        help="Run `romarionette ready` immediately after initialization (default: --no-ready).",
+    ),
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
 ) -> None:
     """Initialize marionette.yaml and workspace scaffolding."""
     try:
-        manifest_path = init_workspace(path, role=role, target_profile=target)
+        manifest_path = init_workspace(path, role=role, target_profile=target, language=lang)
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"Initialized {manifest_path}")
+    if ready:
+        try:
+            checks = ready_workspace(path)
+        except (FileNotFoundError, ValueError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        _print_checks(checks)
 
 
 @app.command("ready")
@@ -193,13 +208,25 @@ def refs_sync(
     ] = _DEFAULT_WORKSPACE,
 ) -> None:
     """Synchronize external reference repositories."""
+    from romarionette.core.refs import resolve_workspace_refs_context
+
     try:
-        profile = (
-            target
-            if target is not None
-            else load_workspace_config(path / "marionette.yaml").target.profile
-        )
-        refs_dir = sync_refs(path, profile, dry_run=dry_run)
+        profile, ref_sources = resolve_workspace_refs_context(path, target_override=target)
+        refs_dir = sync_refs(path, profile, dry_run=dry_run, ref_sources=ref_sources)
+        if not dry_run:
+            index_text = (refs_dir / "INDEX.md").read_text(encoding="utf-8")
+            if "NOT SYNCED" in index_text and not ref_sources:
+                typer.echo(
+                    "Warning: ROS 2/Gazebo refs were NOT SYNCED (no /opt/ros install or "
+                    "refs.sources configured). Only romarionette self-refs were hydrated.",
+                    err=True,
+                )
+            elif "FAILED (" in index_text:
+                typer.echo(
+                    "Warning: One or more refs.sources failed to sync. Check "
+                    f"{refs_dir / 'INDEX.md'} for details.",
+                    err=True,
+                )
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -270,6 +297,12 @@ def test(
     profile: Annotated[
         str | None, typer.Option("--profile", help="Profiler mode (e.g. deep).")
     ] = None,
+    backend: Annotated[
+        str | None, typer.Option("--backend", help="Sim backend override (fake|ros2).")
+    ] = None,
+    progress: Annotated[
+        str, typer.Option("--progress", help="Live progress output mode (auto|on|off).")
+    ] = "auto",
     baseline: Annotated[
         Path | None, typer.Option("--baseline", help="Baseline JSON for regression comparison.")
     ] = None,
@@ -321,6 +354,8 @@ def test(
             fail_fast=fail_fast,
             retries=retries,
             profile=profile,
+            backend=backend,
+            progress=progress,
             baseline_path=baseline,
             save_baseline_path=save_baseline,
             output_dir=output,
@@ -398,7 +433,7 @@ def replay(
     try:
         if limit < 0:
             raise ValueError("Limit must be non-negative.")
-        events = load_recorded_events(recording)
+        events = load_mcap_events(recording)
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -550,7 +585,7 @@ def export(
             raise ValueError(f"Unsupported export format {fmt!r}: expected 'bundle' or 'docker'.")
         export_fmt: Literal["bundle", "docker"] = "docker" if fmt == "docker" else "bundle"
         config = load_workspace_config(path / "marionette.yaml")
-        artifacts = write_export_bundle(robot, config, output, fmt=export_fmt)
+        artifacts = write_export_bundle(robot, config, output, fmt=export_fmt, workspace_root=path)
     except (FileNotFoundError, KeyError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -572,7 +607,7 @@ def deploy(
     """Deploy exported artifacts to a target robot or HIL rig."""
     try:
         config = load_workspace_config(path / "marionette.yaml")
-        steps = build_deploy_plan(robot, host, config)
+        steps = build_deploy_plan(robot, host, config, workspace_root=path)
     except (FileNotFoundError, KeyError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from romarionette.agent.mock_agent import MockAgent
-from romarionette.agent.ros_gateway import TopicThrottle
+from romarionette.agent.ros_gateway import TopicObservationRegistry, TopicThrottle
 from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
 
 
@@ -62,6 +62,7 @@ class AgentProtocolHandler:
         doctor_checks: Sequence[dict[str, object]] = (),
         gateway: Any | None = None,
         tunable_params: dict[str, tuple[float, float, float]] | None = None,
+        allowed_topics: dict[str, str] | None = None,
     ) -> None:
         self.project = project
         self.profile = profile
@@ -71,6 +72,7 @@ class AgentProtocolHandler:
         self.mock = MockAgent(deadman_timeout_s=deadman_timeout_s)
         self.throttle = TopicThrottle(max_hz=telemetry_max_hz)
         self.ring_buffer = RollingRingBuffer(window_s=10.0)
+        self.topic_registry = TopicObservationRegistry(allowlist=allowed_topics)
         self.active_subscribers: int = 0
         self._bag_events: list[RecordedEvent] = list(bag_events)
         self._bag_index: int = 0
@@ -102,6 +104,7 @@ class AgentProtocolHandler:
         """Immediately revoke lease and zero velocity if the active holder disconnects."""
         if not operator_id:
             return False
+        self.topic_registry.unsubscribe_all(operator_id)
         if self.mock.lease.holder_id == operator_id:
             self.mock.lease.holder_id = None
             if self.mock.lease.state != "E_STOP":
@@ -256,9 +259,64 @@ class AgentProtocolHandler:
             return {"ok": True, "buffered_events": len(self.ring_buffer.events())}
         if msg_type == "preflight":
             return {"ok": True, "preflight": self.preflight_info()}
+        if msg_type == "list_topics":
+            return {"ok": True, "topics": self.topic_registry.list_topics()}
+        if msg_type == "subscribe_topic":
+            topic = str(msg.get("topic", ""))
+            max_hz = float(msg.get("max_hz", 10.0))
+            try:
+                sub = self.topic_registry.subscribe(operator_id or "anon", topic, max_hz=max_hz)
+            except PermissionError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, **sub}
+        if msg_type == "unsubscribe_topic":
+            topic = str(msg.get("topic", ""))
+            self.topic_registry.unsubscribe(operator_id or "anon", topic)
+            return {"ok": True, "topic": topic}
+        if msg_type == "get_topic":
+            topic = str(msg.get("topic", ""))
+            return {"ok": True, "topic": topic, "sample": self.topic_registry.get_latest(topic)}
         if msg_type == "get_telemetry":
             return {"ok": True, "telemetry": self.telemetry(now)}
         return {"ok": False, "error": f"Unknown message type: {msg_type!r}"}
 
 
-__all__ = ["AgentProtocolHandler", "decode_frame", "encode_frame"]
+def render_vision_preview_svg(handler: AgentProtocolHandler, sim_time: float) -> str:
+    """Render a lightweight self-contained SVG preview of pose, state, and beacon detections."""
+    import html
+
+    snap = handler.telemetry(sim_time)
+    state = html.escape(str(snap.get("state", "UNKNOWN")), quote=True)
+    pose = snap.get("pose") if isinstance(snap.get("pose"), dict) else {}
+    px = float(pose.get("x", 0.0) or 0.0)
+    py = float(pose.get("y", 0.0) or 0.0)
+    yaw = float(pose.get("yaw", 0.0) or 0.0)
+    beacon_sample = handler.topic_registry.get_latest("/vision/beacons")
+    beacon_svg = '<text x="20" y="135" fill="#94a3b8" font-size="12">No /vision/beacons detections yet</text>'
+    if isinstance(beacon_sample, dict):
+        payload = beacon_sample.get("payload")
+        if isinstance(payload, dict):
+            bx = float(payload.get("x", 0.0) or 0.0)
+            by = float(payload.get("y", 0.0) or 0.0)
+            label = html.escape(f"beacon ({bx:.2f}, {by:.2f})", quote=True)
+            sx = max(40.0, min(440.0, 240.0 + bx * 50.0))
+            sy = max(45.0, min(200.0, 130.0 - by * 50.0))
+            beacon_svg = (
+                f'<rect x="{sx - 18:.1f}" y="{sy - 18:.1f}" width="36" height="36" '
+                'fill="none" stroke="#f59e0b" stroke-width="2" rx="4"/>'
+                f'<text x="{sx + 22:.1f}" y="{sy + 4:.1f}" fill="#fbbf24" font-size="11">{label}</text>'
+            )
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" '
+        'style="background:#0f172a;font-family:monospace;border-radius:6px">'
+        '<rect x="1" y="1" width="478" height="218" fill="none" stroke="#334155" rx="6"/>'
+        f'<text x="14" y="22" fill="#38bdf8" font-size="12">sim_time={sim_time:.2f}s | state={state}</text>'
+        f'<text x="14" y="40" fill="#cbd5e1" font-size="11">pose=({px:.2f}, {py:.2f}, yaw={yaw:.2f})</text>'
+        '<line x1="240" y1="55" x2="240" y2="205" stroke="#1e293b" stroke-dasharray="4 4"/>'
+        '<line x1="30" y1="130" x2="450" y2="130" stroke="#1e293b" stroke-dasharray="4 4"/>'
+        f"{beacon_svg}"
+        "</svg>"
+    )
+
+
+__all__ = ["AgentProtocolHandler", "decode_frame", "encode_frame", "render_vision_preview_svg"]

@@ -260,6 +260,23 @@ class Ros2SimBackend:
     def set_entity_pose(self, entity: str, pose: Pose) -> bool:
         return self._bridge.set_entity_pose(entity, pose)
 
+    def tf_available(self, parent: str, child: str) -> bool:
+        """Check whether a transform from ``parent`` to ``child`` is available via ``tf2_ros``."""
+        tf_buffer = getattr(self, "_tf_buffer", None)
+        if tf_buffer is None:
+            try:
+                import tf2_ros
+
+                tf_buffer = tf2_ros.Buffer()
+                tf2_ros.TransformListener(tf_buffer, self._node)
+                self._tf_buffer = tf_buffer
+            except Exception:  # noqa: BLE001
+                return False
+        try:
+            return bool(tf_buffer.can_transform(parent, child, self._rclpy.time.Time()))
+        except Exception:  # noqa: BLE001
+            return False
+
     def close(self) -> None:
         self._node.destroy_node()
 

@@ -46,3 +46,16 @@ services:
         "-c",
         "apt-get update -qq && apt-get install -y -qq ros-humble-ros-gz-sim ros-humble-ros-gz-bridge python3-pip && source /opt/ros/humble/setup.bash && pip install -q --no-build-isolation --no-deps /romarionette && python3 -m pytest tests/test_tier2_control.py --marionette-backend=ros2 -v",
       ]
+
+  tui:
+    profiles: ["tui"]
+    image: python:3.11-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ../..:/romarionette:ro
+    environment:
+      - TERM=xterm-256color
+    tty: true
+    stdin_open: true
+    command: ["sh", "-c", "pip install -q '/romarionette[tui]' && romarionette --path /workspace"]

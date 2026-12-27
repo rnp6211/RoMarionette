@@ -20,6 +20,7 @@ EXPECTED_CORE_SKILLS = [
     "models_inspo.md",
     "movement.md",
     "navigation.md",
+    "refs_lookup.md",
     "testing.md",
     "vision.md",
 ]

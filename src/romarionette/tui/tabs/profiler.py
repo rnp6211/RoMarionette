@@ -39,6 +39,8 @@ class ProfilerSnapshot:
     rss_sparkline: str
     live_rss_mb: float | None = None
     live_cpu_pct: float | None = None
+    live_ros_nodes: int = 0
+    last_sampled_at: str = ""
     error: str | None = None
 
 
@@ -81,8 +83,14 @@ def _read_series_from_artifacts(workspace_root: Path) -> tuple[list[float], list
 
 def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
     """Load performance budgets, artifact sparklines, and optional live process metrics."""
+    from datetime import datetime
+
+    from romarionette.core.profiler import sample_live_ros_processes
+
     config, error = load_optional_config(workspace_root)
     rtf_vals, rss_vals = _read_series_from_artifacts(workspace_root)
+    sampled_at = datetime.now().strftime("%H:%M:%S")
+    live_ros_nodes = len(sample_live_ros_processes())
 
     live_rss: float | None = None
     live_cpu: float | None = None
@@ -106,6 +114,8 @@ def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
             rss_sparkline=render_sparkline(rss_vals),
             live_rss_mb=live_rss,
             live_cpu_pct=live_cpu,
+            live_ros_nodes=live_ros_nodes,
+            last_sampled_at=sampled_at,
             error=error,
         )
     if config is None:
@@ -119,6 +129,8 @@ def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
             rss_sparkline=render_sparkline(rss_vals),
             live_rss_mb=live_rss,
             live_cpu_pct=live_cpu,
+            live_ros_nodes=live_ros_nodes,
+            last_sampled_at=sampled_at,
         )
 
     budgets = config.performance_budgets
@@ -147,6 +159,8 @@ def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
         rss_sparkline=render_sparkline(rss_vals),
         live_rss_mb=live_rss,
         live_cpu_pct=live_cpu,
+        live_ros_nodes=live_ros_nodes,
+        last_sampled_at=sampled_at,
     )
 
 

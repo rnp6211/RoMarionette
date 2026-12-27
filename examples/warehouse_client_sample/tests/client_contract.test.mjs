@@ -20,4 +20,8 @@ test("TypeScript client src includes manifest, SSoT imports, and safety-stop hoo
   assert.match(mainTs, /pointerup/);
   assert.match(mainTs, /pointercancel/);
   assert.match(mainTs, /estop/);
+  assert.match(indexHtml, /endpoint-select/);
+  assert.match(indexHtml, /vision-preview/);
+  assert.match(mainTs, /\/vision\/preview\.svg/);
+  assert.match(mainTs, /switchEndpoint/);
 });
