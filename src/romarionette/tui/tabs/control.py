@@ -7,6 +7,7 @@ from pathlib import Path
 
 from romarionette.core.audit import audit_workspace
 from romarionette.core.codegen import sync_generated
+from romarionette.core.skills import format_skill_sync_report, sync_agent_skills
 from romarionette.core.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs._shared import load_optional_config
 
@@ -102,6 +103,22 @@ def run_control_action(workspace_root: Path, action: str) -> ActionResult:
             cli_command="romarionette sync",
             title="Sync Generated",
             output=f"Synced {len(written)} generated file(s).",
+        )
+    if action == "skills_sync":
+        try:
+            skill_report = sync_agent_skills(workspace_root)
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette skills sync",
+                title="Sync Skills",
+                output=f"Error: {exc}",
+            )
+        return ActionResult(
+            ok=not skill_report.conflicts,
+            cli_command="romarionette skills sync",
+            title="Sync Skills",
+            output=format_skill_sync_report(skill_report),
         )
     if action == "audit":
         config, error = load_optional_config(workspace_root)

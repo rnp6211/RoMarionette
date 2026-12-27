@@ -14,16 +14,16 @@
 
 | Skill | Scope | Path |
 | --- | --- | --- |
-| `artifact_debugging.md` | Fast failure triage playbook using diagnosis.json, forensics, logs, and flamegraphs | `.marionette/skills/core/artifact_debugging.md` |
-| `client_web.md` | Client PWA, control leases, dead-man heartbeats, and mock-agent teleop | `.marionette/skills/core/client_web.md` |
-| `control.md` | Closed-loop controllers, actuator state machines, and safety watchdogs | `.marionette/skills/core/control.md` |
-| `marionette_dev.md` | Contributing to Marionette core, CLI, and guardrails | `.marionette/skills/core/marionette_dev.md` |
-| `marionette_guide.md` | Comprehensive Marionette adoption guide (SSoT, testing, artifacts, CLI) | `.marionette/skills/core/marionette_guide.md` |
-| `missions.md` | Multi-stage autonomous missions, behavior trees, and Tier 3 sequences | `.marionette/skills/core/missions.md` |
-| `models_inspo.md` | Pinned ML model artifacts, detection eval, and .marionette/refs patterns | `.marionette/skills/core/models_inspo.md` |
-| `movement.md` | Chassis kinematics, drivetrain drivers, cmd_vel bounds, and wheel odom | `.marionette/skills/core/movement.md` |
-| `navigation.md` | SLAM, localization, TF trees, costmaps, and path planners | `.marionette/skills/core/navigation.md` |
-| `refs_lookup.md` | Lookup ROS 2, dependency, and RoMarionette APIs in .marionette/refs/ | `.marionette/skills/core/refs_lookup.md` |
-| `testing.md` | Deterministic wave testing, @covers, and sim-time harnesses | `.marionette/skills/core/testing.md` |
-| `vision.md` | Camera, depth, point-cloud, and perception nodes/contracts | `.marionette/skills/core/vision.md` |
+| `marionette-artifact-debugging` | Use when triaging failing or slow Marionette runs with diagnosis.json, forensics, logs, and flamegraphs | `.agents/skills/marionette-artifact-debugging/SKILL.md` |
+| `marionette-client-web` | Use when building or testing Client GCS PWAs, control leases, dead-man heartbeats, and mock-agent teleop | `.agents/skills/marionette-client-web/SKILL.md` |
+| `marionette-control` | Use when modifying closed-loop controllers, actuator state machines, or safety watchdogs | `.agents/skills/marionette-control/SKILL.md` |
+| `marionette-dev` | Use when contributing to RoMarionette core, CLI, TUI, and repository guardrails | `.agents/skills/marionette-dev/SKILL.md` |
+| `marionette-guide` | Use for the comprehensive Marionette adoption guide covering SSoT, testing, artifacts, and CLI | `.agents/skills/marionette-guide/SKILL.md` |
+| `marionette-missions` | Use when building multi-stage autonomous missions, behavior trees, and Tier 3 sequences | `.agents/skills/marionette-missions/SKILL.md` |
+| `marionette-models-inspo` | Use when pinning ML model artifacts, evaluating detection metrics, or consulting .marionette/refs patterns | `.agents/skills/marionette-models-inspo/SKILL.md` |
+| `marionette-movement` | Use when modifying chassis kinematics, drivetrain drivers, cmd_vel bounds, or wheel odometry | `.agents/skills/marionette-movement/SKILL.md` |
+| `marionette-navigation` | Use when working on SLAM, localization, TF trees, costmaps, or path planners | `.agents/skills/marionette-navigation/SKILL.md` |
+| `marionette-refs-lookup` | Use when looking up ROS 2, dependency, or RoMarionette APIs in .marionette/refs/ | `.agents/skills/marionette-refs-lookup/SKILL.md` |
+| `marionette-testing` | Use when writing, organizing, or debugging Marionette unit, simulation, or HIL tests: wave scheduling, @covers contract coverage, tiers, and /clock sim-time waits | `.agents/skills/marionette-testing/SKILL.md` |
+| `marionette-vision` | Use when modifying camera, depth, point-cloud, or perception nodes and vision contracts | `.agents/skills/marionette-vision/SKILL.md` |
 <!-- MARIONETTE:END -->

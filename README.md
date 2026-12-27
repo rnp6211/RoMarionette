@@ -31,10 +31,13 @@ Running `romarionette` (or `rmar`) with no arguments launches the Textual TUI co
 | Command | Purpose |
 | --- | --- |
 | `rmar` / `rmar ui` | Launch the Textual cockpit (5-tab Robot or 4-tab Client) |
-| `rmar init [--role robot\|client]` | Initialize `marionette.yaml` or `marionette-client.yaml`, patch `.gitignore` & `AGENTS.md` |
-| `rmar ready [--ci] [--with-client]` | Idempotently hydrate refs, core skills, generated codegen, and run `doctor` |
-| `rmar doctor [--profile sim\|hw]` | Verify Python, ROS, workspace manifests, managed blocks, and SSoT freshness |
-| `rmar sync` | Compile SSoT manifests into ROS YAMLs, `marionette_topics.py`, MCU `.h`, `marionette.contract.json`, and TS bindings |
+| `rmar init [--role robot\|client]` | Initialize `marionette.yaml` or `marionette-client.yaml`, patch `.gitignore`, `AGENTS.md`, & `CLAUDE.md` |
+| `rmar ready [--ci] [--with-client]` | Idempotently hydrate refs, sync bundled skills to `.agents/skills` + `.claude/skills`, run codegen, and run `doctor` |
+| `rmar doctor [--profile sim\|hw]` | Verify Python, ROS, workspace manifests, managed blocks, agent skill freshness, and SSoT freshness |
+| `rmar sync` | Compile SSoT manifests into ROS YAMLs, `marionette_topics.py`, MCU `.h`, `marionette.contract.json`, TS bindings, and refresh agent skills |
+| `rmar skills list` | List resolved skills with source, `.agents`/`.claude` status, and description |
+| `rmar skills sync` | Write bundled `marionette-*` skills to `.agents/skills` and mirror all skills to `.claude/skills` |
+| `rmar skills check` | Exit `1` on skill drift, conflicts, or invalid skills (for CI / pre-commit) |
 | `rmar refs sync [--target <p>]` | Sync read-only ROS/Gazebo reference mirror and `INDEX.md` |
 | `rmar audit [--changed]` | Run static AST, QoS, SDF collision, and 4-bucket package boundary checks |
 | `rmar test [--tier ...] [--changed]` | Run deterministic wave-scheduled tests with profiling & artifacts |

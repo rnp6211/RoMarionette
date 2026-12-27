@@ -1,3 +1,10 @@
+---
+name: marionette-missions
+description: >-
+  Use when building multi-stage autonomous missions, behavior trees, and Tier 3
+  sequences
+---
+
 # Missions & Behavior Orchestration Skill
 
 ## Trigger Scope

@@ -1,3 +1,10 @@
+---
+name: marionette-vision
+description: >-
+  Use when modifying camera, depth, point-cloud, or perception nodes and vision
+  contracts
+---
+
 # Vision & Perception Skill
 
 ## Trigger Scope

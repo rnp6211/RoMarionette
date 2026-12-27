@@ -1,3 +1,10 @@
+---
+name: marionette-artifact-debugging
+description: >-
+  Use when triaging failing or slow Marionette runs with diagnosis.json, forensics,
+  logs, and flamegraphs
+---
+
 # Marionette Artifact Debugging Playbook
 
 Fast, structured triage guide for diagnosing failing or slow Marionette simulation and hardware test runs using the forensic artifact bundle.

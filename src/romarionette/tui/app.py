@@ -124,14 +124,14 @@ _ROBOT_HELP_TEXT = (
     "  Tab/Sh+Tab  Cycle panels within active tab (never stuck in header)\n"
     "  b           Focus active tab's toolbar buttons\n"
     "  h/l, <-/->  Move across toolbar buttons\n"
-    "  j/k, Up/Dn  Move table row or scroll focused log/preview\n"
+    "  j, Up/Dn    Move table row or scroll focused log/preview\n"
     "  /           Focus timeline filter (Artifacts tab)\n"
     "  Esc         Return focus from input to table\n"
     "  Enter / o   Activate button, inspect Artifact/Skill, or open Violation\n\n"
     "Actions\n"
     "  r  Ready    s  Sync     a  Audit    d  Doctor   e  Soft E-Stop\n"
     "  t  Dry-Run  c  Coverage m  --changed x Run All  n  Sample Now\n"
-    "  g  Auto-Ref f  RefsSync i  INDEX.md  ?  Help    q  Quit"
+    "  g  Auto-Ref f  RefsSync k  SyncSkills i INDEX.md  ?  Help  q  Quit"
 )
 
 _SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -144,6 +144,7 @@ _ROBOT_ACTION_META: dict[str, tuple[str, str]] = {
     "estop": ("Soft E-Stop", "romarionette estop"),
     "coverage": ("Coverage", "romarionette coverage"),
     "refs_sync": ("Refs Sync", "romarionette refs sync"),
+    "skills_sync": ("Sync Skills", "romarionette skills sync"),
     "test_dry": ("Test Dry-Run", "romarionette test --dry-run"),
     "test_changed": ("Test --changed", "romarionette test --changed"),
     "test_all": ("Test All", "romarionette test"),
@@ -153,6 +154,7 @@ _CLIENT_ACTION_META: dict[str, tuple[str, str]] = {
     "ready": ("Ready", "romarionette ready"),
     "sync": ("Sync TS", "romarionette sync"),
     "doctor": ("Doctor", "romarionette doctor"),
+    "skills_sync": ("Sync Skills", "romarionette skills sync"),
 }
 
 _CLIENT_HELP_TEXT = (
@@ -162,10 +164,10 @@ _CLIENT_HELP_TEXT = (
     "  Tab/Sh+Tab  Cycle panels within active tab\n"
     "  b           Focus active tab's toolbar buttons\n"
     "  h/l, <-/->  Move across toolbar buttons\n"
-    "  j/k, Up/Dn  Move table row or scroll preview\n"
+    "  j, Up/Dn    Move table row or scroll preview\n"
     "  Enter       Activate button or preview TS/Skill file\n\n"
     "Actions\n"
-    "  r  Ready    s  Sync TS  d  Doctor   p  Probe /health\n"
+    "  r  Ready    s  Sync TS  d  Doctor   p  Probe /health  k  Sync Skills\n"
     "  Ctrl+R      Refresh active tab      ?  Help     q  Quit"
 )
 
@@ -260,6 +262,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             "#btn-audit",
             "#btn-doctor",
             "#btn-estop",
+            "#btn-skills-sync",
             "#btn-help",
         ),
         "tests": ("#btn-test-dry", "#btn-coverage", "#btn-test-changed", "#btn-test-all"),
@@ -287,7 +290,6 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("left", "toolbar_prev", "Btn Prev", show=False),
             Binding("right", "toolbar_next", "Btn Next", show=False),
             Binding("j", "cursor_down", "Down", show=False),
-            Binding("k", "cursor_up", "Up", show=False),
             Binding("down", "toolbar_down", "Table", show=False),
             Binding("/", "focus_filter", "Filter", show=False),
             Binding("escape", "blur_input", "Back", show=False),
@@ -302,6 +304,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("x", "run_action('test_all')", "Run All", show=False),
             Binding("n", "refresh_active", "Sample", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
+            Binding("k", "run_action('skills_sync')", "Skills", show=False),
             Binding("i", "show_index", "INDEX", show=False),
             Binding("o", "open_audit_violation", "Open", show=False),
             Binding("g", "toggle_auto_refresh", "Auto", show=False),
@@ -341,6 +344,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         yield _cmd_button("[a] Audit", button_id="btn-audit")
                         yield _cmd_button("[d] Doctor", button_id="btn-doctor")
                         yield _cmd_button("[e] E-Stop", button_id="btn-estop", danger=True)
+                        yield _cmd_button("[k] Sync Skills", button_id="btn-skills-sync")
                         yield _cmd_button("[?] Help", button_id="btn-help")
                     yield Static("Doctor Checks", classes="panel-title")
                     yield DataTable(id="control-table", cursor_type="row")
@@ -444,7 +448,9 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 "sim_time", "Topic", "Payload"
             )
             self.query_one("#dev-audit-table", DataTable).add_columns("Location", "Rule", "Message")
-            self.query_one("#dev-skills-table", DataTable).add_columns("Skill", "Source", "Path")
+            self.query_one("#dev-skills-table", DataTable).add_columns(
+                "Skill", "Source", ".agents", ".claude"
+            )
             self._focus_active_table("control")
             self._request_tab_load("control")
 
@@ -548,7 +554,12 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 skills_table = self.query_one("#dev-skills-table", DataTable)
                 skills_table.clear()
                 for skill in data.skills:
-                    skills_table.add_row(skill.name, skill.source, str(skill.path))
+                    skills_table.add_row(
+                        skill.slug,
+                        skill.source,
+                        "✓" if skill.agents_present else "✗",
+                        "✓" if skill.claude_present else "✗",
+                    )
                 self._refs_index_text = data.refs_index_text
                 self.query_one("#dev-preview", Static).update(data.refs_index_text)
                 self.query_one("#dev-activity", Static).update(
@@ -786,7 +797,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self._set_mirror_bar(cli_cmd)
             self._start_spinner(title)
             banner = f"▶ Starting {title} ($ {cli_cmd})..."
-            if action_name in {"ready", "sync", "audit", "doctor", "estop"}:
+            if action_name in {"ready", "sync", "audit", "doctor", "estop", "skills_sync"}:
                 self.query_one("#control-log", RichLog).write(banner)
             elif action_name == "refs_sync":
                 self.query_one("#dev-activity", Static).update(banner)
@@ -801,7 +812,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             )
 
         def _execute_action_bg(self, action_name: str) -> None:
-            if action_name in {"ready", "sync", "audit", "doctor", "estop"}:
+            if action_name in {"ready", "sync", "audit", "doctor", "estop", "skills_sync"}:
                 result = control.run_control_action(self._workspace_root, action_name)
                 log_id = "#control-log"
                 dirty = {"control", "dev_refs"}
@@ -861,6 +872,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 "btn-audit": "audit",
                 "btn-doctor": "doctor",
                 "btn-estop": "estop",
+                "btn-skills-sync": "skills_sync",
                 "btn-coverage": "coverage",
                 "btn-refs-sync": "refs_sync",
                 "btn-test-dry": "test_dry",
@@ -893,7 +905,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 skill = self._skills[event.cursor_row]
                 preview = dev_refs.read_skill_preview(skill.path)
                 self.query_one("#dev-preview", Static).update(preview)
-                self.query_one("#dev-activity", Static).update(f"Viewing skill: {skill.name}")
+                self.query_one("#dev-activity", Static).update(f"Viewing skill: {skill.slug}")
             elif tid == "dev-audit-table" and 0 <= event.cursor_row < len(self._violations):
                 self._open_violation_row(self._violations[event.cursor_row])
 
@@ -957,7 +969,13 @@ def _build_client_app(workspace_root: Path) -> Any:
         "client_dev": ("#c-skills-table", "#c-skill-preview-scroll"),
     }
     _TOOLBAR_BUTTONS: dict[str, tuple[str, ...]] = {
-        "client_control": ("#btn-c-ready", "#btn-c-sync", "#btn-c-doctor", "#btn-c-help"),
+        "client_control": (
+            "#btn-c-ready",
+            "#btn-c-sync",
+            "#btn-c-doctor",
+            "#btn-c-skills-sync",
+            "#btn-c-help",
+        ),
         "client_endpoints": ("#btn-c-probe",),
     }
     _PRIMARY_TABLE: dict[str, str] = {
@@ -987,11 +1005,11 @@ def _build_client_app(workspace_root: Path) -> Any:
             Binding("left", "toolbar_prev", "Btn Prev", show=False),
             Binding("right", "toolbar_next", "Btn Next", show=False),
             Binding("j", "cursor_down", "Down", show=False),
-            Binding("k", "cursor_up", "Up", show=False),
             Binding("down", "toolbar_down", "Table", show=False),
             Binding("r", "run_action('ready')", "Ready"),
             Binding("s", "run_action('sync')", "Sync TS"),
             Binding("d", "run_action('doctor')", "Doctor", show=False),
+            Binding("k", "run_action('skills_sync')", "Skills", show=False),
             Binding("p", "probe_endpoints", "Probe"),
             Binding("ctrl+r", "refresh_active", "Refresh"),
             Binding("?", "toggle_help", "Help"),
@@ -1002,7 +1020,7 @@ def _build_client_app(workspace_root: Path) -> Any:
             super().__init__()
             self._workspace_root = workspace_root
             self._gen_files: list[tuple[str, Path]] = []
-            self._skills: list[tuple[str, Path]] = []
+            self._skills: list[dev_refs.SkillItem] = []
 
         def compose(self) -> ComposeResult:
             yield Header(show_clock=True)
@@ -1016,6 +1034,7 @@ def _build_client_app(workspace_root: Path) -> Any:
                         yield _cmd_button("[r] Ready", button_id="btn-c-ready")
                         yield _cmd_button("[s] Sync TS", button_id="btn-c-sync")
                         yield _cmd_button("[d] Doctor", button_id="btn-c-doctor")
+                        yield _cmd_button("[k] Sync Skills", button_id="btn-c-skills-sync")
                         yield _cmd_button("[?] Help", button_id="btn-c-help")
                     yield Static("Client Doctor Checks", classes="panel-title")
                     yield DataTable(id="c-control-table", cursor_type="row")
@@ -1075,7 +1094,9 @@ def _build_client_app(workspace_root: Path) -> Any:
                 "Group", "URL", "Status", "Detail"
             )
             self.query_one("#c-gen-table", DataTable).add_columns("Kind", "Path")
-            self.query_one("#c-skills-table", DataTable).add_columns("Skill", "Path")
+            self.query_one("#c-skills-table", DataTable).add_columns(
+                "Skill", "Source", ".agents", ".claude"
+            )
             self._refresh_control()
             self._refresh_endpoints()
             self._refresh_gen()
@@ -1114,8 +1135,13 @@ def _build_client_app(workspace_root: Path) -> Any:
             self._skills = client_tabs.list_client_skills(self._workspace_root)
             table = self.query_one("#c-skills-table", DataTable)
             table.clear()
-            for name, path in self._skills:
-                table.add_row(name, str(path))
+            for skill in self._skills:
+                table.add_row(
+                    skill.slug,
+                    skill.source,
+                    "✓" if skill.agents_present else "✗",
+                    "✓" if skill.claude_present else "✗",
+                )
 
         def _active_tab_id(self) -> str:
             return str(self.query_one(TabbedContent).active or CLIENT_TAB_IDS[0])
@@ -1234,6 +1260,7 @@ def _build_client_app(workspace_root: Path) -> Any:
                 log_widget.write(result.output)
                 self._refresh_control()
                 self._refresh_gen()
+                self._refresh_skills()
                 self._set_worker_status(
                     f"[bold green]✓ {result.title} OK[/]"
                     if result.ok
@@ -1278,6 +1305,8 @@ def _build_client_app(workspace_root: Path) -> Any:
                 self.action_run_action("sync")
             elif bid == "btn-c-doctor":
                 self.action_run_action("doctor")
+            elif bid == "btn-c-skills-sync":
+                self.action_run_action("skills_sync")
             elif bid == "btn-c-probe":
                 self.action_probe_endpoints()
             elif bid == "btn-c-help":
@@ -1289,7 +1318,7 @@ def _build_client_app(workspace_root: Path) -> Any:
                 preview = client_tabs.read_text_preview(self._gen_files[event.cursor_row][1])
                 self.query_one("#c-gen-preview", Static).update(preview)
             elif tid == "c-skills-table" and 0 <= event.cursor_row < len(self._skills):
-                preview = client_tabs.read_text_preview(self._skills[event.cursor_row][1])
+                preview = client_tabs.read_text_preview(self._skills[event.cursor_row].path)
                 self.query_one("#c-skill-preview", Static).update(preview)
 
         def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:

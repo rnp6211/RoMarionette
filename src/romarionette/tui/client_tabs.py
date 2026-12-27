@@ -15,9 +15,10 @@ from romarionette.core.codegen import (
     sync_client_generated,
 )
 from romarionette.core.schema import load_client_config
-from romarionette.core.skills import resolve_skills
+from romarionette.core.skills import format_skill_sync_report, sync_agent_skills
 from romarionette.core.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs.control import ActionResult
+from romarionette.tui.tabs.dev_refs import SkillItem, list_skill_items
 
 CLIENT_TAB_META: tuple[tuple[str, str, str], ...] = (
     ("client_control", "Control", "romarionette doctor"),
@@ -139,6 +140,22 @@ def run_client_action(workspace_root: Path, action: str) -> ActionResult:
             title="Client Ready",
             output="\n".join(f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks),
         )
+    if action == "skills_sync":
+        try:
+            skill_report = sync_agent_skills(workspace_root)
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette skills sync",
+                title="Sync Skills",
+                output=f"Error: {exc}",
+            )
+        return ActionResult(
+            ok=not skill_report.conflicts,
+            cli_command="romarionette skills sync",
+            title="Sync Skills",
+            output=format_skill_sync_report(skill_report),
+        )
     if action == "sync":
         if not manifest.is_file():
             return ActionResult(
@@ -234,7 +251,6 @@ def list_client_generated_files(workspace_root: Path) -> list[tuple[str, Path]]:
     return items
 
 
-def list_client_skills(workspace_root: Path) -> list[tuple[str, Path]]:
-    """List resolved skills relevant to client development."""
-    skills = resolve_skills(workspace_root)
-    return sorted(skills.items())
+def list_client_skills(workspace_root: Path) -> list[SkillItem]:
+    """List resolved skills relevant to client development with agent status."""
+    return list_skill_items(workspace_root)

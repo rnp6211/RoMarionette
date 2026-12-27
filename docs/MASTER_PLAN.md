@@ -15,7 +15,7 @@
 | **CLI Binary** | `romarionette` (alias `rmar`) | Thin Typer shell |
 | **Robot Manifest** | `marionette.yaml` | Committed in robot workspace root |
 | **Client Manifest** | `marionette-client.yaml` | Committed in client workspace root (`role: client`, `language: python \| typescript \| generic`) |
-| **Hidden Workspace State** | `.marionette/` | Refs, core skills, generated outputs, artifacts, ledger (gitignored) |
+| **Hidden Workspace State** | `.marionette/` | Refs, skills manifest, generated outputs, artifacts, ledger (gitignored) |
 | **Coverage Decorator** | `@marionette.covers(...)` | Links tests to subsystem contracts |
 
 ---
@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | `marionette.yaml` & `marionette-client.yaml` strict Pydantic schemas | **DONE** | `extra="forbid"`, P0–P3 priority aliases, `refs.sources` (robot & client) |
 | `init --role robot\|client --lang python\|typescript\|generic --ready/--no-ready` | **DONE** | Default `--no-ready`; auto-detects ROS packages & worlds |
-| `ready` refreshes `.gitignore` & `AGENTS.md` managed blocks (all 12 core skills) | **DONE** | Works for both robot and client workspaces |
+| `ready` refreshes `.gitignore`, `AGENTS.md`, `CLAUDE.md`, and all 12 bundled `marionette-*` skills in `.agents/skills/` + `.claude/skills/` | **DONE** | Works for both robot and client workspaces; `--ci` skips refs only |
 | `sync` SSoT codegen (ROS 2 YAMLs, `marionette_config.h`, `marionette.contract.json`, `marionette.types.ts`, `marionette.client.ts`) | **DONE** | Freshness verified by `doctor` |
 | `doctor --profile sim` | **DONE** | Manifest, Python, managed blocks, SSoT freshness |
 | `doctor --profile hw` | **DONE** | `/dev/marionette_*`, `/dev/video*`, `latency_timer`, `chronyc`/`timedatectl` |
@@ -64,7 +64,8 @@
 | 3 LTS Target Profiles (`humble-fortress`, `jazzy-harmonic`, `lyrical-jetty`) | **DONE** | Canonical Ubuntu/ROS/Gazebo/EOL table |
 | Read-only `.marionette/refs/` mirror + `INDEX.md` (3 sections + honest `NOT SYNCED` / `FAILED` status) | **DONE** | Auto-extracts `/opt/ros/$ROS_DISTRO` when present + `romarionette/` self-refs |
 | Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | Clients inherit `contract_source` `refs.sources`; graceful offline fallback |
-| 12 Core Skills hydrated to `.marionette/skills/core/` (incl. `refs_lookup.md`) | **DONE** | Local skills override core skills |
+| 12 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-refs-lookup`) | **DONE** | Frontmatter `name`/`description` is the SSoT; `marionette-*` folders are always overwritten and pruned when unbundled |
+| Cross-agent skill discovery: user skills in `.agents/skills/`, manifest-tracked mirrors in `.claude/skills/`, `CLAUDE.md` `@AGENTS.md` import, `romarionette skills list\|sync\|check`, doctor freshness checks, TUI `[k] Sync Skills` | **DONE** | No opt-out list; conflicts with hand-written `.claude` skills are reported, never overwritten |
 | Reproducible `repos.json` ref-corpus lockfile & multi-repo ROS mirror presets | **PLANNED (M4)** | Pin exact commit SHAs for full ROS 2 / Nav2 / Gazebo / TF2 reference corpora |
 
 ### §4.3 Multi-Tier Testing Engine & `pytest` Plugin
@@ -133,6 +134,6 @@
 
 | Milestone | Scope | Exit Gate |
 | --- | --- | --- |
-| **Current Branch (`feat/dogfood-test-and-tui-configs`)** | Complete 100% of original Master Plan gaps + review fixes + `docs/MASTER_PLAN.md` + `AGENTS.md` permanent rules | Full non-selective verification across ruff, pytest, integration, TUI pilot, all 3 examples, and all Docker profiles |
+| **Current Branch (`feat/cross-agent-skills-discovery`)** | Cross-agent skill discovery (`.agents/skills/`, `.claude/skills/` mirrors, `CLAUDE.md`, `romarionette skills`, doctor/TUI freshness) + legacy flat-skill cleanup | Full non-selective verification across ruff, pytest, integration, TUI pilot, all 3 examples, and all Docker profiles |
 | **Milestone 4 (Post-PR)** | `--attach --observe`, rich `MarionetteSimHelper` evaluation primitives & dynamic obstacles, startup-noise log classification, `romarionette configure` wizard, `repos.json` lockfile | Full TDD + live Gazebo `ros-e2e` proof |
 | **Milestone 5 (Post-PR)** | `--repeats` / paired A/B statistical runner, Agent `request_id` + `expected_revision` + LAN pairing/TLS, multi-PC CycloneDDS export/doctor, multi-camera 3D perception eval | Full TDD + multi-robot Gazebo & client E2E proof |

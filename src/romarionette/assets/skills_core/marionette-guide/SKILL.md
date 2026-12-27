@@ -1,3 +1,10 @@
+---
+name: marionette-guide
+description: >-
+  Use for the comprehensive Marionette adoption guide covering SSoT, testing,
+  artifacts, and CLI
+---
+
 # Marionette Project Adoption & Usage Guide
 
 Comprehensive reference for developers and LLM agents working in a Marionette-managed ROS 2 or Client PWA project.
@@ -14,7 +21,7 @@ Comprehensive reference for developers and LLM agents working in a Marionette-ma
 - **Sim-Time Only:** Never use `time.sleep()`, `datetime.now()`, or `create_wall_timer()` in robotics nodes or test harnesses. Use `/clock` sim-time (`use_sim_time:=true`) and `marionette_sim.wait_sim()` / `wait_until()`.
 - **No Cheating Test Tiers:** Tier 2 and Tier 3 tests MUST be 100% black-box via `marionette_sim`. Never import robot node/controller classes directly or call manual `.step()` loops inside Tier 2/3 test files.
 - **Static Audit Guardrails:** Avoid forbidden heavy imports (`torch`, `ultralytics`, `matplotlib`) in runtime nodes; gate debug image publishers with `if pub.get_subscription_count() > 0:`; use `qos_profile_sensor_data` (`BEST_EFFORT`) for high-rate sensors; use primitive `<collision>` geometry in SDF/URDF files.
-- **Git vs. Gitignored:** Commit `marionette.yaml`, `marionette-client.yaml`, `.marionette/skills/local/`, `calibrations/`, and `AGENTS.md`. Never commit `.marionette/refs/`, `.marionette/skills/core/`, `.marionette/generated/`, `.marionette/artifacts/`, or `.marionette/client_dist/`.
+- **Git vs. Gitignored:** Commit `marionette.yaml`, `marionette-client.yaml`, `.agents/skills/` (your own skills), `calibrations/`, `AGENTS.md`, and `CLAUDE.md`. Never commit `.marionette/refs/`, `.agents/skills/marionette-*/`, `.claude/skills/`, `.marionette/skills_manifest.json`, `.marionette/generated/`, `.marionette/artifacts/`, or `.marionette/client_dist/`.
 
 ## Reference Boilerplate
 

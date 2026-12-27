@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 
 from romarionette.core.schema import load_client_config, load_workspace_config
-from romarionette.core.skills import list_core_skills
+from romarionette.core.skills import (
+    CORE_SKILLS_DIR,
+    list_bundled_skills,
+    sync_agent_skills,
+)
 from romarionette.core.workspace import (
     AGENTS_END,
     AGENTS_START,
@@ -16,6 +20,7 @@ from romarionette.core.workspace import (
     detect_ros_packages,
     init_workspace,
     patch_agents_md,
+    patch_claude_md,
     patch_gitignore,
     patch_managed_block,
     ready_workspace,
@@ -87,6 +92,13 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     agents_md = tmp_path / "AGENTS.md"
     agents_md.write_text("# Project Rules\n\nNever break prod.\n", encoding="utf-8")
 
+    user_skill = tmp_path / ".agents" / "skills" / "my-skill" / "SKILL.md"
+    user_skill.parent.mkdir(parents=True)
+    user_skill.write_text(
+        "---\nname: my-skill\ndescription: Use when building my robot\n---\n\n# My Skill\n",
+        encoding="utf-8",
+    )
+
     gi_path = patch_gitignore(tmp_path)
     ag_path = patch_agents_md(tmp_path, "jazzy-harmonic")
 
@@ -99,12 +111,16 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     assert GITIGNORE_END in gi_text
     for entry in (
         ".marionette/refs/",
-        ".marionette/skills/core/",
         ".marionette/generated/",
         ".marionette/artifacts/",
         ".marionette/client_dist/",
+        ".marionette/skills_manifest.json",
+        ".agents/skills/marionette-*/",
+        ".claude/skills/marionette-*/",
+        ".claude/skills/my-skill/",
     ):
         assert entry in gi_text
+    assert ".marionette/skills/core/" not in gi_text
 
     ag_text = agents_md.read_text(encoding="utf-8")
     assert ag_text.startswith("# Project Rules\n\nNever break prod.\n\n")
@@ -112,15 +128,33 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     assert AGENTS_END in ag_text
     assert "jazzy-harmonic" in ag_text
     assert ".marionette/refs/INDEX.md" in ag_text
-    for skill_path in list_core_skills():
-        assert f"| `{skill_path.name}` |" in ag_text
-        assert f"`.marionette/skills/core/{skill_path.name}`" in ag_text
+    for skill in list_bundled_skills():
+        assert f"| `{skill.slug}` | {skill.description} |" in ag_text
+        assert f"`.agents/skills/{skill.slug}/SKILL.md`" in ag_text
+    assert "| `my-skill` | Use when building my robot |" in ag_text
+    assert "`.agents/skills/my-skill/SKILL.md`" in ag_text
 
     # Re-patching is strictly idempotent.
     patch_gitignore(tmp_path)
     patch_agents_md(tmp_path, "jazzy-harmonic")
     assert gitignore.read_text(encoding="utf-8") == gi_text
     assert agents_md.read_text(encoding="utf-8") == ag_text
+
+
+def test_patch_claude_md_creates_managed_import_and_preserves_content(tmp_path: Path) -> None:
+    claude_md = tmp_path / "CLAUDE.md"
+    claude_md.write_text("# Team Notes\n\nKeep this.\n", encoding="utf-8")
+
+    result = patch_claude_md(tmp_path)
+    assert result == claude_md
+    text = claude_md.read_text(encoding="utf-8")
+    assert text.startswith("# Team Notes\n\nKeep this.\n\n")
+    assert AGENTS_START in text
+    assert AGENTS_END in text
+    assert "@AGENTS.md" in text
+
+    patch_claude_md(tmp_path)
+    assert claude_md.read_text(encoding="utf-8") == text
 
 
 def test_detect_ros_packages(tmp_path: Path) -> None:
@@ -217,10 +251,15 @@ def test_ready_workspace_hydrates_refs_skills_and_generated(tmp_path: Path) -> N
     assert index_path.is_file()
     assert "jazzy-harmonic" in index_path.read_text(encoding="utf-8")
 
-    core_skills_dir = ws / ".marionette" / "skills" / "core"
-    assert core_skills_dir.is_dir()
-    expected_skill_names = [path.name for path in list_core_skills()]
-    assert sorted(p.name for p in core_skills_dir.iterdir()) == expected_skill_names
+    expected_skill_names = [skill.slug for skill in list_bundled_skills()]
+    agents_skills_dir = ws / ".agents" / "skills"
+    claude_skills_dir = ws / ".claude" / "skills"
+    assert sorted(p.name for p in agents_skills_dir.iterdir()) == expected_skill_names
+    assert sorted(p.name for p in claude_skills_dir.iterdir()) == expected_skill_names
+    assert not (ws / ".marionette" / "skills").exists()
+    assert not (ws / ".agents" / "skills.json").exists()
+    assert (ws / ".marionette" / "skills_manifest.json").is_file()
+    assert "@AGENTS.md" in (ws / "CLAUDE.md").read_text(encoding="utf-8")
 
     runtime_yaml = ws / ".marionette" / "generated" / "marionette_runtime.yaml"
     assert runtime_yaml.is_file()
@@ -228,16 +267,21 @@ def test_ready_workspace_hydrates_refs_skills_and_generated(tmp_path: Path) -> N
 
     assert checks
     assert all(check.ok for check in checks)
+    check_map = {check.name: check for check in checks}
+    assert check_map["claude_md_managed"].ok is True
+    assert check_map["skills_agent_freshness"].ok is True
 
 
-def test_ready_workspace_ci_skips_refs_and_skills_but_runs_codegen(tmp_path: Path) -> None:
+def test_ready_workspace_ci_skips_refs_but_syncs_skills_and_runs_codegen(tmp_path: Path) -> None:
     ws = tmp_path / "ci_ws"
     init_workspace(ws, role="robot", target_profile="humble-fortress")
 
     checks = ready_workspace(ws, ci=True)
 
     assert not (ws / ".marionette" / "refs").exists()
-    assert not (ws / ".marionette" / "skills" / "core").exists()
+    expected_skill_names = [skill.slug for skill in list_bundled_skills()]
+    assert sorted(p.name for p in (ws / ".agents" / "skills").iterdir()) == expected_skill_names
+    assert sorted(p.name for p in (ws / ".claude" / "skills").iterdir()) == expected_skill_names
     assert (ws / ".marionette" / "generated" / "marionette_runtime.yaml").is_file()
     assert all(check.ok for check in checks)
 
@@ -251,7 +295,7 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
     assert missing_checks["agents_md_managed"].ok is False
     assert "manifest_valid" not in missing_checks
 
-    # Initialized robot workspace passes all checks.
+    # Initialized workspace reports stale agent skills until sync runs.
     ws = tmp_path / "bot"
     init_workspace(ws, role="robot", target_profile="humble-fortress")
     checks = run_doctor(ws)
@@ -262,8 +306,16 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
         "python_version",
         "gitignore_managed",
         "agents_md_managed",
+        "claude_md_managed",
+        "skills_agent_freshness",
         "manifest_valid",
     }
+    assert check_map["claude_md_managed"].ok is True
+    assert check_map["skills_agent_freshness"].ok is False
+    assert "romarionette skills sync" in check_map["skills_agent_freshness"].detail
+
+    sync_agent_skills(ws)
+    checks = run_doctor(ws)
     assert all(c.ok for c in checks)
 
     # DoctorCheck is frozen.
@@ -282,6 +334,34 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
     (ws / "marionette.yaml").write_text(": [unclosed\n", encoding="utf-8")
     malformed_map = {c.name: c for c in run_doctor(ws)}
     assert malformed_map["manifest_valid"].ok is False
+
+
+def test_dirty_state_legacy_skills_and_tampered_mirror_fail_then_ready_fixes(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "dirty_ws"
+    init_workspace(ws, role="robot", target_profile="humble-fortress")
+    ready_workspace(ws)
+
+    leftover = ws / ".marionette" / "skills" / "core"
+    leftover.mkdir(parents=True)
+    (leftover / "testing.md").write_text("# stale legacy skill\n", encoding="utf-8")
+    mirror = ws / ".claude" / "skills" / "marionette-testing" / "SKILL.md"
+    mirror.write_text("tampered mirror\n", encoding="utf-8")
+
+    dirty_checks = {check.name: check for check in run_doctor(ws)}
+    freshness = dirty_checks["skills_agent_freshness"]
+    assert freshness.ok is False
+    assert "Stale:" in freshness.detail
+    assert "romarionette skills sync" in freshness.detail
+
+    fixed_checks = ready_workspace(ws)
+    fixed_map = {check.name: check for check in fixed_checks}
+    assert all(check.ok for check in fixed_checks), fixed_checks
+    assert fixed_map["skills_agent_freshness"].ok is True
+    assert not (ws / ".marionette" / "skills").exists()
+    original = CORE_SKILLS_DIR / "marionette-testing" / "SKILL.md"
+    assert mirror.read_bytes() == original.read_bytes()
 
 
 def test_doctor_flags_stale_generated_files(tmp_path: Path) -> None:

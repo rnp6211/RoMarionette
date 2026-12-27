@@ -1,0 +1,3 @@
+<!-- MARIONETTE:START -->
+@AGENTS.md
+<!-- MARIONETTE:END -->

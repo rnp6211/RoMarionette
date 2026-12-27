@@ -1,3 +1,10 @@
+---
+name: marionette-control
+description: >-
+  Use when modifying closed-loop controllers, actuator state machines, or safety
+  watchdogs
+---
+
 # Control Loops & Safety Skill
 
 ## Trigger Scope

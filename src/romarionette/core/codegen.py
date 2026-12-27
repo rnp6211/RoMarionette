@@ -14,6 +14,7 @@ from romarionette.core.schema import (
     load_client_config,
     load_workspace_config,
 )
+from romarionette.core.skills import sync_agent_skills
 
 TEMPLATES_DIR: Path = Path(__file__).resolve().parent.parent / "assets" / "templates"
 
@@ -266,12 +267,15 @@ def sync_generated(
 
 
 def sync_workspace(workspace_root: Path) -> list[Path]:
-    """Dispatch codegen strictly by workspace role (``marionette.yaml`` vs ``marionette-client.yaml``)."""
+    """Dispatch codegen strictly by workspace role and refresh cross-agent skills."""
     robot_manifest = workspace_root / "marionette.yaml"
     client_manifest = workspace_root / "marionette-client.yaml"
     if client_manifest.is_file() and not robot_manifest.is_file():
-        return sync_client_generated(load_client_config(client_manifest), workspace_root)
-    return sync_generated(load_workspace_config(robot_manifest), workspace_root)
+        written = sync_client_generated(load_client_config(client_manifest), workspace_root)
+    else:
+        written = sync_generated(load_workspace_config(robot_manifest), workspace_root)
+    report = sync_agent_skills(workspace_root)
+    return sorted([*written, *report.written, *report.mirrored])
 
 
 __all__ = [

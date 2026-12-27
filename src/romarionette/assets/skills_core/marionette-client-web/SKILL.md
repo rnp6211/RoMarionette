@@ -1,3 +1,10 @@
+---
+name: marionette-client-web
+description: >-
+  Use when building or testing Client GCS PWAs, control leases, dead-man heartbeats,
+  and mock-agent teleop
+---
+
 # Client Web, GCS & Teleop Skill
 
 Comprehensive reference for developing, securing, and testing the Marionette Client PWA (`role: client`), `romarionette agent`, and `romarionette mock-agent` workflows.

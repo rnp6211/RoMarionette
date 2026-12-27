@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("textual")
 
-from textual.widgets import DataTable, Input, Static, TabbedContent
+from textual.widgets import DataTable, Input, RichLog, Static, TabbedContent
 
 from romarionette.core.workspace import init_workspace
 from romarionette.tui import build_tui_app
@@ -141,11 +141,13 @@ def test_pilot_buttons_preserve_key_badges_without_markup_corruption(tmp_path: P
     asyncio.run(_run())
 
 
-def test_pilot_viewing_testing_md_skill_does_not_raise_markup_error(tmp_path: Path) -> None:
-    from romarionette.core.skills import hydrate_core_skills
+def test_pilot_viewing_marionette_testing_skill_does_not_raise_markup_error(
+    tmp_path: Path,
+) -> None:
+    from romarionette.core.skills import sync_agent_skills
 
     init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
-    hydrate_core_skills(tmp_path)
+    sync_agent_skills(tmp_path)
 
     async def _run() -> None:
         app = build_tui_app(tmp_path)
@@ -154,7 +156,7 @@ def test_pilot_viewing_testing_md_skill_does_not_raise_markup_error(tmp_path: Pa
             await pilot.pause(0.4)
             tbl = app.query_one("#dev-skills-table", DataTable)
             for idx, skill in enumerate(app._skills):
-                if skill.name == "testing.md":
+                if skill.slug == "marionette-testing":
                     tbl.move_cursor(row=idx)
                     tbl.focus()
                     await pilot.press("enter")
@@ -164,6 +166,46 @@ def test_pilot_viewing_testing_md_skill_does_not_raise_markup_error(tmp_path: Pa
             assert "Deterministic Testing Skill" in rendered
 
     asyncio.run(_run())
+
+
+def test_pilot_pressing_k_syncs_skills_with_feedback_on_both_cockpits(tmp_path: Path) -> None:
+    robot_ws = tmp_path / "robot"
+    client_ws = tmp_path / "client"
+    init_workspace(robot_ws, role="robot", target_profile="humble-fortress")
+    init_workspace(client_ws, role="client", target_profile="humble-fortress")
+
+    async def _run_robot() -> None:
+        app = build_tui_app(robot_ws, role="robot")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.2)
+            log = app.query_one("#control-log", RichLog)
+            before = len(log.lines)
+            await pilot.press("k")
+            await pilot.pause(0.5)
+            assert (robot_ws / ".agents" / "skills" / "marionette-testing" / "SKILL.md").is_file()
+            status = str(app.query_one("#worker-status", Static).render())
+            assert status.strip() != ""
+            assert len(log.lines) > before
+            joined = "\n".join(str(line) for line in log.lines)
+            assert "Sync Skills" in joined
+
+    async def _run_client() -> None:
+        app = build_tui_app(client_ws, role="client")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.2)
+            log = app.query_one("#c-control-log", RichLog)
+            before = len(log.lines)
+            await pilot.press("k")
+            await pilot.pause(0.5)
+            assert (client_ws / ".agents" / "skills" / "marionette-testing" / "SKILL.md").is_file()
+            status = str(app.query_one("#worker-status", Static).render())
+            assert "Sync Skills" in status
+            assert len(log.lines) > before
+            joined = "\n".join(str(line) for line in log.lines)
+            assert "Sync Skills" in joined
+
+    asyncio.run(_run_robot())
+    asyncio.run(_run_client())
 
 
 def test_pilot_client_cockpit_focus_and_tab_cycling(tmp_path: Path) -> None:
