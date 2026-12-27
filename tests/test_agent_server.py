@@ -157,6 +157,8 @@ def test_create_agent_app_registers_health_and_mounts_static_when_present(
 
     fake_fastapi = types.ModuleType("fastapi")
     fake_fastapi.FastAPI = _FakeFastAPI  # type: ignore[attr-defined]
+    fake_fastapi.HTTPException = Exception  # type: ignore[attr-defined]
+    fake_fastapi.Response = object  # type: ignore[attr-defined]
     fake_fastapi.WebSocket = object  # type: ignore[attr-defined]
     fake_fastapi.WebSocketDisconnect = RuntimeError  # type: ignore[attr-defined]
     fake_cors = types.ModuleType("fastapi.middleware.cors")

@@ -1,0 +1,26 @@
+services:
+  test:
+    image: python:3.11-slim
+    working_dir: /examples/warehouse_python_client_sample
+    volumes:
+      - ..:/examples
+      - ../..:/romarionette:ro
+    command:
+      [
+        "sh",
+        "-c",
+        "pip install -q /romarionette pytest && romarionette sync --path . && pytest tests -v",
+      ]
+
+  tui:
+    profiles: ["tui"]
+    image: python:3.11-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ../..:/romarionette:ro
+    environment:
+      - TERM=xterm-256color
+    tty: true
+    stdin_open: true
+    command: ["sh", "-c", "pip install -q '/romarionette[tui]' && romarionette --path /workspace"]

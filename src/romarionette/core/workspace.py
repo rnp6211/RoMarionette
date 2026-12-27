@@ -33,6 +33,7 @@ _GITIGNORE_ENTRIES: tuple[str, ...] = (
 )
 
 _VALID_ROLES = frozenset({"robot", "client"})
+_VALID_CLIENT_LANGUAGES = frozenset({"python", "typescript", "generic"})
 
 _CORE_SKILL_SCOPES: dict[str, str] = {
     "artifact_debugging.md": "Fast failure triage playbook using diagnosis.json, forensics, logs, and flamegraphs",
@@ -44,6 +45,7 @@ _CORE_SKILL_SCOPES: dict[str, str] = {
     "models_inspo.md": "Pinned ML model artifacts, detection eval, and .marionette/refs patterns",
     "movement.md": "Chassis kinematics, drivetrain drivers, cmd_vel bounds, and wheel odom",
     "navigation.md": "SLAM, localization, TF trees, costmaps, and path planners",
+    "refs_lookup.md": "Lookup ROS 2, dependency, and RoMarionette APIs in .marionette/refs/",
     "testing.md": "Deterministic wave testing, @covers, and sim-time harnesses",
     "vision.md": "Camera, depth, point-cloud, and perception nodes/contracts",
 }
@@ -206,11 +208,17 @@ def init_workspace(
     *,
     role: str = "robot",
     target_profile: str = "humble-fortress",
+    language: str = "python",
 ) -> Path:
     """Initialize a robot or client Marionette workspace and patch host files."""
     if role not in _VALID_ROLES:
         supported = ", ".join(sorted(_VALID_ROLES))
         raise ValueError(f"Invalid workspace role {role!r}. Expected one of: {supported}.")
+    if role == "client" and language not in _VALID_CLIENT_LANGUAGES:
+        supported_langs = ", ".join(sorted(_VALID_CLIENT_LANGUAGES))
+        raise ValueError(
+            f"Invalid client language {language!r}. Expected one of: {supported_langs}."
+        )
 
     spec = get_target_profile(target_profile)
     workspace_root.mkdir(parents=True, exist_ok=True)
@@ -254,7 +262,7 @@ def init_workspace(
             "version": 1,
             "role": "client",
             "contract_source": "../marionette.yaml",
-            "language": "python",
+            "language": language,
             "generated_dir": "src/generated",
             "dist_dir": "dist",
         }
@@ -284,9 +292,121 @@ def _check_managed_file(
     return DoctorCheck(name=check_name, ok=True, detail=f"{path.name} contains managed block.")
 
 
-def run_doctor(workspace_root: Path, *, profile: str = "sim") -> list[DoctorCheck]:
-    """Run workspace manifest, Python, and managed-file health checks."""
-    _ = profile
+def _run_hardware_probes(
+    config: Any,
+    *,
+    dev_root: Path | None = None,
+    sysfs_root: Path | None = None,
+    cmd_runner: Any | None = None,
+) -> list[DoctorCheck]:
+    """Run real hardware probes for ``doctor --profile hw`` with injectable test seams."""
+    import subprocess
+    from pathlib import PurePosixPath
+
+    devices_dir = dev_root or Path("/dev")
+    usb_sysfs = sysfs_root or Path("/sys/bus/usb-serial/devices")
+    run_cmd = cmd_runner if callable(cmd_runner) else subprocess.run
+
+    missing_symlinks: list[str] = []
+    missing_videos: list[str] = []
+    bad_latency: list[str] = []
+
+    for robot_id, robot in sorted(config.robots.items()):
+        for dev in robot.devices:
+            if dev.symlink:
+                sym_name = dev.symlink.strip().removeprefix("/dev/").strip("/")
+                if sym_name and not (devices_dir / sym_name).exists():
+                    missing_symlinks.append(f"{robot_id}:/dev/{sym_name}")
+            kernel = PurePosixPath(dev.path.strip()).name
+            if kernel.startswith("video") and not (devices_dir / kernel).exists():
+                missing_videos.append(f"{robot_id}:/dev/{kernel}")
+            if dev.latency_ms is not None and kernel:
+                timer_path = usb_sysfs / kernel / "latency_timer"
+                if timer_path.is_file():
+                    try:
+                        actual_ms = int(timer_path.read_text(encoding="utf-8").strip())
+                    except (OSError, ValueError):
+                        bad_latency.append(f"{kernel}:unreadable")
+                    else:
+                        if actual_ms > dev.latency_ms:
+                            bad_latency.append(f"{kernel}:{actual_ms}ms>limit({dev.latency_ms}ms)")
+
+    checks: list[DoctorCheck] = [
+        DoctorCheck(
+            name="hw_devices",
+            ok=not missing_symlinks,
+            detail=(
+                "All configured /dev/marionette_* symlinks exist."
+                if not missing_symlinks
+                else (
+                    f"Missing symlink(s): {', '.join(missing_symlinks)}. "
+                    "Run `udevadm control --reload-rules && udevadm trigger`."
+                )
+            ),
+        ),
+        DoctorCheck(
+            name="hw_video_devices",
+            ok=not missing_videos,
+            detail=(
+                "All declared /dev/video* devices exist."
+                if not missing_videos
+                else f"Missing video device(s): {', '.join(missing_videos)}."
+            ),
+        ),
+        DoctorCheck(
+            name="hw_latency_timer",
+            ok=not bad_latency,
+            detail=(
+                "All checked USB-serial latency_timer values meet budget."
+                if not bad_latency
+                else f"High latency_timer: {', '.join(bad_latency)}."
+            ),
+        ),
+    ]
+
+    chrony_ok = False
+    chrony_detail = "chronyc/timedatectl not available."
+    try:
+        proc = run_cmd(["chronyc", "tracking"], capture_output=True, text=True, check=False)
+        out = str(getattr(proc, "stdout", "") or "")
+        if getattr(proc, "returncode", 1) == 0 and "not synchronised" not in out.lower():
+            if "leap status" in out.lower() and "normal" in out.lower():
+                chrony_ok = True
+                chrony_detail = "Clock synchronized (chronyc tracking: Leap status Normal)."
+            else:
+                chrony_detail = f"chronyc tracking not synchronized: {out.strip() or 'unknown'}"
+        else:
+            chrony_detail = f"chronyc tracking not synchronized: {out.strip() or 'rc!=0'}"
+    except OSError:
+        try:
+            proc = run_cmd(
+                ["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            out = str(getattr(proc, "stdout", "") or "").strip().lower()
+            chrony_ok = getattr(proc, "returncode", 1) == 0 and out == "yes"
+            chrony_detail = (
+                "Clock synchronized (timedatectl NTPSynchronized=yes)."
+                if chrony_ok
+                else f"Clock not synchronized (NTPSynchronized={out or 'unknown'})."
+            )
+        except OSError:
+            pass
+    checks.append(DoctorCheck(name="hw_chrony", ok=chrony_ok, detail=chrony_detail))
+    return checks
+
+
+def run_doctor(
+    workspace_root: Path,
+    *,
+    profile: str = "sim",
+    dev_root: Path | None = None,
+    sysfs_root: Path | None = None,
+    cmd_runner: Any | None = None,
+) -> list[DoctorCheck]:
+    """Run workspace manifest, Python, managed-file, and optional hardware health checks."""
     robot_manifest = workspace_root / "marionette.yaml"
     client_manifest = workspace_root / "marionette-client.yaml"
 
@@ -349,6 +469,15 @@ def run_doctor(workspace_root: Path, *, profile: str = "sim") -> list[DoctorChec
                         ),
                     )
                 )
+            if profile == "hw":
+                checks.extend(
+                    _run_hardware_probes(
+                        config,
+                        dev_root=dev_root,
+                        sysfs_root=sysfs_root,
+                        cmd_runner=cmd_runner,
+                    )
+                )
     elif client_manifest.is_file():
         try:
             client_cfg = load_client_config(client_manifest)
@@ -398,17 +527,25 @@ def ready_workspace(
     with_client: bool = False,
     client_dist_source: Path | None = None,
 ) -> list[DoctorCheck]:
-    """Hydrate workspace refs, skills, and role-scoped generated files, then run doctor checks."""
+    """Hydrate workspace refs, skills, managed files, and generated outputs, then run doctor."""
+    from romarionette.core.refs import resolve_workspace_refs_context
+
     if detect_workspace_role(workspace_root) == "client":
         client_cfg = load_client_config(workspace_root / "marionette-client.yaml")
+        profile, ref_sources = resolve_workspace_refs_context(workspace_root)
+        patch_gitignore(workspace_root)
+        patch_agents_md(workspace_root, profile)
         if not ci:
+            sync_refs(workspace_root, profile, ref_sources=ref_sources)
             hydrate_core_skills(workspace_root)
         sync_client_generated(client_cfg, workspace_root)
         return run_doctor(workspace_root)
 
     config = load_workspace_config(workspace_root / "marionette.yaml")
+    patch_gitignore(workspace_root)
+    patch_agents_md(workspace_root, config.target.profile)
     if not ci:
-        sync_refs(workspace_root, config.target.profile)
+        sync_refs(workspace_root, config.target.profile, ref_sources=config.refs.sources)
         hydrate_core_skills(workspace_root)
     sync_generated(config, workspace_root)
     if with_client and client_dist_source is not None and client_dist_source.is_dir():

@@ -562,8 +562,64 @@ def audit_workspace(
 
     for py_file in python_files:
         violations.extend(audit_python_file(py_file, config))
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        except (OSError, SyntaxError):
+            continue
+        violations.extend(_audit_unthrottled_callback_logs(py_file, tree))
 
     violations.sort(key=lambda v: (str(v.file), v.line, v.rule))
+    return violations
+
+
+def _audit_unthrottled_callback_logs(path: Path, tree: ast.AST) -> list[AuditViolation]:
+    """Flag unthrottled ``get_logger().info/warn/warning/debug`` inside ROS callbacks."""
+    callback_names: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"create_subscription", "create_timer"}
+        ):
+            idx = 2 if node.func.attr == "create_subscription" else 1
+            if len(node.args) > idx:
+                cb = node.args[idx]
+                if isinstance(cb, ast.Attribute):
+                    callback_names.add(cb.attr)
+                elif isinstance(cb, ast.Name):
+                    callback_names.add(cb.id)
+
+    if not callback_names:
+        return []
+
+    violations: list[AuditViolation] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in callback_names:
+            for sub in ast.walk(node):
+                if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
+                    continue
+                if sub.func.attr not in {"info", "warn", "warning", "debug"}:
+                    continue
+                val = sub.func.value
+                if (
+                    isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "get_logger"
+                ):
+                    kw_names = {kw.arg for kw in sub.keywords if kw.arg}
+                    if "throttle_duration_sec" in kw_names or "once" in kw_names:
+                        continue
+                    violations.append(
+                        AuditViolation(
+                            file=path,
+                            line=sub.lineno,
+                            rule="unthrottled_callback_log",
+                            message=(
+                                f"Unthrottled get_logger().{sub.func.attr}() in callback "
+                                f"'{node.name}'; add throttle_duration_sec=... or once=True."
+                            ),
+                        )
+                    )
     return violations
 
 

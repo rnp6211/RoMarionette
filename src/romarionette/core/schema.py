@@ -156,6 +156,21 @@ class RobotConfig(_StrictModel):
     agent_port: int = 8081
 
 
+class RefSourceConfig(_StrictModel):
+    """Upstream git repository providing headers or APIs for `.marionette/refs/deps/`."""
+
+    name: str
+    repo_url: str
+    ref: str = "main"
+    sparse_paths: list[str] = Field(default_factory=list)
+
+
+class RefsConfig(_StrictModel):
+    """Project-declared upstream reference repositories."""
+
+    sources: list[RefSourceConfig] = Field(default_factory=list)
+
+
 class MarionetteConfig(_StrictModel):
     """Root schema for `marionette.yaml`."""
 
@@ -170,6 +185,7 @@ class MarionetteConfig(_StrictModel):
     models: dict[str, ModelArtifactConfig] = Field(default_factory=dict)
     performance_budgets: PerformanceBudgetsConfig = Field(default_factory=PerformanceBudgetsConfig)
     audit: AuditConfig = Field(default_factory=AuditConfig)
+    refs: RefsConfig = Field(default_factory=RefsConfig)
     robots: dict[str, RobotConfig] = Field(default_factory=dict)
 
     @field_validator("topics")
@@ -201,6 +217,7 @@ class MarionetteClientConfig(_StrictModel):
     generated_dir: str = "src/generated"
     dist_dir: str = "dist"
     default_endpoints: ClientEndpointsConfig = Field(default_factory=ClientEndpointsConfig)
+    refs: RefsConfig = Field(default_factory=RefsConfig)
 
 
 _ModelT = TypeVar("_ModelT", bound=_StrictModel)

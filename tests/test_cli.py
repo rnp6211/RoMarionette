@@ -474,3 +474,32 @@ def test_cli_coverage_missing_manifest_exits_one(tmp_path: Path) -> None:
     result = runner.invoke(app, ["coverage", "--path", str(tmp_path)])
     assert result.exit_code == 1
     assert "Error:" in result.output
+
+
+def test_cli_init_client_lang_and_ready_default_no_ready(tmp_path: Path) -> None:
+    client_dir = tmp_path / "client_ts"
+    res = runner.invoke(
+        app,
+        ["init", "--role", "client", "--lang", "typescript", "--path", str(client_dir)],
+    )
+    assert res.exit_code == 0
+    manifest_text = (client_dir / "marionette-client.yaml").read_text(encoding="utf-8")
+    assert "language: typescript" in manifest_text
+    # Default is --no-ready, so refs/ should not be hydrated
+    assert not (client_dir / ".marionette" / "refs").exists()
+
+    bad = runner.invoke(
+        app,
+        ["init", "--role", "client", "--lang", "rust", "--path", str(tmp_path / "bad_client")],
+    )
+    assert bad.exit_code == 1
+    assert "Error:" in bad.output
+
+
+def test_cli_init_with_ready_flag_hydrates_workspace(tmp_path: Path) -> None:
+    ws = tmp_path / "ready_robot"
+    res = runner.invoke(app, ["init", "--role", "robot", "--ready", "--path", str(ws)])
+    assert res.exit_code == 0
+    assert (ws / ".marionette" / "refs" / "INDEX.md").is_file()
+    assert (ws / ".marionette" / "skills" / "core" / "refs_lookup.md").is_file()
+    assert (ws / ".marionette" / "generated" / "marionette_runtime.yaml").is_file()

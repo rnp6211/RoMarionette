@@ -1,5 +1,7 @@
 # Marionette (`RoMarionette`) — Architecture Overview
 
+> **Canonical Project Reference:** See [MASTER_PLAN.md](MASTER_PLAN.md) for the complete capability matrix, permanent development discipline, and roadmap.
+
 ## 1. Identity & Canonical Naming
 
 | Concept | Canonical Identifier |

@@ -1,29 +1,49 @@
 # AGENTS.md — RoMarionette Engineering Guardrails
 
-Read `docs/ARCHITECTURE.md` and the active phase plan first. Work on one phase/task at a time.
+Read `docs/MASTER_PLAN.md` and `docs/ARCHITECTURE.md` first. Work on one phase/task at a time.
 
 ## 1. Hard Architectural Boundaries
 - **Core vs. Views:** All business logic lives in `src/romarionette/core/`. `cli/` and `tui/` are thin presentation shells only.
-- **Minimal Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Never add heavy libs (`textual`, `fastapi`, `torch`, `py-spy`, `memray`) to core deps.
+- **Minimal Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Never add heavy libs (`textual`, `fastapi`, `torch`, `py-spy`, `memray`, `mcap`) to core deps.
 - **Canonical Naming:** Preserve `romarionette` (pkg/CLI), `rmar` (alias), `marionette.yaml`, `marionette-client.yaml`, `.marionette/`, `@marionette.covers`.
-- **Non-Destructive Patching:** Use managed-block patching (`# >>> MARIONETTE MANAGED BLOCK >>>`) only when editing user files (`.gitignore`, `AGENTS.md`).
+- **Non-Destructive Patching:** Use managed-block patching (`# >>> marionette >>> ... # <<< marionette <<<` / `<!-- MARIONETTE:START --> ... <!-- MARIONETTE:END -->`) only when editing user files (`.gitignore`, `AGENTS.md`).
 - **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; use `/clock` sim-time.
+- **Public-Repo Confidentiality:** `RoMarionette` is a public Apache-2.0 repo. Never commit private/internal workspace names, local host paths, proprietary assets, or external private repository identifiers in docs, code, tests, commits, or PRs.
 
-## 2. Exact Verification Commands
+## 2. Exact Verification Commands (Non-Selective — Run All Before Completion)
 - **Lint & Format:**
   - `uv run ruff check src tests`
   - `uv run ruff format --check src tests`
-- **Unit & Integration Tests:**
-  - `uv run pytest -q`
-- **Docker Parity (`dev` service):**
+- **Full Python Suites:**
+  - `uv run pytest -v`
+  - `uv run pytest -m integration -v`
+  - `uv run pytest tests/test_tui_pilot.py -v`
+- **All 3 Example Workspaces:**
+  - `uv run romarionette ready --path examples/warehouse_fleet_sample` & `refs sync`
+  - `uv run romarionette ready --path examples/warehouse_python_client_sample` & `refs sync`
+  - `uv run romarionette ready --path examples/warehouse_client_sample` & `refs sync`
+  - `uv run romarionette audit --path examples/warehouse_fleet_sample`
+  - `uv run romarionette coverage --path examples/warehouse_fleet_sample`
+  - `uv run romarionette doctor --profile sim --path examples/warehouse_fleet_sample`
+  - `uv run romarionette test --path examples/warehouse_fleet_sample --dry-run`
+- **All Docker Compose Profiles:**
   - `docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest -q`
+  - `docker compose -f .docker/docker-compose.yml run --rm e2e`
+  - `docker compose -f .docker/docker-compose.yml --profile client-ci run --rm client-ci`
+  - `docker compose -f .docker/docker-compose.yml --profile ros-python-client run --rm ros-python-client-e2e`
+  - `docker compose -f .docker/docker-compose.yml --profile ros run --rm ros-e2e`
+  - `docker compose -f <file> --profile tui config --quiet` (root + all 3 example compose files)
 
-## 3. TDD & Verification Gate
+## 3. Development Philosophy, TDD & Verification Gate
+- **Master Plan as Single Source of Truth:** Keep `docs/MASTER_PLAN.md` updated with honest status (`DONE`, `IN PROGRESS`, `PLANNED`).
+- **Finish What Was Planned:** Never implement helpers halfway and leave CLI/TUI/server/test wiring behind as "optional".
+- **No Selective Testing:** Never cherry-pick a subset of tests and call work verified. Test dirty/outdated states (e.g., refreshing stale `.gitignore`/`AGENTS.md`, `refs sync` on robot & client examples, pressing every button on every TUI tab).
+- **Inspect Real Side Effects on Disk:** Exit code `0` is never enough — inspect generated files (`.gitignore`, `AGENTS.md`, `.marionette/refs/INDEX.md`, `deps/`, `dist/`, artifacts) and `git status`.
 - Every new module or behavior gets a **failing unit test first**.
 - Mock subprocess and ROS/Gazebo calls so `RoMarionette`'s own test suite runs in seconds without Gazebo.
 - Never weaken, skip, or delete a test or safety guard to make CI pass.
 - **No Cheating Test Tiers:** Never label a direct-import unit test as `tier=2` or `tier=3`. Tier 2/3 tests MUST be 100% black-box via `marionette_sim` (zero direct robot node/controller imports or manual `.step()` loops inside the test body). Never present a mocked/offline test as live Gazebo/ROS 2 verification — explicitly disclose offline backends to the human.
-- Before claiming a pass, report the **exact command, exit code, and output summary**.
+- **Absolute Honesty on Failures:** Report every mistake, skipped path, or failure with exact **command, exit code, and root cause**, and plan/fix/re-verify from scratch.
 
 ## 4. Git, Branches & PRs
 - Never push or commit directly to `main`. Always branch from up-to-date `main`: `<type>/<scope>-<short-topic>` (e.g., `feat/phase0-bootstrap`, `fix/schema-priority`).

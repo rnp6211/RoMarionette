@@ -8,8 +8,10 @@ import hashlib
 import json
 import shlex
 import tarfile
+from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
+from xml.etree import ElementTree as ET
 
 from ruamel.yaml import YAML
 
@@ -58,13 +60,96 @@ def generate_udev_rules(robot: RobotConfig) -> str:
     return "\n".join(lines)
 
 
-def verify_model_sha256(model_path: Path, expected_sha256: str) -> bool:
-    """Compute the SHA-256 hex digest of ``model_path`` and compare case-insensitively."""
+def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    with model_path.open("rb") as handle:
+    with path.open("rb") as handle:
         while chunk := handle.read(_HASH_CHUNK_SIZE):
             digest.update(chunk)
-    return digest.hexdigest().lower() == expected_sha256.strip().lower()
+    return digest.hexdigest().lower()
+
+
+def verify_model_sha256(model_path: Path, expected_sha256: str) -> bool:
+    """Compute the SHA-256 hex digest of ``model_path`` and compare case-insensitively."""
+    return _sha256_file(model_path) == expected_sha256.strip().lower()
+
+
+def _resolve_calibration_file(
+    robot_id: str,
+    robot: RobotConfig,
+    workspace_root: Path | None,
+) -> Path | None:
+    if workspace_root is None:
+        return None
+    if robot.calibration:
+        cal_path = workspace_root / robot.calibration
+        if not cal_path.is_file():
+            raise FileNotFoundError(
+                f"Declared calibration file for robot {robot_id!r} not found: {cal_path}"
+            )
+        return cal_path
+    default_cal = workspace_root / "calibrations" / f"{robot_id}.yaml"
+    return default_cal if default_cal.is_file() else None
+
+
+def parse_package_xml_deps(package_xml: Path) -> set[str]:
+    """Extract runtime/exported dependency names from a ROS 2 ``package.xml``."""
+    root = ET.parse(package_xml).getroot()
+    deps: set[str] = set()
+    for tag in ("depend", "exec_depend", "build_export_depend", "run_depend"):
+        for elem in root.findall(tag):
+            text = (elem.text or "").strip()
+            if text:
+                deps.add(text)
+    return deps
+
+
+def resolve_transitive_packages(
+    workspace_root: Path,
+    root_packages: list[str],
+    *,
+    exclude_patterns: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """BFS-walk local ``src/`` ``package.xml`` dependencies, excluding sim and matched patterns."""
+    src_dir = workspace_root / "src"
+    if not src_dir.is_dir():
+        return sorted(
+            {
+                p
+                for p in root_packages
+                if not any(fnmatch.fnmatchcase(p, pat) for pat in exclude_patterns)
+            }
+        )
+
+    index: dict[str, Path] = {}
+    for pkg_xml in src_dir.rglob("package.xml"):
+        if not pkg_xml.is_file():
+            continue
+        rel_parts = pkg_xml.relative_to(src_dir).parts
+        if rel_parts and rel_parts[0] == "sim":
+            continue
+        try:
+            name_elem = ET.parse(pkg_xml).getroot().find("name")
+            pkg_name = (name_elem.text or "").strip() if name_elem is not None else ""
+        except ET.ParseError:
+            continue
+        if pkg_name:
+            index[pkg_name] = pkg_xml
+
+    visited: set[str] = set()
+    queue: deque[str] = deque(root_packages)
+    while queue:
+        pkg = queue.popleft()
+        if pkg in visited:
+            continue
+        if any(fnmatch.fnmatchcase(pkg, pat) for pat in exclude_patterns):
+            continue
+        if pkg not in index:
+            continue
+        visited.add(pkg)
+        for dep in parse_package_xml_deps(index[pkg]):
+            if dep in index and dep not in visited:
+                queue.append(dep)
+    return sorted(visited)
 
 
 def filter_robot_packages(robot: RobotConfig, all_packages: list[str]) -> list[str]:
@@ -78,22 +163,43 @@ def filter_robot_packages(robot: RobotConfig, all_packages: list[str]) -> list[s
     return sorted(filtered)
 
 
-def build_export_manifest(robot_id: str, config: MarionetteConfig) -> dict[str, object]:
+def build_export_manifest(
+    robot_id: str,
+    config: MarionetteConfig,
+    *,
+    workspace_root: Path | None = None,
+) -> dict[str, object]:
     """Build a JSON-serializable export manifest dictionary for ``robot_id``."""
     robot = config.robots[robot_id]
     all_packages = sorted(
         {pkg for subsystem in config.subsystems.values() for pkg in subsystem.packages}
     )
-    return {
+    seed_packages = filter_robot_packages(robot, all_packages)
+    packages = seed_packages
+    if workspace_root is not None and (workspace_root / "src").is_dir():
+        transitive = resolve_transitive_packages(
+            workspace_root,
+            seed_packages,
+            exclude_patterns=robot.exclude,
+        )
+        if transitive:
+            packages = transitive
+
+    manifest: dict[str, object] = {
         "robot_id": robot_id,
         "board": robot.board,
         "arch": robot.arch,
         "ros_base": robot.ros_base,
-        "packages": filter_robot_packages(robot, all_packages),
+        "packages": packages,
         "udev_rules": generate_udev_rules(robot),
         "gpu": robot.gpu,
         "agent_port": robot.agent_port,
     }
+    cal_path = _resolve_calibration_file(robot_id, robot, workspace_root)
+    if cal_path is not None:
+        manifest["calibration"] = f"calibrations/{robot_id}.yaml"
+        manifest["calibration_sha256"] = _sha256_file(cal_path)
+    return manifest
 
 
 def _render_systemd_unit(robot_id: str, config: MarionetteConfig, robot: RobotConfig) -> str:
@@ -127,7 +233,12 @@ def _render_systemd_unit(robot_id: str, config: MarionetteConfig, robot: RobotCo
     return "\n".join(lines) + "\n"
 
 
-def _write_deterministic_tar_gz(archive_path: Path, files: list[Path]) -> None:
+def _write_deterministic_tar_gz(
+    archive_path: Path,
+    files: list[Path],
+    *,
+    base_dir: Path | None = None,
+) -> None:
     """Write a reproducible gzip-compressed tar archive containing ``files``."""
 
     def _normalize_member(info: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -138,13 +249,21 @@ def _write_deterministic_tar_gz(archive_path: Path, files: list[Path]) -> None:
         info.mtime = 0
         return info
 
+    def _arcname(file_path: Path) -> str:
+        if base_dir is not None:
+            try:
+                return file_path.relative_to(base_dir).as_posix()
+            except ValueError:
+                pass
+        return file_path.name
+
     with (
         archive_path.open("wb") as raw_handle,
         gzip.GzipFile(fileobj=raw_handle, mode="wb", mtime=0) as gz_handle,
         tarfile.open(fileobj=gz_handle, mode="w") as tar,
     ):
-        for file_path in sorted(files, key=lambda path: path.name):
-            tar.add(file_path, arcname=file_path.name, filter=_normalize_member)
+        for file_path in sorted(files, key=_arcname):
+            tar.add(file_path, arcname=_arcname(file_path), filter=_normalize_member)
 
 
 def _resolve_ros_base_image(ros_base: str, ros_distro: str) -> str:
@@ -162,6 +281,8 @@ def _render_dockerfile_hw(
     config: MarionetteConfig,
     robot: RobotConfig,
     packages: list[str],
+    *,
+    calibration_rel: str | None = None,
 ) -> str:
     """Render a multi-stage hardware ``Dockerfile.hw`` derived from ``robot.ros_base``."""
     ros_distro = config.target.ros_distro
@@ -196,14 +317,20 @@ def _render_dockerfile_hw(
         "COPY --from=builder /opt/marionette/install /opt/marionette/install",
         "COPY marionette-manifest.json /opt/marionette/marionette-manifest.json",
         f"COPY 99-marionette-{robot_id}.rules /etc/udev/rules.d/99-marionette-{robot_id}.rules",
-        f"EXPOSE {robot.agent_port}",
-        (
-            'ENTRYPOINT ["/bin/bash", "-lc", '
-            f'"source /opt/ros/{ros_distro}/setup.bash && '
-            'source /opt/marionette/install/setup.bash && exec \\"$@\\"", "--"]'
-        ),
-        f'CMD ["romarionette", "agent", "--port", "{robot.agent_port}"]',
     ]
+    if calibration_rel:
+        lines.append(f"COPY {calibration_rel} /opt/marionette/{calibration_rel}")
+    lines.extend(
+        [
+            f"EXPOSE {robot.agent_port}",
+            (
+                'ENTRYPOINT ["/bin/bash", "-lc", '
+                f'"source /opt/ros/{ros_distro}/setup.bash && '
+                'source /opt/marionette/install/setup.bash && exec \\"$@\\"", "--"]'
+            ),
+            f'CMD ["romarionette", "agent", "--port", "{robot.agent_port}"]',
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -282,18 +409,23 @@ def write_export_bundle(
     output_dir: Path,
     *,
     fmt: Literal["bundle", "docker"] = "bundle",
+    workspace_root: Path | None = None,
 ) -> dict[str, Path]:
     """Export hardware deployment artifacts for ``robot_id`` into ``output_dir / robot_id``."""
+    import shutil
+
     if robot_id not in config.robots:
         raise KeyError(robot_id)
     if fmt not in ("bundle", "docker"):
         raise ValueError(f"Unsupported export format {fmt!r}: expected 'bundle' or 'docker'.")
 
     robot = config.robots[robot_id]
+    manifest = build_export_manifest(robot_id, config, workspace_root=workspace_root)
+    cal_src = _resolve_calibration_file(robot_id, robot, workspace_root)
+
     bundle_dir = output_dir / robot_id
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest = build_export_manifest(robot_id, config)
     manifest_path = bundle_dir / "marionette-manifest.json"
     _write_lf_text(manifest_path, json.dumps(manifest, indent=2) + "\n")
 
@@ -305,11 +437,22 @@ def write_export_bundle(
         "manifest": manifest_path,
         "udev_rules": rules_path,
     }
+    archive_files: list[Path] = [manifest_path, rules_path]
+    calibration_rel: str | None = None
+    if cal_src is not None:
+        calibration_rel = f"calibrations/{robot_id}.yaml"
+        cal_dest = bundle_dir / calibration_rel
+        cal_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cal_src, cal_dest)
+        artifacts["calibration"] = cal_dest
+        archive_files.append(cal_dest)
+
     if fmt == "bundle":
         service_path = bundle_dir / f"romarionette-{robot_id}.service"
         _write_lf_text(service_path, _render_systemd_unit(robot_id, config, robot))
+        archive_files.append(service_path)
         archive_path = bundle_dir / f"{robot_id}.tar.gz"
-        _write_deterministic_tar_gz(archive_path, [manifest_path, rules_path, service_path])
+        _write_deterministic_tar_gz(archive_path, archive_files, base_dir=bundle_dir)
         artifacts["service"] = service_path
         artifacts["archive"] = archive_path
     else:
@@ -317,7 +460,13 @@ def write_export_bundle(
         dockerfile_path = bundle_dir / "Dockerfile.hw"
         _write_lf_text(
             dockerfile_path,
-            _render_dockerfile_hw(robot_id, config, robot, packages),
+            _render_dockerfile_hw(
+                robot_id,
+                config,
+                robot,
+                packages,
+                calibration_rel=calibration_rel,
+            ),
         )
         compose_path = bundle_dir / "docker-compose.hw.yml"
         _write_yaml(compose_path, _build_compose_payload(robot_id, config, robot))
@@ -327,7 +476,13 @@ def write_export_bundle(
     return artifacts
 
 
-def build_deploy_plan(robot_id: str, host: str, config: MarionetteConfig) -> list[str]:
+def build_deploy_plan(
+    robot_id: str,
+    host: str,
+    config: MarionetteConfig,
+    *,
+    workspace_root: Path | None = None,
+) -> list[str]:
     """Build deterministic atomic SSH symlink-swap deploy and remote doctor verification steps."""
     if robot_id not in config.robots:
         raise KeyError(robot_id)
@@ -335,7 +490,7 @@ def build_deploy_plan(robot_id: str, host: str, config: MarionetteConfig) -> lis
     if not target_host:
         raise ValueError("Deploy target host must be a non-empty string.")
 
-    manifest = build_export_manifest(robot_id, config)
+    manifest = build_export_manifest(robot_id, config, workspace_root=workspace_root)
     canonical_manifest = json.dumps(
         manifest,
         sort_keys=True,
@@ -365,6 +520,8 @@ __all__ = [
     "build_export_manifest",
     "filter_robot_packages",
     "generate_udev_rules",
+    "parse_package_xml_deps",
+    "resolve_transitive_packages",
     "verify_model_sha256",
     "write_export_bundle",
 ]

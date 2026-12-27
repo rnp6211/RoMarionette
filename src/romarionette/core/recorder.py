@@ -68,6 +68,44 @@ class RollingRingBuffer:
                 handle.write(json.dumps(record) + "\n")
         return target
 
+    def flush_mcap(self, path: Path, *, strict: bool = False) -> Path:
+        """Write buffered events as native MCAP if ``mcap`` is installed, else JSONL fallback."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            from mcap.writer import Writer
+        except ImportError as exc:
+            if strict:
+                raise RuntimeError(
+                    "Optional dependency 'mcap' is not installed. "
+                    "Install with: pip install 'romarionette[mcap]'"
+                ) from exc
+            return self.flush_jsonl(target.with_suffix(".jsonl"))
+
+        with target.open("wb") as handle:
+            writer = Writer(handle)
+            writer.start()
+            channels: dict[str, int] = {}
+            for event in self._events:
+                ch_id = channels.get(event.topic)
+                if ch_id is None:
+                    ch_id = writer.register_channel(
+                        topic=event.topic,
+                        message_encoding="json",
+                        schema_id=0,
+                    )
+                    channels[event.topic] = ch_id
+                ts_ns = max(0, int(event.sim_time * 1e9))
+                data = json.dumps(event.payload, separators=(",", ":")).encode("utf-8")
+                writer.add_message(
+                    channel_id=ch_id,
+                    log_time=ts_ns,
+                    data=data,
+                    publish_time=ts_ns,
+                )
+            writer.finish()
+        return target
+
 
 def load_recorded_events(path: Path) -> list[RecordedEvent]:
     """Load recorded events from a JSONL file written by ``RollingRingBuffer.flush_jsonl``."""
@@ -104,10 +142,40 @@ def build_bag_play_command(
     return cmd
 
 
+def load_mcap_events(path: Path) -> list[RecordedEvent]:
+    """Load events from a native MCAP file (magic ``\\x89MCAP0\\r\\n``) or JSONL fallback."""
+    source = Path(path)
+    with source.open("rb") as handle:
+        magic = handle.read(8)
+    if magic != b"\x89MCAP0\r\n":
+        return load_recorded_events(source)
+    try:
+        from mcap.reader import make_reader
+    except ImportError as exc:
+        raise RuntimeError(
+            "Optional dependency 'mcap' is required to read binary MCAP files. "
+            "Install with: pip install 'romarionette[mcap]'"
+        ) from exc
+    events: list[RecordedEvent] = []
+    with source.open("rb") as handle:
+        reader = make_reader(handle)
+        for _schema, channel, message in reader.iter_messages():
+            payload = json.loads(message.data.decode("utf-8"))
+            events.append(
+                RecordedEvent(
+                    sim_time=float(message.log_time) / 1e9,
+                    topic=str(channel.topic),
+                    payload=dict(payload) if isinstance(payload, dict) else {"value": payload},
+                )
+            )
+    return events
+
+
 __all__ = [
     "MARKER_TOPIC",
     "RecordedEvent",
     "RollingRingBuffer",
     "build_bag_play_command",
+    "load_mcap_events",
     "load_recorded_events",
 ]

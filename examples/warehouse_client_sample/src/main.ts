@@ -10,15 +10,22 @@ import {
 const OPERATOR_ID = "pwa_operator";
 const HEARTBEAT_MS = 100;
 
-const client = new MarionetteClient({
-  baseUrl: window.location.origin,
+let currentBaseUrl = window.location.origin;
+let client = new MarionetteClient({
+  baseUrl: currentBaseUrl,
   operatorId: OPERATOR_ID,
 });
 
 let ws: WebSocket | null = null;
 let hbTimer: ReturnType<typeof setInterval> | null = null;
+let previewTimer: ReturnType<typeof setInterval> | null = null;
+let previewEnabled = false;
 let pingSentAt = 0;
 const trail: Array<[number, number]> = [];
+
+const endpointSelect = document.getElementById("endpoint-select") as HTMLSelectElement | null;
+const previewBtn = document.getElementById("btn-toggle-preview");
+const previewImg = document.getElementById("vision-preview") as HTMLImageElement | null;
 
 const preflightEl = document.getElementById("preflight-output");
 const hashEl = document.getElementById("hash-status");
@@ -36,13 +43,40 @@ interface WsMessage {
 }
 
 async function loadPreflight(): Promise<void> {
-  const res = await fetch("/preflight");
+  const res = await fetch(`${currentBaseUrl}/preflight`);
   const data = (await res.json()) as { config_sha256?: string };
   if (preflightEl) preflightEl.textContent = JSON.stringify(data, null, 2);
   if (hashEl) {
     const match = data.config_sha256 === MARIONETTE_CONFIG_SHA256;
     hashEl.textContent = `${MARIONETTE_PROJECT} SHA-256: ${match ? "MATCH" : "MISMATCH"}`;
   }
+}
+
+function refreshVisionPreview(): void {
+  if (!previewEnabled || !previewImg || document.hidden) return;
+  previewImg.src = `${currentBaseUrl}/vision/preview.svg?t=${Date.now()}`;
+}
+
+function switchEndpoint(nextUrl: string): void {
+  if (hbTimer !== null) {
+    clearInterval(hbTimer);
+    hbTimer = null;
+  }
+  zeroVelocity();
+  if (ws) {
+    ws.close();
+    ws = null;
+  }
+  trail.length = 0;
+  currentBaseUrl = nextUrl === "origin" ? window.location.origin : nextUrl;
+  client = new MarionetteClient({
+    baseUrl: currentBaseUrl,
+    operatorId: OPERATOR_ID,
+  });
+  if (canvas) drawFieldMap(ctx, canvas.width, canvas.height, null, trail);
+  void loadPreflight();
+  refreshVisionPreview();
+  connectWs();
 }
 
 function sendWs(type: string, extra: Record<string, unknown> = {}): void {
@@ -107,6 +141,26 @@ document.getElementById("btn-reset")?.addEventListener("click", () => sendWs("re
 window.addEventListener("blur", zeroVelocity);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) zeroVelocity();
+});
+
+endpointSelect?.addEventListener("change", () => {
+  switchEndpoint(endpointSelect.value);
+});
+
+previewBtn?.addEventListener("click", () => {
+  previewEnabled = !previewEnabled;
+  if (previewBtn) {
+    previewBtn.textContent = previewEnabled ? "Disable Vision Preview" : "Enable Vision Preview";
+  }
+  if (previewImg) previewImg.style.display = previewEnabled ? "block" : "none";
+  if (previewTimer !== null) {
+    clearInterval(previewTimer);
+    previewTimer = null;
+  }
+  if (previewEnabled) {
+    refreshVisionPreview();
+    previewTimer = setInterval(refreshVisionPreview, 1000);
+  }
 });
 
 if (canvas) drawFieldMap(ctx, canvas.width, canvas.height, null, trail);

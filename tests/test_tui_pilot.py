@@ -195,3 +195,126 @@ def test_pilot_client_cockpit_focus_and_tab_cycling(tmp_path: Path) -> None:
             assert app.focused.id == "c-skill-preview-scroll"
 
     asyncio.run(_run())
+
+
+def test_pilot_profiler_auto_refresh_preserves_badge_and_pauses_off_tab(tmp_path: Path) -> None:
+    from textual.widgets import Button
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("3")
+            await pilot.pause(0.2)
+            btn = app.query_one("#btn-prof-auto", Button)
+            assert "[g]" in btn.label.plain
+            assert app._auto_timer is None
+
+            await pilot.press("g")
+            await pilot.pause(0.1)
+            assert btn.label.plain == "[g] Auto: ON"
+            assert app._auto_enabled is True
+            assert app._auto_timer is not None
+
+            # Auto-pauses when leaving Profiler tab
+            await pilot.press("1")
+            await pilot.pause(0.1)
+            assert app._auto_timer is None
+
+            # Resumes when returning to Profiler tab
+            await pilot.press("3")
+            await pilot.pause(0.1)
+            assert app._auto_timer is not None
+
+            # Turns cleanly off
+            await pilot.press("g")
+            await pilot.pause(0.1)
+            assert btn.label.plain == "[g] Auto: OFF"
+            assert app._auto_enabled is False
+            assert app._auto_timer is None
+
+    asyncio.run(_run())
+
+
+def test_pilot_dev_refs_buttons_and_audit_jump_to_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from romarionette.tui.tabs import dev_refs as dev_refs_mod
+    from romarionette.tui.tabs.control import ActionResult
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    bad_file = tmp_path / "src" / "demo_pkg" / "node.py"
+    bad_file.parent.mkdir(parents=True)
+    bad_file.write_text("import time\n\ntime.sleep(0.1)\n", encoding="utf-8")
+
+    launched: list[str] = []
+
+    def fake_open(root: Path, location: str, **_kwargs: object) -> ActionResult:
+        launched.append(location)
+        return ActionResult(
+            ok=True,
+            cli_command=f"code --goto {location}",
+            title="Open Violation",
+            output=f"Launched: code --goto {location}",
+        )
+
+    monkeypatch.setattr(dev_refs_mod, "open_audit_location", fake_open)
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("5")
+            await pilot.pause(0.5)
+            tbl = app.query_one("#dev-audit-table", DataTable)
+            assert tbl.row_count >= 1
+            tbl.focus()
+            await pilot.press("o")
+            await pilot.pause(0.1)
+            assert launched
+            activity = str(app.query_one("#dev-activity", Static).render())
+            assert "Launched:" in activity
+            mirror = str(app.query_one("#cli-mirror-bar", Static).render())
+            assert "code --goto" in mirror
+
+            # Refs Sync writes feedback directly on Dev & Refs tab (not hidden on Tab 1)
+            await pilot.press("f")
+            await pilot.pause(0.5)
+            dev_preview = str(app.query_one("#dev-preview", Static).render())
+            assert "INDEX" in dev_preview or "Synced refs" in dev_preview or "Refs" in dev_preview
+
+    asyncio.run(_run())
+
+
+def test_pilot_all_robot_and_client_control_buttons_show_feedback(tmp_path: Path) -> None:
+    robot_ws = tmp_path / "robot"
+    client_ws = tmp_path / "client"
+    init_workspace(robot_ws, role="robot", target_profile="humble-fortress")
+    init_workspace(client_ws, role="client", target_profile="humble-fortress")
+
+    async def _run_robot() -> None:
+        app = build_tui_app(robot_ws, role="robot")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.3)
+            for key in ("d", "s", "a", "c", "t"):
+                await pilot.press(key)
+                await pilot.pause(0.35)
+                status = str(app.query_one("#worker-status", Static).render())
+                assert status.strip() != ""
+
+    async def _run_client() -> None:
+        app = build_tui_app(client_ws, role="client")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.2)
+            for key in ("d", "p"):
+                await pilot.press(key)
+                await pilot.pause(0.35)
+                status = str(app.query_one("#worker-status", Static).render())
+                assert status.strip() != ""
+            await pilot.press("2")
+            await pilot.pause(0.2)
+            ep_activity = str(app.query_one("#c-endpoints-activity", Static).render())
+            assert ep_activity.strip() != ""
+
+    asyncio.run(_run_robot())
+    asyncio.run(_run_client())

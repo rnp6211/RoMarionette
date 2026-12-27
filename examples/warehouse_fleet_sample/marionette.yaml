@@ -103,6 +103,13 @@ audit:
   forbid_wall_timers: true
   require_gated_debug_pubs: true
 
+refs:
+  sources:
+    - name: ros2_common_interfaces
+      repo_url: "https://github.com/ros2/common_interfaces.git"
+      ref: humble
+      sparse_paths: ["geometry_msgs/msg", "nav_msgs/msg", "std_msgs/msg"]
+
 robots:
   rover_alpha:
     board: jetson-orin-nano

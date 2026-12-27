@@ -146,16 +146,36 @@ def _default_subprocess_runner(
     *,
     cwd: Path,
     env: Mapping[str, str] | None = None,
+    stream_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Execute ``cmd`` in ``cwd`` without raising on non-zero exit codes."""
-    return subprocess.run(
+    if not stream_output:
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=dict(env) if env is not None else None,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    proc = subprocess.Popen(
         cmd,
         cwd=cwd,
         env=dict(env) if env is not None else None,
-        check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
+        bufsize=1,
     )
+    captured_lines: list[str] = []
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            captured_lines.append(line)
+    returncode = proc.wait()
+    return subprocess.CompletedProcess(cmd, returncode, stdout="".join(captured_lines), stderr="")
 
 
 def _coerce_output(value: str | bytes | None) -> str:
@@ -245,6 +265,14 @@ def execute_test_suite(
     *,
     domain_id: int,
     runner: SubprocessRunner | None = None,
+    manifest_path: Path | None = None,
+    backend: str | None = None,
+    progress: str = "auto",
+    tier: int | str | None = None,
+    stage: str | None = None,
+    artifact_dir: Path | None = None,
+    profile: str | None = None,
+    stream_output: bool | None = None,
 ) -> SuiteExecutionResult:
     """Execute a configured test suite in ``workspace_root`` with ``ROS_DOMAIN_ID`` set."""
     if not name or not name.strip():
@@ -256,8 +284,35 @@ def execute_test_suite(
     env = dict(os.environ)
     env["ROS_DOMAIN_ID"] = str(domain_id)
 
-    exec_runner = _default_subprocess_runner if runner is None else runner
-    proc = exec_runner(command, cwd=workspace_root, env=env)
+    if suite.runner == "pytest":
+        if env.get("ROS_DISTRO") or backend == "ros2":
+            env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+            if "romarionette.pytest_plugin.plugin" not in command:
+                command.extend(["-p", "romarionette.pytest_plugin.plugin"])
+            if "addopts=" not in command:
+                command.extend(["-o", "addopts="])
+        if manifest_path is not None:
+            command.append(f"--marionette-manifest={manifest_path.resolve()}")
+        if backend is not None:
+            command.append(f"--marionette-backend={backend}")
+        if progress and progress != "auto":
+            command.append(f"--marionette-progress={progress}")
+        if tier is not None:
+            command.append(f"--marionette-tier={tier}")
+        if stage is not None:
+            command.append(f"--marionette-stage={stage}")
+        if artifact_dir is not None:
+            command.append(f"--marionette-artifact-dir={artifact_dir.resolve()}")
+        if profile is not None:
+            command.append(f"--marionette-profile={profile}")
+
+    should_stream = (progress == "on") if stream_output is None else stream_output
+    if runner is None:
+        proc = _default_subprocess_runner(
+            command, cwd=workspace_root, env=env, stream_output=should_stream
+        )
+    else:
+        proc = runner(command, cwd=workspace_root, env=env)
     return SuiteExecutionResult(
         name=name,
         returncode=int(proc.returncode),
