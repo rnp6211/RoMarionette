@@ -296,3 +296,72 @@ def test_freshness_reports_missing_skill_files(tmp_path: Path) -> None:
     fresh, issues = check_agent_skills_freshness(tmp_path)
     assert fresh is False
     assert any(issue.startswith("Missing:") for issue in issues)
+
+
+def test_sync_updates_gitignore_for_managed_user_mirrors_only(tmp_path: Path) -> None:
+    sync_agent_skills(tmp_path)
+    gi_text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    for entry in (
+        ".marionette/skills_manifest.json",
+        ".agents/skills/marionette-*/",
+        ".claude/skills/marionette-*/",
+    ):
+        assert entry in gi_text
+    assert ".claude/skills/my-skill/" not in gi_text
+
+    _write_user_skill(tmp_path, "my-skill")
+    sync_agent_skills(tmp_path)
+    gi_text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert ".claude/skills/my-skill/" in gi_text
+    assert check_agent_skills_freshness(tmp_path) == (True, [])
+
+    # A hand-edited .gitignore managed block is detected and repaired by sync.
+    tampered = gi_text.replace(".claude/skills/my-skill/\n", "")
+    (tmp_path / ".gitignore").write_text(tampered, encoding="utf-8")
+    fresh, issues = check_agent_skills_freshness(tmp_path)
+    assert fresh is False
+    assert any(".gitignore" in issue for issue in issues)
+    sync_agent_skills(tmp_path)
+    assert ".claude/skills/my-skill/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert check_agent_skills_freshness(tmp_path) == (True, [])
+
+    # Removing the user skill removes its exact mirror line.
+    user_dir = tmp_path / ".agents" / "skills" / "my-skill"
+    (user_dir / "SKILL.md").unlink()
+    user_dir.rmdir()
+    sync_agent_skills(tmp_path)
+    assert ".claude/skills/my-skill/" not in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_conflicting_claude_skill_is_not_gitignored(tmp_path: Path) -> None:
+    _write_user_skill(tmp_path, "foo")
+    conflicting = tmp_path / ".claude" / "skills" / "foo" / "SKILL.md"
+    conflicting.parent.mkdir(parents=True)
+    conflicting.write_text("# hand-written\n", encoding="utf-8")
+
+    report = sync_agent_skills(tmp_path)
+
+    assert conflicting in report.conflicts
+    gi_text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert ".claude/skills/foo/" not in gi_text
+
+
+def test_sync_ignores_unsafe_manifest_entries(tmp_path: Path) -> None:
+    victim = tmp_path / "victim" / "SKILL.md"
+    victim.parent.mkdir(parents=True)
+    victim.write_text("keep me\n", encoding="utf-8")
+    manifest_path = tmp_path / ".marionette" / "skills_manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        json.dumps({"version": 1, "claude_skills": ["../../victim", "../outside", "ok-slug"]}),
+        encoding="utf-8",
+    )
+
+    sync_agent_skills(tmp_path)
+
+    assert victim.read_text(encoding="utf-8") == "keep me\n"
+    fresh, issues = check_agent_skills_freshness(tmp_path)
+    assert fresh is True, issues
+    saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert "../../victim" not in saved["claude_skills"]
+    assert "../outside" not in saved["claude_skills"]

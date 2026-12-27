@@ -95,9 +95,13 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     user_skill = tmp_path / ".agents" / "skills" / "my-skill" / "SKILL.md"
     user_skill.parent.mkdir(parents=True)
     user_skill.write_text(
-        "---\nname: my-skill\ndescription: Use when building my robot\n---\n\n# My Skill\n",
+        "---\nname: my-skill\ndescription: Use when building my robot | with pipes\n---\n\n"
+        "# My Skill\n",
         encoding="utf-8",
     )
+    sync_agent_skills(tmp_path)
+    # Reset .gitignore so this test exercises patch_gitignore preserving user lines.
+    gitignore.write_text("# Custom ignores\nmy_secret.key\n", encoding="utf-8")
 
     gi_path = patch_gitignore(tmp_path)
     ag_path = patch_agents_md(tmp_path, "jazzy-harmonic")
@@ -131,7 +135,7 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     for skill in list_bundled_skills():
         assert f"| `{skill.slug}` | {skill.description} |" in ag_text
         assert f"`.agents/skills/{skill.slug}/SKILL.md`" in ag_text
-    assert "| `my-skill` | Use when building my robot |" in ag_text
+    assert "| `my-skill` | Use when building my robot \\| with pipes |" in ag_text
     assert "`.agents/skills/my-skill/SKILL.md`" in ag_text
 
     # Re-patching is strictly idempotent.

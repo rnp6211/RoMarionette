@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,11 @@ MANAGED_PREFIX = "marionette-"
 AGENTS_SKILLS_REL: Path = Path(".agents") / "skills"
 CLAUDE_SKILLS_REL: Path = Path(".claude") / "skills"
 MANIFEST_REL: Path = Path(".marionette") / "skills_manifest.json"
+_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _is_safe_slug(slug: str) -> bool:
+    return ".." not in slug and _SAFE_SLUG_RE.match(slug) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +151,12 @@ def _read_manifest(workspace_root: Path) -> list[str]:
         entries = []
     if not isinstance(entries, list):
         return []
-    return sorted({str(entry) for entry in entries if isinstance(entry, str)})
+    return sorted({entry for entry in entries if isinstance(entry, str) and _is_safe_slug(entry)})
+
+
+def manifest_claude_slugs(workspace_root: Path) -> list[str]:
+    """Return safe mirror slugs recorded in ``.marionette/skills_manifest.json``."""
+    return _read_manifest(workspace_root)
 
 
 def _write_if_changed(path: Path, content: bytes) -> bool:
@@ -227,6 +238,10 @@ def sync_agent_skills(workspace_root: Path) -> SkillSyncReport:
     manifest_path = workspace_root / MANIFEST_REL
     payload = json.dumps({"version": 1, "claude_skills": sorted(new_manifest)}, indent=2) + "\n"
     _write_if_changed(manifest_path, payload.encode("utf-8"))
+
+    from romarionette.core.workspace import patch_gitignore
+
+    patch_gitignore(workspace_root)
     return report
 
 
@@ -277,6 +292,14 @@ def check_agent_skills_freshness(workspace_root: Path) -> tuple[bool, list[str]]
             if target.exists() or target.is_symlink():
                 issues.append(f"Stale: {target} (prunable manifest entry)")
 
+    from romarionette.core.workspace import expected_gitignore_text
+
+    gitignore_path = workspace_root / ".gitignore"
+    if not gitignore_path.is_file():
+        issues.append(f"Missing: {gitignore_path}")
+    elif gitignore_path.read_text(encoding="utf-8") != expected_gitignore_text(workspace_root):
+        issues.append(f"Stale: {gitignore_path}")
+
     return (not issues, issues)
 
 
@@ -308,6 +331,7 @@ __all__ = [
     "format_skill_sync_report",
     "list_bundled_skills",
     "list_user_skills",
+    "manifest_claude_slugs",
     "parse_skill_frontmatter",
     "resolve_skills",
     "sync_agent_skills",

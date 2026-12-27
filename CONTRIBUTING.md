@@ -78,8 +78,9 @@ Work progresses strictly through Phases `0`–`7`. Before advancing to the next 
 - Before opening a PR, run `uv run romarionette skills check --path <workspace>` (or `skills sync` to repair drift).
   Add `--path` for each example workspace as well; `doctor` reports the same freshness under
   `skills_agent_freshness`.
-- Never commit generated `.agents/skills/marionette-*/`, `.claude/skills/`, or `.marionette/skills_manifest.json`;
-  commit your own `.agents/skills/<your-skill>/SKILL.md` instead.
+- Never commit generated `.agents/skills/marionette-*/`, generated `.claude/skills/` mirrors, or
+  `.marionette/skills_manifest.json`; commit your own `.agents/skills/<your-skill>/SKILL.md` instead
+  (hand-written `.claude/skills/` skills remain yours).
 
 ## Merge Policy
 

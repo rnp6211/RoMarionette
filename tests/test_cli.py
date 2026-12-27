@@ -562,3 +562,30 @@ def test_cli_skills_list_sync_and_check(tmp_path: Path) -> None:
     assert "Stale:" in drift.output
     assert runner.invoke(app, ["skills", "sync", "--path", str(ws)]).exit_code == 0
     assert runner.invoke(app, ["skills", "check", "--path", str(ws)]).exit_code == 0
+
+
+def test_cli_skills_sync_exits_one_on_conflict(tmp_path: Path) -> None:
+    ws = tmp_path / "conflict_ws"
+    init_workspace(ws, role="robot", target_profile="humble-fortress")
+    user_skill = ws / ".agents" / "skills" / "clash" / "SKILL.md"
+    user_skill.parent.mkdir(parents=True)
+    user_skill.write_text("---\nname: clash\ndescription: hi\n---\n\n# Clash\n", encoding="utf-8")
+    conflicting = ws / ".claude" / "skills" / "clash" / "SKILL.md"
+    conflicting.parent.mkdir(parents=True)
+    conflicting.write_text("# hand-written\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["skills", "sync", "--path", str(ws)])
+    assert result.exit_code == 1
+    assert "Conflict:" in result.output
+    assert conflicting.read_text(encoding="utf-8") == "# hand-written\n"
+
+    conflicting.parent.joinpath("SKILL.md").unlink()
+    conflicting.parent.rmdir()
+    assert runner.invoke(app, ["skills", "sync", "--path", str(ws)]).exit_code == 0
+
+
+def test_cli_console_safe_encoding_replaces_unencodable_chars() -> None:
+    safe = cli_main._encode_console_safe("✓ café —", "cp1252")
+    assert safe.encode("cp1252")
+    assert "?" in safe
+    assert cli_main._encode_console_safe("✓ café", "utf-8") == "✓ café"

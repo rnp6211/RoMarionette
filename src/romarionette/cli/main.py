@@ -72,6 +72,19 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+def _encode_console_safe(text: str, encoding: str | None = None) -> str:
+    """Replace characters unencodable on the active console stream instead of crashing."""
+    chosen = encoding or getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        return text.encode(chosen, errors="replace").decode(chosen, errors="replace")
+    except LookupError:
+        return text
+
+
+def _echo_console_safe(text: str) -> None:
+    typer.echo(_encode_console_safe(text))
+
+
 def _print_checks(checks: list[DoctorCheck]) -> None:
     """Render doctor checks and exit non-zero if any check failed."""
     for check in checks:
@@ -216,14 +229,8 @@ def skills_list(
     ] = _DEFAULT_WORKSPACE,
 ) -> None:
     """List resolved skills with agent sync status and description."""
-    stream_encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-    try:
-        "✓".encode(stream_encoding)
-        "✗".encode(stream_encoding)
-    except (UnicodeEncodeError, LookupError):
-        present_mark, missing_mark = ("yes", "no")
-    else:
-        present_mark, missing_mark = ("✓", "✗")
+    present_mark = "✓" if _encode_console_safe("✓") == "✓" else "yes"
+    missing_mark = "✗" if _encode_console_safe("✗") == "✗" else "no"
     rows: list[tuple[str, str, str, str, str]] = []
     for slug, skill in resolve_skills(path).items():
         agents_ok = (path / ".agents" / "skills" / slug / "SKILL.md").is_file()
@@ -242,9 +249,13 @@ def skills_list(
         max(len(headers[idx]), *(len(row[idx]) for row in rows)) if rows else len(headers[idx])
         for idx in range(len(headers))
     ]
-    typer.echo("  ".join(headers[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip())
+    _echo_console_safe(
+        "  ".join(headers[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+    )
     for row in rows:
-        typer.echo("  ".join(row[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip())
+        _echo_console_safe(
+            "  ".join(row[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+        )
 
 
 @skills_app.command("sync")
@@ -259,7 +270,9 @@ def skills_sync(
     except (OSError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(format_skill_sync_report(report))
+    _echo_console_safe(format_skill_sync_report(report))
+    if report.conflicts:
+        raise typer.Exit(code=1)
 
 
 @skills_app.command("check")
@@ -274,7 +287,7 @@ def skills_check(
         typer.echo("Skills are up to date.")
         return
     for issue in issues:
-        typer.echo(issue)
+        _echo_console_safe(issue)
     raise typer.Exit(code=1)
 
 

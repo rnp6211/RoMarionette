@@ -7,11 +7,7 @@ from pathlib import Path
 
 from romarionette.core.audit import audit_workspace
 from romarionette.core.refs import INDEX_FILENAME, sync_refs
-from romarionette.core.skills import (
-    format_skill_sync_report,
-    resolve_skills,
-    sync_agent_skills,
-)
+from romarionette.core.skills import resolve_skills
 from romarionette.tui.tabs._shared import load_optional_config
 from romarionette.tui.tabs.control import ActionResult
 
@@ -80,26 +76,6 @@ def list_skill_items(workspace_root: Path) -> list[SkillItem]:
             )
         )
     return items
-
-
-def run_skills_sync_action(workspace_root: Path) -> ActionResult:
-    """Sync cross-agent skills through ``core/skills.py``."""
-    cli_cmd = "romarionette skills sync"
-    try:
-        report = sync_agent_skills(workspace_root)
-    except Exception as exc:  # noqa: BLE001
-        return ActionResult(
-            ok=False,
-            cli_command=cli_cmd,
-            title="Sync Skills",
-            output=f"Error: {exc}",
-        )
-    return ActionResult(
-        ok=not report.conflicts,
-        cli_command=cli_cmd,
-        title="Sync Skills",
-        output=format_skill_sync_report(report),
-    )
 
 
 def run_refs_sync_action(workspace_root: Path) -> ActionResult:

@@ -18,9 +18,10 @@ from romarionette.core.codegen import (
 from romarionette.core.refs import get_target_profile, sync_refs
 from romarionette.core.schema import load_client_config, load_workspace_config
 from romarionette.core.skills import (
+    MANAGED_PREFIX,
     check_agent_skills_freshness,
     list_bundled_skills,
-    list_user_skills,
+    manifest_claude_slugs,
     resolve_skills,
     sync_agent_skills,
 )
@@ -104,16 +105,29 @@ def _patch_file(path: Path, start_marker: str, end_marker: str, block_body: str)
     return path
 
 
-def patch_gitignore(workspace_root: Path) -> Path:
-    """Write or update the Marionette managed block in ``.gitignore``."""
+def expected_gitignore_text(workspace_root: Path) -> str:
+    """Return the ``.gitignore`` content a sync would produce for ``workspace_root``."""
     entries = list(_GITIGNORE_ENTRIES)
-    for skill in list_user_skills(workspace_root):
-        mirror_entry = f".claude/skills/{skill.slug}/"
+    for slug in manifest_claude_slugs(workspace_root):
+        if slug.startswith(MANAGED_PREFIX):
+            continue
+        mirror_entry = f".claude/skills/{slug}/"
         if mirror_entry not in entries:
             entries.append(mirror_entry)
-    return _patch_file(
-        workspace_root / ".gitignore", GITIGNORE_START, GITIGNORE_END, "\n".join(entries)
-    )
+    path = workspace_root / ".gitignore"
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return patch_managed_block(existing, GITIGNORE_START, GITIGNORE_END, "\n".join(entries))
+
+
+def patch_gitignore(workspace_root: Path) -> Path:
+    """Write or update the Marionette managed block in ``.gitignore``."""
+    path = workspace_root / ".gitignore"
+    existing = path.read_text(encoding="utf-8") if path.is_file() else None
+    updated = expected_gitignore_text(workspace_root)
+    if updated != existing:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(updated, encoding="utf-8")
+    return path
 
 
 def patch_agents_md(workspace_root: Path, profile: str) -> Path:
@@ -130,7 +144,8 @@ def patch_agents_md(workspace_root: Path, profile: str) -> Path:
         "| --- | --- | --- |",
     ]
     for slug, skill in resolve_skills(workspace_root).items():
-        lines.append(f"| `{slug}` | {skill.description} | `.agents/skills/{slug}/SKILL.md` |")
+        description = skill.description.replace("|", "\\|")
+        lines.append(f"| `{slug}` | {description} | `.agents/skills/{slug}/SKILL.md` |")
     return _patch_file(
         workspace_root / "AGENTS.md",
         AGENTS_START,
@@ -597,6 +612,7 @@ __all__ = [
     "DoctorCheck",
     "detect_ros_packages",
     "detect_workspace_role",
+    "expected_gitignore_text",
     "init_workspace",
     "patch_agents_md",
     "patch_claude_md",

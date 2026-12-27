@@ -248,7 +248,9 @@ def test_dev_refs_snapshot_loads_index_skills_and_audit(tmp_path: Path) -> None:
     assert skills_by_slug["marionette-testing"].agents_present is False
     assert skills_by_slug["marionette-testing"].claude_present is False
 
-    dev_refs.run_skills_sync_action(tmp_path)
+    from romarionette.core.skills import sync_agent_skills
+
+    sync_agent_skills(tmp_path)
     refreshed = {
         skill.slug: skill
         for skill in dev_refs.load_dev_refs_snapshot(tmp_path, include_audit=False).skills
