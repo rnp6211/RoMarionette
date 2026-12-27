@@ -68,6 +68,20 @@ Work progresses strictly through Phases `0`–`7`. Before advancing to the next 
 2. `ruff check`, `ruff format --check`, and `pytest` pass cleanly with no skipped phase-critical assertions.
 3. Core domain logic remains isolated in `core/` without unapproved runtime dependencies.
 
+## Cross-Agent Skills
+
+- Bundled skills live in `src/romarionette/assets/skills_core/marionette-<topic>/SKILL.md` with YAML frontmatter
+  whose `name` matches the folder and whose `description` says when to use it.
+- `romarionette ready`, `romarionette sync`, and `romarionette skills sync` write all bundled `marionette-*`
+  folders to `.agents/skills/` and mirror them (plus workspace-owned `.agents/skills/<slug>/` folders) to
+  `.claude/skills/`, tracked by `.marionette/skills_manifest.json`.
+- Before opening a PR, run `uv run romarionette skills check --path <workspace>` (or `skills sync` to repair drift).
+  Add `--path` for each example workspace as well; `doctor` reports the same freshness under
+  `skills_agent_freshness`.
+- Never commit generated `.agents/skills/marionette-*/`, generated `.claude/skills/` mirrors, or
+  `.marionette/skills_manifest.json`; commit your own `.agents/skills/<your-skill>/SKILL.md` instead
+  (hand-written `.claude/skills/` skills remain yours).
+
 ## Merge Policy
 
 - **Squash-and-merge only.** Regular merge commits and rebase merges are disabled so `main` maintains a linear, single-commit-per-PR history.

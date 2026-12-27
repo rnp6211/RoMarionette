@@ -29,7 +29,9 @@ Thumbs.db
 
 # Generated Marionette runtime outputs
 .marionette/refs/
-.marionette/skills/core/
 .marionette/generated/
 .marionette/artifacts/
 .marionette/client_dist/
+.marionette/skills_manifest.json
+.agents/skills/marionette-*/
+.claude/skills/marionette-*/

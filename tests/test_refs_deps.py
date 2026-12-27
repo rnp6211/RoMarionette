@@ -192,4 +192,4 @@ target:
     assert ".marionette/client_dist/" in gi_text
     assert "# Custom Header" in agents_text
     assert "old outdated skills table" not in agents_text
-    assert "refs_lookup.md" in agents_text
+    assert "marionette-refs-lookup" in agents_text

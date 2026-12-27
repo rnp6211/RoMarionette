@@ -12,7 +12,7 @@
 | **CLI Binary** | `romarionette` (alias `rmar`) |
 | **Robot Manifest** | `marionette.yaml` (committed in robot workspace root) |
 | **Client Manifest** | `marionette-client.yaml` (committed in client workspace root) |
-| **Hidden Workspace State** | `.marionette/` (refs, core skills, generated outputs, artifacts — gitignored) |
+| **Hidden Workspace State** | `.marionette/` (refs, skills manifest, generated outputs, artifacts — gitignored) |
 | **Coverage Decorator** | `@marionette.covers(...)` |
 
 ## 2. Non-Negotiable Invariants
@@ -49,7 +49,7 @@ RoMarionette/
 │   ├── pytest_plugin/ # plugin, markers (--marionette-tier/backend/progress/artifact-dir)
 │   ├── cli/main.py    # Thin Typer shell
 │   ├── tui/           # Optional Textual cockpit (Robot 5-tab + Client 4-tab)
-│   └── assets/        # skills_core/ (11 skills) + Jinja2 templates/
+│   └── assets/        # skills_core/<slug>/SKILL.md (12 skills) + Jinja2 templates/
 └── tests/             # Fast mocked unit tests + integration/
 ```
 
@@ -78,7 +78,24 @@ Every `pytest` run with `--marionette-artifact-dir <dir>` produces a self-contai
 - `profiles/` — `telemetry.csv`, `summary.json`, `heap_summary.json`, `cpu_profile.txt`, `cpu_flamegraph.svg`, `rss_cpu_timeline.svg`.
 - `report.html` & `junit.xml`.
 
-## 7. Core Skills (`src/romarionette/assets/skills_core/`)
+## 7. Cross-Agent Skills (`src/romarionette/assets/skills_core/<slug>/SKILL.md`)
 
-Bundled skills hydrated to `.marionette/skills/core/` on `romarionette ready`:
-`artifact_debugging.md`, `client_web.md`, `control.md`, `marionette_dev.md`, `marionette_guide.md`, `missions.md`, `models_inspo.md`, `movement.md`, `navigation.md`, `testing.md`, `vision.md`.
+Every bundled skill lives in `src/romarionette/assets/skills_core/marionette-<topic>/SKILL.md` with YAML
+frontmatter (`name` must equal the folder name, `description` says when to use it). On `romarionette ready`,
+`romarionette sync`, and `romarionette skills sync`:
+
+- All 12 bundled `marionette-*` folders are written to `.agents/skills/` (read by Antigravity, Codex, Cursor,
+  Copilot, Gemini CLI) and overwritten on every sync; unbundled `marionette-*` folders are pruned.
+- User skills live in `.agents/skills/<slug>/SKILL.md` (any name without the `marionette-` prefix) and are never
+  deleted by Marionette.
+- Every resolved skill is mirrored to `.claude/skills/<slug>/SKILL.md` (Claude Code). Mirrors Marionette created
+  are tracked in `.marionette/skills_manifest.json`; hand-written `.claude/skills/` folders are never pruned and
+  same-name conflicts are reported instead of overwritten.
+- `CLAUDE.md` gets a managed block importing `@AGENTS.md`, and the `AGENTS.md` routing table is generated from
+  skill frontmatter (including user skills).
+- `romarionette skills list|sync|check`, `doctor` (`skills_agent_freshness`, `claude_md_managed`), and the TUI
+  (`[k] Sync Skills`) report or repair drift.
+
+Bundled skills: `marionette-artifact-debugging`, `marionette-client-web`, `marionette-control`, `marionette-dev`,
+`marionette-guide`, `marionette-missions`, `marionette-models-inspo`, `marionette-movement`, `marionette-navigation`,
+`marionette-refs-lookup`, `marionette-testing`, `marionette-vision`.

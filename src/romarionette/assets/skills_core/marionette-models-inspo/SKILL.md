@@ -1,3 +1,10 @@
+---
+name: marionette-models-inspo
+description: >-
+  Use when pinning ML model artifacts, evaluating detection metrics, or consulting
+  .marionette/refs patterns
+---
+
 # ML Models & Reference Patterns Skill
 
 ## Trigger Scope
@@ -9,7 +16,7 @@ Activate when registering ML model artifacts in `marionette.yaml`, evaluating de
 - **Do** pin every model in `marionette.yaml` (`models.<name>`) with `path`, `sha256`, `runtime`, `input_size`, and `classes`.
 - **Do** validate detection and tracking regressions offline via `evaluate_detections` without requiring Gazebo.
 - **Do** keep `romarionette` core free of heavy ML dependencies (`torch`, `ultralytics`); isolate inference to robot nodes or `[ml]` extras.
-- **Don't** edit read-only synced files under `.marionette/refs/`; place project-specific skill overrides in `.marionette/skills/local/`.
+- **Don't** edit read-only synced files under `.marionette/refs/`; place project-specific skills in `.agents/skills/<your-skill>/SKILL.md`.
 - **Don't** swap model weights or class ID mappings without updating pinned hashes and contract tests.
 
 ## Reference Boilerplate

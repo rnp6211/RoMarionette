@@ -1,3 +1,9 @@
+---
+name: marionette-navigation
+description: >-
+  Use when working on SLAM, localization, TF trees, costmaps, or path planners
+---
+
 # Navigation & Localization Skill
 
 ## Trigger Scope

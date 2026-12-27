@@ -1,3 +1,10 @@
+---
+name: marionette-testing
+description: >-
+  Use when writing, organizing, or debugging Marionette unit, simulation, or HIL
+  tests: wave scheduling, @covers contract coverage, tiers, and /clock sim-time waits
+---
+
 # Deterministic Testing Skill
 
 ## Trigger Scope

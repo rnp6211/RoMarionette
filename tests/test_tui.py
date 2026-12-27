@@ -83,9 +83,12 @@ performance_budgets:
     artifacts_dir.mkdir(parents=True)
     (artifacts_dir / "summary.json").write_text('{"passed": true}\n', encoding="utf-8")
 
-    local_skills = tmp_path / ".marionette" / "skills" / "local"
-    local_skills.mkdir(parents=True)
-    (local_skills / "custom.md").write_text("# Custom\n", encoding="utf-8")
+    custom_skill = tmp_path / ".agents" / "skills" / "custom-skill" / "SKILL.md"
+    custom_skill.parent.mkdir(parents=True)
+    custom_skill.write_text(
+        "---\nname: custom-skill\ndescription: Use when testing the TUI\n---\n\n# Custom\n",
+        encoding="utf-8",
+    )
 
     control_summary = control.build_summary(tmp_path)
     assert "manifest_exists" in control_summary
@@ -103,7 +106,7 @@ performance_budgets:
     assert "summary.json" in artifacts_summary
 
     dev_refs_summary = dev_refs.build_summary(tmp_path)
-    assert "custom.md" in dev_refs_summary
+    assert "custom-skill" in dev_refs_summary
 
 
 def test_importing_tui_does_not_require_textual() -> None:
@@ -239,6 +242,49 @@ def test_dev_refs_snapshot_loads_index_skills_and_audit(tmp_path: Path) -> None:
     snap = dev_refs.load_dev_refs_snapshot(tmp_path, include_audit=True)
     assert "# Index" in snap.refs_index_text
     assert any(v.rule == "wall-clock/sleep" for v in snap.violations)
+    skills_by_slug = {skill.slug: skill for skill in snap.skills}
+    assert "marionette-testing" in skills_by_slug
+    assert skills_by_slug["marionette-testing"].source == "core"
+    assert skills_by_slug["marionette-testing"].agents_present is False
+    assert skills_by_slug["marionette-testing"].claude_present is False
+
+    from romarionette.core.skills import sync_agent_skills
+
+    sync_agent_skills(tmp_path)
+    refreshed = {
+        skill.slug: skill
+        for skill in dev_refs.load_dev_refs_snapshot(tmp_path, include_audit=False).skills
+    }
+    assert refreshed["marionette-testing"].agents_present is True
+    assert refreshed["marionette-testing"].claude_present is True
+    assert dev_refs.build_summary(tmp_path).count("marionette-testing") >= 1
+
+
+def test_client_skills_and_sync_action(tmp_path: Path) -> None:
+    from romarionette.tui import client_tabs
+
+    init_workspace(tmp_path, role="client", target_profile="humble-fortress")
+    skills = client_tabs.list_client_skills(tmp_path)
+    testing = next(skill for skill in skills if skill.slug == "marionette-testing")
+    assert testing.source == "core"
+    assert testing.agents_present is False
+
+    result = client_tabs.run_client_action(tmp_path, "skills_sync")
+    assert result.ok is True
+    assert result.cli_command == "romarionette skills sync"
+    assert result.title == "Sync Skills"
+    refreshed = {skill.slug: skill for skill in client_tabs.list_client_skills(tmp_path)}
+    assert refreshed["marionette-testing"].agents_present is True
+    assert refreshed["marionette-testing"].claude_present is True
+
+
+def test_control_skills_sync_action(tmp_path: Path) -> None:
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    result = control.run_control_action(tmp_path, "skills_sync")
+    assert result.ok is True
+    assert result.cli_command == "romarionette skills sync"
+    assert result.title == "Sync Skills"
+    assert (tmp_path / ".agents" / "skills" / "marionette-testing" / "SKILL.md").is_file()
 
 
 def test_theme_uses_distinct_role_accents() -> None:

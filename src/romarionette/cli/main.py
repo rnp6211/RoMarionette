@@ -1,6 +1,7 @@
 """Thin Typer CLI entrypoint for RoMarionette."""
 
 import json
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,13 +15,17 @@ from romarionette.core import (
     DoctorCheck,
     TestCaseSpec,
     audit_workspace,
+    check_agent_skills_freshness,
     filter_by_tier,
+    format_skill_sync_report,
     init_workspace,
     load_workspace_config,
     ready_workspace,
+    resolve_skills,
     run_doctor,
     scan_covers_decorators,
     schedule_waves,
+    sync_agent_skills,
     sync_refs,
     verify_coverage,
 )
@@ -52,14 +57,32 @@ client_app = typer.Typer(
     help="Manage client-side runtime helpers.",
     no_args_is_help=True,
 )
+skills_app = typer.Typer(
+    help="Manage cross-agent Marionette skills.",
+    no_args_is_help=True,
+)
 app.add_typer(refs_app, name="refs")
 app.add_typer(client_app, name="client")
+app.add_typer(skills_app, name="skills")
 
 
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"romarionette {__version__}")
         raise typer.Exit()
+
+
+def _encode_console_safe(text: str, encoding: str | None = None) -> str:
+    """Replace characters unencodable on the active console stream instead of crashing."""
+    chosen = encoding or getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        return text.encode(chosen, errors="replace").decode(chosen, errors="replace")
+    except LookupError:
+        return text
+
+
+def _echo_console_safe(text: str) -> None:
+    typer.echo(_encode_console_safe(text))
 
 
 def _print_checks(checks: list[DoctorCheck]) -> None:
@@ -197,6 +220,75 @@ def sync(
         raise typer.Exit(code=1) from exc
     for generated_path in generated:
         typer.echo(str(generated_path))
+
+
+@skills_app.command("list")
+def skills_list(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
+    """List resolved skills with agent sync status and description."""
+    present_mark = "✓" if _encode_console_safe("✓") == "✓" else "yes"
+    missing_mark = "✗" if _encode_console_safe("✗") == "✗" else "no"
+    rows: list[tuple[str, str, str, str, str]] = []
+    for slug, skill in resolve_skills(path).items():
+        agents_ok = (path / ".agents" / "skills" / slug / "SKILL.md").is_file()
+        claude_ok = (path / ".claude" / "skills" / slug / "SKILL.md").is_file()
+        rows.append(
+            (
+                slug,
+                skill.source,
+                present_mark if agents_ok else missing_mark,
+                present_mark if claude_ok else missing_mark,
+                skill.description,
+            )
+        )
+    headers = ("Skill", "Source", ".agents", ".claude", "Description")
+    widths = [
+        max(len(headers[idx]), *(len(row[idx]) for row in rows)) if rows else len(headers[idx])
+        for idx in range(len(headers))
+    ]
+    _echo_console_safe(
+        "  ".join(headers[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+    )
+    for row in rows:
+        _echo_console_safe(
+            "  ".join(row[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+        )
+
+
+@skills_app.command("sync")
+def skills_sync(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
+    """Write bundled skills to .agents/skills and mirror all skills to .claude/skills."""
+    try:
+        report = sync_agent_skills(path)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _echo_console_safe(format_skill_sync_report(report))
+    if report.conflicts:
+        raise typer.Exit(code=1)
+
+
+@skills_app.command("check")
+def skills_check(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
+    """Exit 1 when agent skills or Claude mirrors drift from the bundled assets."""
+    fresh, issues = check_agent_skills_freshness(path)
+    if fresh:
+        typer.echo("Skills are up to date.")
+        return
+    for issue in issues:
+        _echo_console_safe(issue)
+    raise typer.Exit(code=1)
 
 
 @refs_app.command("sync")

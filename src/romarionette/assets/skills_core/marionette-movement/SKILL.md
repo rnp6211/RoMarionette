@@ -1,3 +1,10 @@
+---
+name: marionette-movement
+description: >-
+  Use when modifying chassis kinematics, drivetrain drivers, cmd_vel bounds, or wheel
+  odometry
+---
+
 # Movement & Locomotion Skill
 
 ## Trigger Scope

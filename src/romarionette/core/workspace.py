@@ -17,38 +17,34 @@ from romarionette.core.codegen import (
 )
 from romarionette.core.refs import get_target_profile, sync_refs
 from romarionette.core.schema import load_client_config, load_workspace_config
-from romarionette.core.skills import hydrate_core_skills, list_core_skills
+from romarionette.core.skills import (
+    MANAGED_PREFIX,
+    check_agent_skills_freshness,
+    list_bundled_skills,
+    manifest_claude_slugs,
+    resolve_skills,
+    sync_agent_skills,
+)
 
 GITIGNORE_START = "# >>> marionette >>>"
 GITIGNORE_END = "# <<< marionette <<<"
 AGENTS_START = "<!-- MARIONETTE:START -->"
 AGENTS_END = "<!-- MARIONETTE:END -->"
+CLAUDE_START = "<!-- MARIONETTE:START -->"
+CLAUDE_END = "<!-- MARIONETTE:END -->"
 
 _GITIGNORE_ENTRIES: tuple[str, ...] = (
     ".marionette/refs/",
-    ".marionette/skills/core/",
     ".marionette/generated/",
     ".marionette/artifacts/",
     ".marionette/client_dist/",
+    ".marionette/skills_manifest.json",
+    ".agents/skills/marionette-*/",
+    ".claude/skills/marionette-*/",
 )
 
 _VALID_ROLES = frozenset({"robot", "client"})
 _VALID_CLIENT_LANGUAGES = frozenset({"python", "typescript", "generic"})
-
-_CORE_SKILL_SCOPES: dict[str, str] = {
-    "artifact_debugging.md": "Fast failure triage playbook using diagnosis.json, forensics, logs, and flamegraphs",
-    "client_web.md": "Client PWA, control leases, dead-man heartbeats, and mock-agent teleop",
-    "control.md": "Closed-loop controllers, actuator state machines, and safety watchdogs",
-    "marionette_dev.md": "Contributing to Marionette core, CLI, and guardrails",
-    "marionette_guide.md": "Comprehensive Marionette adoption guide (SSoT, testing, artifacts, CLI)",
-    "missions.md": "Multi-stage autonomous missions, behavior trees, and Tier 3 sequences",
-    "models_inspo.md": "Pinned ML model artifacts, detection eval, and .marionette/refs patterns",
-    "movement.md": "Chassis kinematics, drivetrain drivers, cmd_vel bounds, and wheel odom",
-    "navigation.md": "SLAM, localization, TF trees, costmaps, and path planners",
-    "refs_lookup.md": "Lookup ROS 2, dependency, and RoMarionette APIs in .marionette/refs/",
-    "testing.md": "Deterministic wave testing, @covers, and sim-time harnesses",
-    "vision.md": "Camera, depth, point-cloud, and perception nodes/contracts",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,10 +105,29 @@ def _patch_file(path: Path, start_marker: str, end_marker: str, block_body: str)
     return path
 
 
+def expected_gitignore_text(workspace_root: Path) -> str:
+    """Return the ``.gitignore`` content a sync would produce for ``workspace_root``."""
+    entries = list(_GITIGNORE_ENTRIES)
+    for slug in manifest_claude_slugs(workspace_root):
+        if slug.startswith(MANAGED_PREFIX):
+            continue
+        mirror_entry = f".claude/skills/{slug}/"
+        if mirror_entry not in entries:
+            entries.append(mirror_entry)
+    path = workspace_root / ".gitignore"
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return patch_managed_block(existing, GITIGNORE_START, GITIGNORE_END, "\n".join(entries))
+
+
 def patch_gitignore(workspace_root: Path) -> Path:
     """Write or update the Marionette managed block in ``.gitignore``."""
-    block_body = "\n".join(_GITIGNORE_ENTRIES)
-    return _patch_file(workspace_root / ".gitignore", GITIGNORE_START, GITIGNORE_END, block_body)
+    path = workspace_root / ".gitignore"
+    existing = path.read_text(encoding="utf-8") if path.is_file() else None
+    updated = expected_gitignore_text(workspace_root)
+    if updated != existing:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(updated, encoding="utf-8")
+    return path
 
 
 def patch_agents_md(workspace_root: Path, profile: str) -> Path:
@@ -128,16 +143,24 @@ def patch_agents_md(workspace_root: Path, profile: str) -> Path:
         "| Skill | Scope | Path |",
         "| --- | --- | --- |",
     ]
-    for skill_path in list_core_skills():
-        scope = _CORE_SKILL_SCOPES.get(skill_path.name, "Core Marionette domain guidance")
-        lines.append(
-            f"| `{skill_path.name}` | {scope} | `.marionette/skills/core/{skill_path.name}` |"
-        )
+    for slug, skill in resolve_skills(workspace_root).items():
+        description = skill.description.replace("|", "\\|")
+        lines.append(f"| `{slug}` | {description} | `.agents/skills/{slug}/SKILL.md` |")
     return _patch_file(
         workspace_root / "AGENTS.md",
         AGENTS_START,
         AGENTS_END,
         "\n".join(lines),
+    )
+
+
+def patch_claude_md(workspace_root: Path) -> Path:
+    """Write or update the Claude Code managed block importing ``@AGENTS.md``."""
+    return _patch_file(
+        workspace_root / "CLAUDE.md",
+        CLAUDE_START,
+        CLAUDE_END,
+        "@AGENTS.md",
     )
 
 
@@ -270,6 +293,7 @@ def init_workspace(
     _write_yaml_if_missing(manifest_path, payload)
     patch_gitignore(workspace_root)
     patch_agents_md(workspace_root, target_profile)
+    patch_claude_md(workspace_root)
     return manifest_path
 
 
@@ -440,7 +464,27 @@ def run_doctor(
             AGENTS_START,
             AGENTS_END,
         ),
+        _check_managed_file(
+            workspace_root / "CLAUDE.md",
+            "claude_md_managed",
+            CLAUDE_START,
+            CLAUDE_END,
+        ),
     ]
+
+    skills_fresh, skill_issues = check_agent_skills_freshness(workspace_root)
+    bundled_count = len(list_bundled_skills())
+    checks.append(
+        DoctorCheck(
+            name="skills_agent_freshness",
+            ok=skills_fresh,
+            detail=(
+                f"All {bundled_count} bundled skills and agent mirrors are fresh."
+                if skills_fresh
+                else f"{'; '.join(skill_issues)}. Run `romarionette skills sync`."
+            ),
+        )
+    )
 
     if robot_manifest.is_file():
         try:
@@ -535,18 +579,20 @@ def ready_workspace(
         profile, ref_sources = resolve_workspace_refs_context(workspace_root)
         patch_gitignore(workspace_root)
         patch_agents_md(workspace_root, profile)
+        patch_claude_md(workspace_root)
+        sync_agent_skills(workspace_root)
         if not ci:
             sync_refs(workspace_root, profile, ref_sources=ref_sources)
-            hydrate_core_skills(workspace_root)
         sync_client_generated(client_cfg, workspace_root)
         return run_doctor(workspace_root)
 
     config = load_workspace_config(workspace_root / "marionette.yaml")
     patch_gitignore(workspace_root)
     patch_agents_md(workspace_root, config.target.profile)
+    patch_claude_md(workspace_root)
+    sync_agent_skills(workspace_root)
     if not ci:
         sync_refs(workspace_root, config.target.profile, ref_sources=config.refs.sources)
-        hydrate_core_skills(workspace_root)
     sync_generated(config, workspace_root)
     if with_client and client_dist_source is not None and client_dist_source.is_dir():
         dest = workspace_root / ".marionette" / "client_dist"
@@ -559,13 +605,17 @@ def ready_workspace(
 __all__ = [
     "AGENTS_END",
     "AGENTS_START",
+    "CLAUDE_END",
+    "CLAUDE_START",
     "GITIGNORE_END",
     "GITIGNORE_START",
     "DoctorCheck",
     "detect_ros_packages",
     "detect_workspace_role",
+    "expected_gitignore_text",
     "init_workspace",
     "patch_agents_md",
+    "patch_claude_md",
     "patch_gitignore",
     "patch_managed_block",
     "ready_workspace",

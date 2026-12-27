@@ -1,3 +1,9 @@
+---
+name: marionette-dev
+description: >-
+  Use when contributing to RoMarionette core, CLI, TUI, and repository guardrails
+---
+
 # Marionette Development Skill
 
 ## Trigger Scope

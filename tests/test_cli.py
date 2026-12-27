@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 import romarionette.cli.main as cli_main
 from romarionette import __version__
 from romarionette.cli.main import app
+from romarionette.core.workspace import init_workspace
 
 runner = CliRunner()
 
@@ -21,6 +22,7 @@ EXPECTED_COMMANDS = [
     "doctor",
     "sync",
     "refs",
+    "skills",
     "audit",
     "test",
     "coverage",
@@ -271,9 +273,15 @@ def test_cli_init_doctor_ready_sync_and_refs_sync(tmp_path: Path) -> None:
     assert (tmp_path / "marionette.yaml").is_file()
 
     doctor_result = runner.invoke(app, ["doctor", "--profile", "sim", "--path", str(tmp_path)])
-    assert doctor_result.exit_code == 0
+    assert doctor_result.exit_code == 1
     assert "[OK] manifest_exists:" in doctor_result.output
     assert "[OK] manifest_valid:" in doctor_result.output
+    assert "[FAIL] skills_agent_freshness:" in doctor_result.output
+
+    skills_sync_result = runner.invoke(app, ["skills", "sync", "--path", str(tmp_path)])
+    assert skills_sync_result.exit_code == 0
+    doctor_clean = runner.invoke(app, ["doctor", "--profile", "sim", "--path", str(tmp_path)])
+    assert doctor_clean.exit_code == 0
 
     ready_result = runner.invoke(app, ["ready", "--path", str(tmp_path)])
     assert ready_result.exit_code == 0
@@ -312,8 +320,14 @@ def test_cli_default_path_uses_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert (tmp_path / "marionette.yaml").is_file()
 
     doctor_result = runner.invoke(app, ["doctor"])
-    assert doctor_result.exit_code == 0
-    assert "[OK] manifest_valid:" in doctor_result.output
+    assert doctor_result.exit_code == 1
+    assert "[FAIL] skills_agent_freshness:" in doctor_result.output
+
+    sync_result = runner.invoke(app, ["skills", "sync"])
+    assert sync_result.exit_code == 0
+    doctor_clean = runner.invoke(app, ["doctor"])
+    assert doctor_clean.exit_code == 0
+    assert "[OK] manifest_valid:" in doctor_clean.output
 
 
 def test_pytest_plugin_registers_marker_without_manifest(tmp_path: Path) -> None:
@@ -501,5 +515,77 @@ def test_cli_init_with_ready_flag_hydrates_workspace(tmp_path: Path) -> None:
     res = runner.invoke(app, ["init", "--role", "robot", "--ready", "--path", str(ws)])
     assert res.exit_code == 0
     assert (ws / ".marionette" / "refs" / "INDEX.md").is_file()
-    assert (ws / ".marionette" / "skills" / "core" / "refs_lookup.md").is_file()
+    assert (ws / ".agents" / "skills" / "marionette-refs-lookup" / "SKILL.md").is_file()
+    assert (ws / ".claude" / "skills" / "marionette-refs-lookup" / "SKILL.md").is_file()
+    assert not (ws / ".marionette" / "skills").exists()
     assert (ws / ".marionette" / "generated" / "marionette_runtime.yaml").is_file()
+
+
+def test_cli_skills_list_sync_and_check(tmp_path: Path) -> None:
+    ws = tmp_path / "skills_ws"
+    init_workspace(ws, role="robot", target_profile="humble-fortress")
+    user_skill = ws / ".agents" / "skills" / "my-skill" / "SKILL.md"
+    user_skill.parent.mkdir(parents=True)
+    user_skill.write_text(
+        "---\nname: my-skill\ndescription: Use when working on my skill\n---\n\n# My Skill\n",
+        encoding="utf-8",
+    )
+
+    check_before = runner.invoke(app, ["skills", "check", "--path", str(ws)])
+    assert check_before.exit_code == 1
+    assert "Missing:" in check_before.output
+
+    sync_result = runner.invoke(app, ["skills", "sync", "--path", str(ws)])
+    assert sync_result.exit_code == 0, sync_result.output
+    assert "Wrote:" in sync_result.output
+    assert "Mirrored:" in sync_result.output
+    assert (ws / ".claude" / "skills" / "my-skill" / "SKILL.md").is_file()
+
+    check_after = runner.invoke(app, ["skills", "check", "--path", str(ws)])
+    assert check_after.exit_code == 0, check_after.output
+
+    list_result = runner.invoke(app, ["skills", "list", "--path", str(ws)])
+    assert list_result.exit_code == 0, list_result.output
+    assert "marionette-testing" in list_result.output
+    assert "my-skill" in list_result.output
+    assert "core" in list_result.output
+    assert "user" in list_result.output
+    assert "✓" in list_result.output
+    assert "Use when working on my skill" in list_result.output
+
+    # Drift makes check fail with exit code 1; sync repairs it.
+    (ws / ".agents" / "skills" / "marionette-testing" / "SKILL.md").write_text(
+        "tampered\n", encoding="utf-8"
+    )
+    drift = runner.invoke(app, ["skills", "check", "--path", str(ws)])
+    assert drift.exit_code == 1
+    assert "Stale:" in drift.output
+    assert runner.invoke(app, ["skills", "sync", "--path", str(ws)]).exit_code == 0
+    assert runner.invoke(app, ["skills", "check", "--path", str(ws)]).exit_code == 0
+
+
+def test_cli_skills_sync_exits_one_on_conflict(tmp_path: Path) -> None:
+    ws = tmp_path / "conflict_ws"
+    init_workspace(ws, role="robot", target_profile="humble-fortress")
+    user_skill = ws / ".agents" / "skills" / "clash" / "SKILL.md"
+    user_skill.parent.mkdir(parents=True)
+    user_skill.write_text("---\nname: clash\ndescription: hi\n---\n\n# Clash\n", encoding="utf-8")
+    conflicting = ws / ".claude" / "skills" / "clash" / "SKILL.md"
+    conflicting.parent.mkdir(parents=True)
+    conflicting.write_text("# hand-written\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["skills", "sync", "--path", str(ws)])
+    assert result.exit_code == 1
+    assert "Conflict:" in result.output
+    assert conflicting.read_text(encoding="utf-8") == "# hand-written\n"
+
+    conflicting.parent.joinpath("SKILL.md").unlink()
+    conflicting.parent.rmdir()
+    assert runner.invoke(app, ["skills", "sync", "--path", str(ws)]).exit_code == 0
+
+
+def test_cli_console_safe_encoding_replaces_unencodable_chars() -> None:
+    safe = cli_main._encode_console_safe("✓ café —", "cp1252")
+    assert safe.encode("cp1252")
+    assert "?" in safe
+    assert cli_main._encode_console_safe("✓ café", "utf-8") == "✓ café"

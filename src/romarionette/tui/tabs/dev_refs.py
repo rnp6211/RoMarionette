@@ -18,11 +18,14 @@ DEFAULT_CLI_COMMAND = "romarionette refs sync"
 
 @dataclass(frozen=True, slots=True)
 class SkillItem:
-    """Resolved core or local skill entry."""
+    """Resolved core or user skill entry with agent mirror status."""
 
-    name: str
+    slug: str
     source: str
     path: Path
+    description: str
+    agents_present: bool
+    claude_present: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +57,25 @@ def read_skill_preview(skill_path: Path, max_lines: int = 80) -> str:
     except OSError as exc:
         return f"Error reading {skill_path}: {exc}"
     return "\n".join(lines[:max_lines])
+
+
+def list_skill_items(workspace_root: Path) -> list[SkillItem]:
+    """Build skill rows with ``.agents`` and ``.claude`` presence checks."""
+    items: list[SkillItem] = []
+    for slug, skill in resolve_skills(workspace_root).items():
+        agents_present = (workspace_root / ".agents" / "skills" / slug / "SKILL.md").is_file()
+        claude_present = (workspace_root / ".claude" / "skills" / slug / "SKILL.md").is_file()
+        items.append(
+            SkillItem(
+                slug=slug,
+                source=skill.source,
+                path=skill.path,
+                description=skill.description,
+                agents_present=agents_present,
+                claude_present=claude_present,
+            )
+        )
+    return items
 
 
 def run_refs_sync_action(workspace_root: Path) -> ActionResult:
@@ -106,14 +128,7 @@ def load_dev_refs_snapshot(
     else:
         index_text = "No INDEX.md present. Run 'romarionette refs sync' to hydrate references."
 
-    local_dir = workspace_root / ".marionette" / "skills" / "local"
-    skills: list[SkillItem] = []
-    for name, skill_path in sorted(resolve_skills(workspace_root).items()):
-        try:
-            is_local = local_dir.resolve() in skill_path.resolve().parents
-        except OSError:
-            is_local = False
-        skills.append(SkillItem(name=name, source="local" if is_local else "core", path=skill_path))
+    skills = list_skill_items(workspace_root)
 
     violations: list[AuditRow] = []
     if include_audit and config is not None:
@@ -194,7 +209,6 @@ def open_audit_location(
 def build_summary(workspace_root: Path) -> str:
     """Render resolved skills and reference index status for ``workspace_root``."""
     config, error = load_optional_config(workspace_root)
-    skills = resolve_skills(workspace_root)
     refs_index = workspace_root / ".marionette" / "refs" / INDEX_FILENAME
 
     lines = [f"Workspace: {workspace_root}"]
@@ -206,7 +220,12 @@ def build_summary(workspace_root: Path) -> str:
         lines.append("Target profile: unconfigured (no marionette.yaml)")
 
     lines.append(f"Refs index present: {'yes' if refs_index.is_file() else 'no'}")
-    lines.append(f"Resolved skills ({len(skills)}):")
-    for name, skill_path in skills.items():
-        lines.append(f"  - {name}: {skill_path}")
+    skill_items = list_skill_items(workspace_root)
+    lines.append(f"Resolved skills ({len(skill_items)}):")
+    for skill in skill_items:
+        lines.append(
+            f"  - {skill.slug} [{skill.source}] "
+            f".agents={'✓' if skill.agents_present else '✗'} "
+            f".claude={'✓' if skill.claude_present else '✗'} — {skill.description}"
+        )
     return "\n".join(lines)

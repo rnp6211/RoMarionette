@@ -1,3 +1,9 @@
+---
+name: marionette-refs-lookup
+description: >-
+  Use when looking up ROS 2, dependency, or RoMarionette APIs in .marionette/refs/
+---
+
 # Reference Lookup Skill (`refs_lookup.md`)
 
 ## Trigger Scope
