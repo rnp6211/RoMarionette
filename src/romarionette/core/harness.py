@@ -12,10 +12,23 @@ from dataclasses import asdict
 from types import TracebackType
 from typing import Any, Protocol, runtime_checkable
 
+from romarionette.core.expectations import (
+    ExpectationFacade,
+    ExpectationFailure,
+    ExpectationLedger,
+)
+from romarionette.core.invariants import PostStepInvariantAuditor
 from romarionette.core.profiler import TelemetrySample
 from romarionette.core.recorder import MARKER_TOPIC, RecordedEvent
 from romarionette.core.runner import ScenarioSequence
+from romarionette.core.schema import TestingInvariantsConfig
 from romarionette.core.sim_bridge import Pose
+from romarionette.core.visual_evidence import (
+    EvidenceRecorder,
+    FailureCallout,
+    HudSnapshot,
+    MapShape,
+)
 
 
 def _sample_rss_mb() -> float | None:
@@ -185,6 +198,11 @@ class MarionetteSimHelper:
         *,
         progress_fn: Callable[[str], None] | None = None,
         heartbeat_wall_s: float = 5.0,
+        invariants_config: TestingInvariantsConfig | None = None,
+        expectation_ledger: ExpectationLedger | None = None,
+        map_shapes: list[MapShape] | None = None,
+        evidence_sample_dt_s: float = 0.1,
+        evidence_max_frames: int = 600,
     ) -> None:
         self._backend: SimBackend = backend
         self.metrics: dict[str, float] = {}
@@ -196,6 +214,197 @@ class MarionetteSimHelper:
         self._current_stage = "default"
         self._wall_start = time.monotonic()
         self._last_forensics: dict[str, object] | None = None
+        self.expectation_ledger: ExpectationLedger = (
+            expectation_ledger if expectation_ledger is not None else ExpectationLedger()
+        )
+        self.expect: ExpectationFacade = ExpectationFacade(self, self.expectation_ledger)
+        self._invariants_auditor = PostStepInvariantAuditor(invariants_config)
+        self.evidence_recorder = EvidenceRecorder(map_shapes=map_shapes)
+        self.expect.evidence_recorder = self.evidence_recorder
+        self._evidence_sample_dt_s = max(0.02, float(evidence_sample_dt_s))
+        self._evidence_max_frames = max(10, int(evidence_max_frames))
+        self._last_evidence_sim_t: float | None = None
+        self._step_counter = 0
+        self._step_total = 0
+        self._allowed_ros_errors = 0
+        self.expect._on_failure = self._on_expectation_failure
+
+    def _on_expectation_failure(self, result: Any) -> None:
+        poses = self._snapshot_poses()
+        actual_pose = None
+        if result.entity and result.entity in poses:
+            p = poses[result.entity]
+            actual_pose = {"x": p.x, "y": p.y, "yaw": p.yaw}
+        callout = FailureCallout(
+            label=result.name,
+            expected=result.expected,
+            actual=result.actual,
+            delta=f"{result.delta:.4f}{result.unit}" if result.delta is not None else "",
+            entity=result.entity,
+            target_pose=result.context.get("target_pose"),
+            actual_pose=actual_pose,
+            tol_m=result.tolerance if result.unit == "m" else None,
+        )
+        self.capture_evidence_frame(
+            caption=f"FAIL: {result.name}",
+            keyframe=True,
+            callout=callout,
+            step_event="fail",
+        )
+
+    def capture_evidence_frame(
+        self,
+        *,
+        caption: str = "",
+        keyframe: bool = False,
+        hold_s: float = 0.0,
+        callout: FailureCallout | None = None,
+        image_relpath: str | None = None,
+        checks: list[dict[str, Any]] | None = None,
+        step_event: str = "motion",
+    ) -> None:
+        """Record a lightweight telemetry-backed evidence frame into ``evidence_recorder``."""
+        summary = self.expectation_ledger.summary()
+        hz_map = {
+            str(k): float(v) for k, v in (getattr(self._backend, "topic_hz", {}) or {}).items()
+        }
+        expected_targets = [
+            {
+                "entity": r.entity,
+                "x": float(r.context["target_pose"]["x"]),
+                "y": float(r.context["target_pose"]["y"]),
+                "tol_m": float(r.context["target_pose"].get("tol_m", r.tolerance or 0.05)),
+            }
+            for r in self.expectation_ledger._active_step_expectations
+            if isinstance(r.context.get("target_pose"), dict)
+        ]
+        hud = HudSnapshot(
+            sim_time_s=self.sim_time(),
+            step_idx=self.expectation_ledger.current_step_idx,
+            step_total=self._step_total,
+            step_title=self.expectation_ledger.current_step_title,
+            rtf=self._rtf(),
+            topic_hz=hz_map,
+            expectations_passed=summary["passed"],
+            expectations_failed=summary["failed"],
+            ros_errors=summary["invariants_failed"],
+        )
+        self.evidence_recorder.record(
+            sim_time_s=self.sim_time(),
+            hud=hud,
+            poses=self._snapshot_poses(),
+            keyframe=keyframe,
+            hold_s=hold_s,
+            caption=caption,
+            callout=callout,
+            image_relpath=image_relpath,
+            checks=checks,
+            expected_targets=expected_targets,
+            step_event=step_event,
+        )
+        self._last_evidence_sim_t = self.sim_time()
+
+    def set_total_steps(self, total: int) -> None:
+        """Set expected total step count for timeline/evidence HUD overlays."""
+        self._step_total = max(0, int(total))
+
+    def allow_ros_errors(self, count: int) -> None:
+        """Allow up to ``count`` post-bringup ROS ``[ERROR]``/``[FATAL]`` logs in the active step."""
+        self._allowed_ros_errors = max(0, int(count))
+
+    def _snapshot_poses(self) -> dict[str, Pose]:
+        all_poses_fn = getattr(self._backend, "all_poses", None)
+        if callable(all_poses_fn):
+            return dict(all_poses_fn())
+        raw = getattr(self._backend, "poses", None)
+        if isinstance(raw, dict):
+            return dict(raw)
+        return {}
+
+    def _log_count(self) -> int:
+        lines_fn = getattr(self._backend, "log_lines", None)
+        return len(lines_fn()) if callable(lines_fn) else 0
+
+    @contextmanager
+    def step(self, title: str, *, audit_invariants: bool = True) -> Iterator[int]:
+        """Execute a named scenario step with automatic invariant auditing and timeline events."""
+        _validate_non_empty_str(title, "Step title")
+        self._step_counter += 1
+        step_idx = self._step_counter
+        self._allowed_ros_errors = 0
+        start_sim_s = self.sim_time()
+        start_wall = time.monotonic()
+        start_poses = self._snapshot_poses()
+        start_log_idx = self._log_count()
+        self.expectation_ledger.begin_step(
+            step_idx,
+            self._step_total,
+            title,
+            sim_start_s=start_sim_s,
+        )
+        self._emit_status(
+            f"STEP {step_idx} START: {title}", event_type="step_start", step_idx=step_idx
+        )
+        self.capture_evidence_frame(
+            caption=f"START: {title}", keyframe=True, step_event="step_start"
+        )
+        step_error: str | None = None
+        try:
+            yield step_idx
+            if audit_invariants:
+                inv_results = self._invariants_auditor.audit_step(
+                    self._backend,
+                    step_idx=step_idx,
+                    step_title=title,
+                    start_sim_s=start_sim_s,
+                    end_sim_s=self.sim_time(),
+                    start_poses=start_poses,
+                    start_log_idx=start_log_idx,
+                    allowed_ros_errors=self._allowed_ros_errors,
+                )
+                failed_invs = []
+                for inv in inv_results:
+                    self.expectation_ledger.record(inv)
+                    if not inv.passed:
+                        failed_invs.append(inv)
+                if failed_invs:
+                    raise ExpectationFailure(failed_invs)
+        except BaseException as exc:
+            step_error = str(exc)
+            self._emit_status(
+                f"STEP {step_idx} FAIL: {title} — {step_error}",
+                event_type="step_fail",
+                step_idx=step_idx,
+            )
+            raise
+        else:
+            step_checks = [
+                {
+                    "name": r.name,
+                    "passed": r.passed,
+                    "expected": r.expected,
+                    "actual": r.actual,
+                }
+                for r in self.expectation_ledger._active_step_expectations
+            ]
+            self._emit_status(
+                f"STEP {step_idx} END: {title}",
+                event_type="step_end",
+                step_idx=step_idx,
+            )
+            self.capture_evidence_frame(
+                caption=title,
+                keyframe=True,
+                checks=step_checks,
+                step_event="step_end",
+            )
+        finally:
+            self.expectation_ledger.end_step(
+                sim_end_s=self.sim_time(),
+                wall_duration_s=time.monotonic() - start_wall,
+                passed=(step_error is None),
+                error=step_error,
+            )
 
     def _rtf(self) -> float | None:
         fn = getattr(self._backend, "rtf_sample", None)
@@ -273,6 +482,21 @@ class MarionetteSimHelper:
             self._backend.spin_once(step)
             after = self._backend.sim_time()
 
+            # Continuous 10 Hz sim-time sampling for smooth video motion.
+            if (
+                self.expectation_ledger.current_step_idx > 0
+                and len(self.evidence_recorder.frames) < self._evidence_max_frames
+                and (
+                    self._last_evidence_sim_t is None
+                    or after - self._last_evidence_sim_t >= self._evidence_sample_dt_s - _SIM_EPS
+                )
+            ):
+                self.capture_evidence_frame(
+                    caption=description or self.expectation_ledger.current_step_title,
+                    keyframe=False,
+                    step_event="motion",
+                )
+
             if predicate is not None and predicate():
                 return True
 
@@ -315,17 +539,52 @@ class MarionetteSimHelper:
         *,
         sim_timeout_s: float,
         description: str = "condition",
+        fail_log: str | None = None,
+        stuck_fn: Callable[[], Any] | None = None,
+        stuck_s: float | None = None,
     ) -> float:
-        """Spin until ``predicate()`` returns True or ``sim_timeout_s`` elapses in sim-time."""
+        """Spin until ``predicate()`` returns True, aborting early on ``fail_log`` or stall."""
         timeout = _validate_non_negative_finite(sim_timeout_s, "sim_timeout_s")
         start_t = self._backend.sim_time()
         if predicate():
             return start_t
 
+        start_log_idx = self._log_count()
+        last_val = stuck_fn() if callable(stuck_fn) else None
+        last_change_t = start_t
+        stuck_limit = (
+            _validate_non_negative_finite(stuck_s, "stuck_s") if stuck_s is not None else None
+        )
+
+        def _check() -> bool:
+            nonlocal last_val, last_change_t
+            if predicate():
+                return True
+            if fail_log:
+                lines_fn = getattr(self._backend, "log_lines", None)
+                lines = list(lines_fn())[start_log_idx:] if callable(lines_fn) else []
+                for line in lines:
+                    if fail_log in line:
+                        raise AssertionError(
+                            f"Aborted waiting for {description!r} (problem_logged): {line}"
+                        )
+            if callable(stuck_fn) and stuck_limit is not None:
+                cur_val = stuck_fn()
+                now_t = self._backend.sim_time()
+                if cur_val != last_val:
+                    last_val = cur_val
+                    last_change_t = now_t
+                elif now_t - last_change_t >= stuck_limit - _SIM_EPS:
+                    raise AssertionError(
+                        f"Aborted waiting for {description!r} (stuck): value {cur_val!r} "
+                        f"unchanged for {now_t - last_change_t:.3f}s sim-time"
+                    )
+            return False
+
         target_t = start_t + timeout
         matched = self._spin_until(
             target_t=target_t,
-            predicate=predicate,
+            predicate=_check,
             description=description,
             on_stall=lambda current_t: AssertionError(
                 f"Timed out waiting for {description!r}: sim-time stalled at {current_t:.3f}s "
@@ -359,6 +618,33 @@ class MarionetteSimHelper:
         finally:
             unpaused = self._backend.unpause()
         return moved and unpaused
+
+    def run_sequence(
+        self,
+        seq: ScenarioSequence,
+        *,
+        audit_invariants: bool = False,
+    ) -> dict[str, float]:
+        """Run a ``ScenarioSequence`` while recording steps, timeline events, and evidence frames."""
+        stages = getattr(seq, "_stages", [])
+        total_steps = sum(len(steps) for _, steps in stages)
+        if total_steps > 0:
+            self.set_total_steps(total_steps)
+        stage_timings: dict[str, float] = {}
+        for stage_name, steps in stages:
+            stage_start = self.sim_time()
+            self._emit_status(f"[stage:{stage_name}] start", event_type="stage_start")
+            for label, fn in steps:
+                with self.step(f"{stage_name}:{label}", audit_invariants=audit_invariants):
+                    fn()
+            elapsed = self.sim_time() - stage_start
+            stage_timings[stage_name] = elapsed
+            self._emit_status(
+                f"[stage:{stage_name}] end ({elapsed:.2f}s sim)",
+                event_type="stage_end",
+            )
+        self.stage_timings.update(stage_timings)
+        return stage_timings
 
     def sequence(self) -> ScenarioSequence:
         """Return a fresh ``ScenarioSequence`` for sim-time stage timing."""

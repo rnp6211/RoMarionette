@@ -90,33 +90,27 @@ def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
                 ),
             )
         )
-        stages = {
-            row["stage"]: float(row["sim_time_s"])
-            for row in seq.run(
-                marionette_sim.sim_time,
-                on_stage=lambda ev, name, dt: marionette_sim._emit_status(
-                    f"[stage:{name}] {ev}" + (f" ({dt:.2f}s sim)" if ev == "end" else ""),
-                    event_type=f"stage_{ev}",
-                ),
-                on_step=lambda ev, stage, label, dt: marionette_sim._emit_status(
-                    f"[stage:{stage}] {'->' if ev == 'start' else '<-'} {label}"
-                    + (f" OK ({dt:.2f}s sim)" if ev == "end" else ""),
-                    event_type=f"step_{ev}",
-                ),
-            )
-        }
-        marionette_sim.stage_timings.update(stages)
+        stages = marionette_sim.run_sequence(seq)
 
         assert stages["approach"] > 0.0
         assert stages["hold"] >= 0.99
-        marionette_sim.assert_log_absent("FATAL")
+        marionette_sim.expect.metric_in_range(
+            "approach_sim_s", stages["approach"], 0.01, 20.0, unit="s"
+        )
+        marionette_sim.expect.log_absent("FATAL")
 
         forensics = marionette_sim.capture_forensics(["rover_alpha", "rover_beta"])
+        marionette_sim.expect.that(
+            "rover_beta_pose_present",
+            forensics["poses"]["rover_beta"] is not None,
+            expected="non-null rover_beta pose",
+            actual=str(forensics["poses"]["rover_beta"]),
+            entity="rover_beta",
+        )
         assert float(forensics["sim_time"]) > 0.0
-        assert forensics["poses"]["rover_beta"] is not None
 
         rtf_fn = getattr(marionette_sim._backend, "rtf_sample", None)
         if callable(rtf_fn):
             rtf = rtf_fn()
             if rtf is not None:
-                assert rtf > 0.1
+                marionette_sim.expect.rtf_above(0.1)

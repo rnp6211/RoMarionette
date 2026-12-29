@@ -10,6 +10,7 @@ ENV UV_CACHE_DIR=/opt/uv_cache \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
+        ffmpeg \
         ros-humble-ros-gz-sim \
         ros-humble-ros-gz-bridge \
         python3-colcon-common-extensions \

@@ -171,6 +171,29 @@ class RefsConfig(_StrictModel):
     sources: list[RefSourceConfig] = Field(default_factory=list)
 
 
+class TestingInvariantsConfig(_StrictModel):
+    """Post-step invariant checks run automatically after each scenario step."""
+
+    __test__ = False
+
+    enabled: bool = True
+    clock_advancing: bool = True
+    no_fatal_ros_logs: bool = True
+    bringup_grace_sim_s: float = Field(default=3.0, ge=0.0)
+    min_rtf: float | None = Field(default=None, gt=0.0)
+    max_pose_jump_m: float | None = Field(default=None, gt=0.0)
+
+
+class TestingConfig(_StrictModel):
+    """Expectation-driven testing, invariant, and evidence sheet configuration."""
+
+    __test__ = False
+
+    require_expectations: Literal["off", "warn", "error"] = "warn"
+    evidence_max_tiles: int = Field(default=16, ge=1)
+    invariants: TestingInvariantsConfig = Field(default_factory=TestingInvariantsConfig)
+
+
 class MarionetteConfig(_StrictModel):
     """Root schema for `marionette.yaml`."""
 
@@ -186,6 +209,7 @@ class MarionetteConfig(_StrictModel):
     performance_budgets: PerformanceBudgetsConfig = Field(default_factory=PerformanceBudgetsConfig)
     audit: AuditConfig = Field(default_factory=AuditConfig)
     refs: RefsConfig = Field(default_factory=RefsConfig)
+    testing: TestingConfig = Field(default_factory=TestingConfig)
     robots: dict[str, RobotConfig] = Field(default_factory=dict)
 
     @field_validator("topics")
@@ -263,6 +287,8 @@ __all__ = [
     "TargetProfileName",
     "TestSuiteConfig",
     "TestTier",
+    "TestingConfig",
+    "TestingInvariantsConfig",
     "load_client_config",
     "load_workspace_config",
     "parse_priority",

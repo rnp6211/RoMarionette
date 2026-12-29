@@ -71,7 +71,10 @@ RoMarionette/
 ## 6. Verification, Profiling & Forensic Artifact Bundles
 
 Every `pytest` run with `--marionette-artifact-dir <dir>` produces a self-contained bundle:
-- `diagnosis.json` — Automated failure classification (`HEALTHY`, `TOPIC_MISSING`, `CLOCK_STALL`, `DRIFT_EXCEEDED`, `POSE_CONVERGENCE`, `BUDGET_BREACH`, `ROS_LOG_ERROR`).
+- `diagnosis.json` — Automated failure classification (`HEALTHY`, `EXPECTATION_FAILED`, `INVARIANT_VIOLATION`, `ZERO_EXPECTATIONS`, `TOPIC_MISSING`, `CLOCK_STALL`, `DRIFT_EXCEEDED`, `POSE_CONVERGENCE`, `BUDGET_BREACH`, `ROS_LOG_ERROR`), plus `bringup_warnings` separated from runtime logs.
+- `expectations.json` & `steps.json` — Structured `EXPECTED` vs `ACTUAL` expectation ledger and step timings.
+- `evidence_sheet.svg` & `raw_frames/frames_meta.json` — Zero-dependency 4-column 2D tactical map + oriented robot footprints (parsed from `.sdf`), HUD overlays, and crimson failure callouts.
+- `evidence_sheet.png`, `evidence.mp4`, `comparison.mp4` & `media_status.json` — Optional `[media]` (`pillow`) + `ffmpeg` renders via `--render-media` or offline `romarionette render <bundle_dir>`.
 - `summary.json`, `metrics.json`, `forensics.json` (with `pose_history` ring buffer, `last_cmd_vel`, `topic_counts`, `topic_hz`).
 - `timeline.jsonl` — Sim-time ordered stage/step/heartbeat events (5s default wall heartbeat).
 - `rosout.log` & `sim.log` — Live ROS 2 `/rosout` logs and Gazebo/bridge stdout+stderr.

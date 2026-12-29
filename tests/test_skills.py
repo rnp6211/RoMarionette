@@ -41,6 +41,8 @@ REQUIRED_HEADINGS = [
 def _line_limit(slug: str) -> int:
     if slug == "marionette-guide":
         return 350
+    if slug == "marionette-testing":
+        return 300
     if slug in {"marionette-artifact-debugging", "marionette-client-web"}:
         return 250
     return 80

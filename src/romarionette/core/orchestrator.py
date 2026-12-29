@@ -127,6 +127,8 @@ class TestRunConfig:
     git_commit: str = "unknown"
     backend: str | None = None
     progress: str = "auto"
+    render_media: bool = False
+    require_expectations: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +225,8 @@ def run_test_session(
                 stage=run_cfg.stage,
                 artifact_dir=artifact_dir / suite_name,
                 profile=run_cfg.profile,
+                render_media=run_cfg.render_media,
+                require_expectations=run_cfg.require_expectations,
             )
             timeline.append(
                 {

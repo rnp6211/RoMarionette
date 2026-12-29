@@ -265,3 +265,80 @@ def test_empty_and_non_mapping_yaml_raises_value_error(tmp_path: Path, raw_conte
     client_path.write_text(raw_content, encoding="utf-8")
     with pytest.raises(ValueError, match="Expected YAML mapping"):
         load_client_config(client_path)
+
+
+def test_testing_config_defaults_and_overrides(tmp_path: Path) -> None:
+    minimal_yaml = """
+version: 1
+project: rover-alpha
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+"""
+    manifest_path = tmp_path / "marionette.yaml"
+    manifest_path.write_text(minimal_yaml, encoding="utf-8")
+    cfg = load_workspace_config(manifest_path)
+
+    assert cfg.testing.require_expectations == "warn"
+    assert cfg.testing.evidence_max_tiles == 16
+    assert cfg.testing.invariants.enabled is True
+    assert cfg.testing.invariants.clock_advancing is True
+    assert cfg.testing.invariants.no_fatal_ros_logs is True
+    assert cfg.testing.invariants.bringup_grace_sim_s == 3.0
+    assert cfg.testing.invariants.min_rtf is None
+    assert cfg.testing.invariants.max_pose_jump_m is None
+
+    custom_yaml = """
+version: 1
+project: rover-alpha
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+testing:
+  require_expectations: error
+  evidence_max_tiles: 12
+  invariants:
+    enabled: true
+    clock_advancing: true
+    no_fatal_ros_logs: true
+    bringup_grace_sim_s: 2.5
+    min_rtf: 0.4
+    max_pose_jump_m: 1.5
+"""
+    manifest_path.write_text(custom_yaml, encoding="utf-8")
+    custom_cfg = load_workspace_config(manifest_path)
+    assert custom_cfg.testing.require_expectations == "error"
+    assert custom_cfg.testing.evidence_max_tiles == 12
+    assert custom_cfg.testing.invariants.bringup_grace_sim_s == 2.5
+    assert custom_cfg.testing.invariants.min_rtf == 0.4
+    assert custom_cfg.testing.invariants.max_pose_jump_m == 1.5
+
+
+@pytest.mark.parametrize(
+    "bad_testing",
+    [
+        {"require_expectations": "strict"},
+        {"evidence_max_tiles": 0},
+        {"invariants": {"bringup_grace_sim_s": -1.0}},
+        {"invariants": {"unknown_key": True}},
+        {"invariants": {"min_rtf": -0.1}},
+        {"invariants": {"max_pose_jump_m": 0.0}},
+    ],
+)
+def test_testing_config_validation_errors(bad_testing: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        MarionetteConfig(
+            version=1,
+            project="rover",
+            target=TargetConfig(
+                profile="humble-fortress",
+                ubuntu="22.04",
+                ros_distro="humble",
+                gazebo="fortress",
+            ),
+            testing=bad_testing,  # type: ignore[arg-type]
+        )

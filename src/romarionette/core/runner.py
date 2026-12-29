@@ -273,6 +273,8 @@ def execute_test_suite(
     artifact_dir: Path | None = None,
     profile: str | None = None,
     stream_output: bool | None = None,
+    render_media: bool = False,
+    require_expectations: str | None = None,
 ) -> SuiteExecutionResult:
     """Execute a configured test suite in ``workspace_root`` with ``ROS_DOMAIN_ID`` set."""
     if not name or not name.strip():
@@ -305,6 +307,10 @@ def execute_test_suite(
             command.append(f"--marionette-artifact-dir={artifact_dir.resolve()}")
         if profile is not None:
             command.append(f"--marionette-profile={profile}")
+        if render_media:
+            command.append("--marionette-render-media")
+        if require_expectations is not None:
+            command.append(f"--marionette-require-expectations={require_expectations}")
 
     should_stream = (progress == "on") if stream_output is None else stream_output
     if runner is None:

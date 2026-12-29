@@ -79,7 +79,10 @@
 | `Tier HIL` deterministic serial/UDP replay harness (`core/hil.py`) | **DONE** | Verified over real `127.0.0.1` UDP loopback + lazy `pyserial` |
 | Passive Observe Mode (`romarionette test --attach --observe`) | **PLANNED (M4)** | Monitor a manual/TUI sim without launching/killing Gazebo; flush bundle & ledger on Ctrl-C |
 | Rich Evaluation-Only Sim-Harness Primitives (`truth_pose` vs `estimated_pose`, `assert_no_drift`, `assert_no_slip`, `assert_moving`, `assert_rtf_above`, `distance_between`, `spawn_box_obstacle`, `remove_entity`, `get_lifecycle_state`, `call_trigger`, `tf_pose`) | **PLANNED (M4)** | Competition-grade verification without leaking ground truth into robot nodes |
-| Statistical Multi-Trial & Paired A/B Runner (`--repeats N`, `--ab-compare`) | **PLANNED (M5)** | Median/p95/max spread reporting; explicit `UNVERIFIED` verdict when incomplete |
+| Expectation-vs-Reality engine (`step()`, `expect.*`, `expect.soft()`, `expectations.json`, `steps.json`, `ZERO_EXPECTATIONS` gate) | **DONE** | Post-step invariants, startup-noise separation, `wait_until` early abort (`fail_log`, `stuck_s`) |
+| Interleaved Statistical A/B Runner (`romarionette compare`) | **DONE** | Default 3 interleaved rounds, Student-t 95% CI, single-axis guard, `comparison.json` + `comparison.html` |
+| Headless 2D Tactical Visual Evidence (`evidence_sheet.svg`, `raw_frames/frames_meta.json`, optional `[media]` PNG/MP4 + `romarionette render`) | **DONE** | Parses Gazebo `.sdf` map & robot footprints; honest `media_status.json`; 3-beat failure freeze-frame |
+| Startup-noise log classification (first 3 sim-seconds bringup warnings separated from runtime errors) | **DONE** | Keeps `diagnosis.json` free of false-positive bringup errors |
 
 ### §4.4 Profiler, Chaos & Static Audit
 
@@ -99,7 +102,7 @@
 | Optional native `.mcap` writer/reader (`flush_mcap`, `load_mcap_events`) + `[mcap]` optional extra + `romarionette replay` | **DONE** | JSONL fallback when `mcap` not installed; strict mode raises `RuntimeError` |
 | `BaselineDiff` regression gating & append-only `benchmark_ledger.jsonl` | **DONE** | Exit code 3 on regression |
 | Perception eval (`evaluate_detections`, 3D→2D projection, SVG snapshots, `harvest`) | **DONE** | Single-camera detection & ID-switch metrics |
-| Startup-noise log classification (first 3 sim-seconds bringup warnings separated from runtime errors) | **PLANNED (M4)** | Keeps `diagnosis.json` free of false-positive bringup errors |
+| Startup-noise log classification (first 3 sim-seconds bringup warnings separated from runtime errors) | **DONE** | Keeps `diagnosis.json` free of false-positive bringup errors |
 | Multi-camera 3D surround-tracking & occluded track-merge evaluation | **PLANNED (M5)** | Extends `perception_eval.py` for multi-camera benchmarks |
 
 ### §4.6 Textual TUI Cockpit

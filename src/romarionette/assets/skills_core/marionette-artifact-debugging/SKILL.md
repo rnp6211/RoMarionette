@@ -22,12 +22,15 @@ Fast, structured triage guide for diagnosing failing or slow Marionette simulati
 ## Reference Boilerplate
 
 ### 1. 60-Second Triage Read Order
-1. `diagnosis.json` — Automated failure categories (`TOPIC_MISSING`, `CLOCK_STALL`, `DRIFT_EXCEEDED`, `POSE_CONVERGENCE`, `BUDGET_BREACH`, `ROS_LOG_ERROR`), last transitions, and `WARN`/`ERROR`/`FATAL` lines.
-2. `summary.json` — Pass/fail, `git_commit`, `model_sha256`, `sim_time_s`, and `budget_breaches`.
-3. `forensics.json` — Pre-teardown `poses`, `pose_history` trajectory ring buffer, `last_cmd_vel`, `topic_hz`, `topic_counts`, `stage_timings`, `rtf`, and `rss_mb`.
-4. `timeline.jsonl` — Chronological `isolation_scope`, `stage_*`, `step_*`, and 5s `heartbeat` events.
-5. `rosout.log` & `sim.log` — ROS 2 node logs and Gazebo/bridge stdout+stderr.
-6. `profiles/` — `rss_cpu_timeline.svg`, `cpu_flamegraph.svg`, `cpu_profile.txt`, `heap_summary.json`, `telemetry.csv`, and `summary.json`.
+1. `diagnosis.json` — Automated failure categories (`EXPECTATION_FAILED`, `INVARIANT_VIOLATION`, `ZERO_EXPECTATIONS`, `TOPIC_MISSING`, `CLOCK_STALL`, `DRIFT_EXCEEDED`, `POSE_CONVERGENCE`, `BUDGET_BREACH`, `ROS_LOG_ERROR`), `bringup_warnings` separated from runtime `ros_log_warnings_errors`, and last transitions.
+2. `expectations.json` & `steps.json` — Structured `EXPECTED` vs `ACTUAL` deltas and per-step pass/fail timings.
+3. `root_cause_card.txt` — Copy-pasteable `EXPECTED / ACTUAL / DELTA` failure summary and `romarionette replay` command.
+4. `evidence_sheet.svg` (plus optional `evidence_sheet.png` / `evidence.mp4` via `romarionette render <bundle_dir>` and honest `media_status.json`) — 2D SDF arena map, robot footprints, green dashed expected tolerance ring, and crimson `#ef4444` error callouts.
+5. `summary.json` — Pass/fail, `git_commit`, `model_sha256`, `sim_time_s`, `expectations_summary`, and `budget_breaches`.
+6. `forensics.json` — Pre-teardown `poses`, `pose_history` trajectory ring buffer, `last_cmd_vel`, `topic_hz`, `topic_counts`, `stage_timings`, `rtf`, and `rss_mb`.
+7. `timeline.jsonl` — Chronological `isolation_scope`, `stage_*`, `step_*`, and 5s `heartbeat` events.
+8. `rosout.log` & `sim.log` — ROS 2 node logs and Gazebo/bridge stdout+stderr.
+9. `profiles/` — `rss_cpu_timeline.svg`, `cpu_flamegraph.svg`, `cpu_profile.txt`, `heap_summary.json`, `telemetry.csv`, and `summary.json`.
 
 ### 2. Symptom -> Root-Cause Matrix
 - **`TOPIC_MISSING`:** Check `sim.log` for missing `ros_gz_bridge` mapping or crashed node; verify `topic_counts` in `forensics.json`.

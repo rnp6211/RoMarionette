@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from romarionette.core.expectations import ExpectationFacade, ExpectationLedger
 from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
 from romarionette.core.orchestrator import CaseReport, render_junit_xml
 from romarionette.core.profiler import (
@@ -25,9 +26,16 @@ from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
 from romarionette.core.reporter import RunSummary, format_root_cause_card, write_artifact_bundle
 from romarionette.core.runner import WAVE_ORDER
 from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
+from romarionette.core.visual_evidence import (
+    EvidenceRecorder,
+    load_sdf_map_geometry,
+    render_bundle_media,
+)
 
 _HELPERS_KEY = "_marionette_helpers"
 _CASES_KEY = "_marionette_cases"
+_EXPECT_LEDGERS_KEY = "_marionette_expect_ledgers"
+_EXPECT_RECORDERS_KEY = "_marionette_expect_recorders"
 _PROFILER_KEY = "_marionette_profiler"
 _DEEP_PROFILER_KEY = "_marionette_deep_profiler"
 
@@ -250,6 +258,19 @@ def pytest_addoption(parser: Any) -> None:
         help="Filter @covers tests strictly by tier (unit, 1, 2, 3, hil).",
     )
     group.addoption(
+        "--marionette-render-media",
+        action="store_true",
+        default=False,
+        help="Opt-in to render evidence_sheet.png and evidence.mp4 when [media]/ffmpeg exist.",
+    )
+    group.addoption(
+        "--marionette-require-expectations",
+        action="store",
+        default=None,
+        choices=["off", "warn", "error"],
+        help="Override testing.require_expectations gate (off|warn|error).",
+    )
+    group.addoption(
         "--marionette-stage",
         action="store",
         default=None,
@@ -417,14 +438,38 @@ def _resolve_git_commit() -> str:
     return "unknown"
 
 
+def _find_manifest_world_shapes(
+    manifest: MarionetteConfig | None, manifest_path: Path | None
+) -> list[Any]:
+    if manifest is None or manifest_path is None:
+        return []
+    root = manifest_path.parent
+    world_name = manifest.simulation.world_name
+    for candidate in root.rglob(f"{world_name}.sdf"):
+        shapes = load_sdf_map_geometry(candidate)
+        if shapes:
+            return shapes
+    return []
+
+
 def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     raw_dir = session.config.getoption("--marionette-artifact-dir", default=None)
     if not raw_dir:
         return
     artifact_dir = Path(raw_dir)
     helpers: dict[str, MarionetteSimHelper] = getattr(session.config, _HELPERS_KEY, {})
+    expect_ledgers: dict[str, ExpectationLedger] = getattr(session.config, _EXPECT_LEDGERS_KEY, {})
+    expect_recorders: dict[str, EvidenceRecorder] = getattr(
+        session.config, _EXPECT_RECORDERS_KEY, {}
+    )
     cases: list[CaseReport] = getattr(session.config, _CASES_KEY, [])
     manifest = _load_optional_manifest(session.config)
+    raw_manifest_path = session.config.getoption("--marionette-manifest", default=None)
+    manifest_path = (
+        Path(raw_manifest_path)
+        if raw_manifest_path
+        else Path(session.config.rootpath) / "marionette.yaml"
+    )
     prof: SessionProfiler | None = getattr(session.config, _PROFILER_KEY, None)
     cpu_text: str | None = None
     cpu_svg: str | None = None
@@ -440,6 +485,14 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     metrics_by_test: dict[str, object] = {}
     forensics_by_test: dict[str, object] = {}
     log_chunks: list[str] = []
+    merged_expectations: list[dict[str, Any]] = []
+    merged_invariants: list[dict[str, Any]] = []
+    merged_steps: list[dict[str, Any]] = []
+    all_frames: list[Any] = []
+    map_shapes: list[Any] = []
+    first_failed_exp: Any | None = None
+    seen_ledgers: set[int] = set()
+
     for nodeid, helper in helpers.items():
         for entry in helper.timeline:
             all_timeline.append({"test": nodeid, **entry})
@@ -449,14 +502,71 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         log_text = helper.sim_log_text()
         if log_text:
             log_chunks.append(log_text)
+        ledger = helper.expectation_ledger
+        seen_ledgers.add(id(ledger))
+        data = ledger.to_dict()
+        merged_expectations.extend(data["expectations"])
+        merged_invariants.extend(data["invariants"])
+        merged_steps.extend(ledger.steps_to_list())
+        if first_failed_exp is None:
+            fails = ledger.failed_results()
+            if fails:
+                first_failed_exp = fails[0]
+        if helper.evidence_recorder.frames:
+            all_frames.extend(helper.evidence_recorder.frames)
+        if not map_shapes and helper.evidence_recorder.map_shapes:
+            map_shapes = list(helper.evidence_recorder.map_shapes)
+
+    for ledger in expect_ledgers.values():
+        if id(ledger) in seen_ledgers:
+            continue
+        data = ledger.to_dict()
+        merged_expectations.extend(data["expectations"])
+        merged_invariants.extend(data["invariants"])
+        merged_steps.extend(ledger.steps_to_list())
+        if first_failed_exp is None:
+            fails = ledger.failed_results()
+            if fails:
+                first_failed_exp = fails[0]
+
+    for recorder in expect_recorders.values():
+        if recorder.frames:
+            all_frames.extend(recorder.frames)
+
+    if not map_shapes and all_frames:
+        map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
+
+    expectations_payload: dict[str, Any] = {
+        "summary": {
+            "total": len(merged_expectations),
+            "passed": sum(1 for e in merged_expectations if e.get("passed")),
+            "failed": sum(1 for e in merged_expectations if not e.get("passed")),
+            "invariants_total": len(merged_invariants),
+            "invariants_failed": sum(1 for e in merged_invariants if not e.get("passed")),
+            "steps_total": len(merged_steps),
+            "steps_failed": sum(1 for s in merged_steps if not s.get("passed")),
+        },
+        "has_expectations": len(merged_expectations) > 0,
+        "expectations": merged_expectations,
+        "invariants": merged_invariants,
+    }
+
+    req_policy = session.config.getoption("--marionette-require-expectations", default=None) or (
+        manifest.testing.require_expectations if manifest is not None else "warn"
+    )
+    hollow_fail = (
+        req_policy == "error" and bool(helpers) and not expectations_payload["has_expectations"]
+    )
 
     breaches = (
         evaluate_budgets(all_telemetry, manifest.performance_budgets)
         if manifest is not None and all_telemetry
         else []
     )
-    passed = exitstatus == 0 and not breaches
+    passed = exitstatus == 0 and not breaches and not hollow_fail
     failed_msgs = [c.message for c in cases if c.status != "passed" and c.message]
+    if hollow_fail:
+        failed_msgs.append("ZERO_EXPECTATIONS: test run recorded zero explicit expectations")
     model_sha = None
     if manifest is not None and manifest.models:
         model_sha = next(iter(manifest.models.values())).sha256
@@ -483,11 +593,24 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         cpu_profile_text=cpu_text,
         cpu_flamegraph_svg=cpu_svg,
         rss_cpu_timeline_svg=render_rss_cpu_timeline_svg(all_telemetry),
+        expectations=expectations_payload,
+        steps=merged_steps,
+        evidence_frames=all_frames or None,
+        map_shapes=map_shapes or None,
+        evidence_max_tiles=manifest.testing.evidence_max_tiles if manifest is not None else 16,
+        bringup_grace_sim_s=manifest.testing.invariants.bringup_grace_sim_s
+        if manifest is not None
+        else 3.0,
     )
     (artifact_dir / "junit.xml").write_text(
         render_junit_xml(summary.suite, cases), encoding="utf-8"
     )
     stream = getattr(sys, "__stderr__", None) or sys.stderr
+    if session.config.getoption("--marionette-render-media", default=False) and all_frames:
+        media_status = render_bundle_media(artifact_dir, formats=("png", "mp4"))
+        stream.write(
+            f"[marionette] Visual media ({media_status.get('status')}): {media_status.get('reason')}\n"
+        )
     if not passed:
         ring = RollingRingBuffer(window_s=5.0)
         for ev in all_timeline:
@@ -500,9 +623,15 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
             )
         clip_path = artifact_dir / "failure_clip.jsonl"
         ring.flush_jsonl(clip_path)
-        card = format_root_cause_card(summary, replay_path=clip_path)
+        card = format_root_cause_card(
+            summary,
+            replay_path=str(clip_path),
+            failed_expectation=first_failed_exp,
+        )
         (artifact_dir / "root_cause_card.txt").write_text(card + "\n", encoding="utf-8")
         stream.write(card + "\n")
+    if hollow_fail and exitstatus == 0:
+        session.exitstatus = 1
     deep_mgr: DeepProfilerManager | None = getattr(session.config, _DEEP_PROFILER_KEY, None)
     if deep_mgr is not None:
         deep_status = deep_mgr.stop()
@@ -535,26 +664,66 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
         .lower()
     )
     progress_fn = make_pytest_progress_fn(request.config)
+    manifest = _load_optional_manifest(request.config)
+    raw_manifest_path = request.config.getoption("--marionette-manifest", default=None)
+    manifest_path = (
+        Path(raw_manifest_path)
+        if raw_manifest_path
+        else Path(request.config.rootpath) / "marionette.yaml"
+    )
+    inv_cfg = manifest.testing.invariants if manifest is not None else None
+    map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
     if backend_name == "ros2":
         from romarionette.core.ros_backend import Ros2SimBackend
 
-        manifest = _load_optional_manifest(request.config)
         if manifest is None:
             raise pytest.UsageError(
                 "--marionette-backend=ros2 requires a valid marionette.yaml manifest."
             )
         domain_id = request.config.getoption("--marionette-domain-id", default=None)
         backend = Ros2SimBackend(manifest, domain_id=domain_id)
-        helper = MarionetteSimHelper(backend, progress_fn=progress_fn)
+        helper = MarionetteSimHelper(
+            backend,
+            progress_fn=progress_fn,
+            invariants_config=inv_cfg,
+            map_shapes=map_shapes,
+        )
         register_sim_helper(request.node, helper)
         try:
             yield helper
         finally:
             backend.close()
         return
-    helper = MarionetteSimHelper(FakeSimBackend(), progress_fn=progress_fn)
+    helper = MarionetteSimHelper(
+        FakeSimBackend(),
+        progress_fn=progress_fn,
+        invariants_config=inv_cfg,
+        map_shapes=map_shapes,
+    )
     register_sim_helper(request.node, helper)
     yield helper
+
+
+@pytest.fixture
+def marionette_expect(request: pytest.FixtureRequest) -> ExpectationFacade:
+    """Provide ``ExpectationFacade`` bound to ``marionette_sim`` or standalone for unit tests."""
+    helpers: dict[str, MarionetteSimHelper] = getattr(request.config, _HELPERS_KEY, {})
+    helper = helpers.get(request.node.nodeid)
+    if helper is not None:
+        return helper.expect
+    store = getattr(request.config, _EXPECT_LEDGERS_KEY, None)
+    if store is None:
+        store = {}
+        setattr(request.config, _EXPECT_LEDGERS_KEY, store)
+    rec_store = getattr(request.config, _EXPECT_RECORDERS_KEY, None)
+    if rec_store is None:
+        rec_store = {}
+        setattr(request.config, _EXPECT_RECORDERS_KEY, rec_store)
+    ledger = ExpectationLedger()
+    recorder = EvidenceRecorder()
+    store[request.node.nodeid] = ledger
+    rec_store[request.node.nodeid] = recorder
+    return ExpectationFacade(helper=None, ledger=ledger, evidence_recorder=recorder)
 
 
 @pytest.fixture

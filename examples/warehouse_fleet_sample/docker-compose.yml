@@ -58,4 +58,4 @@ services:
       - TERM=xterm-256color
     tty: true
     stdin_open: true
-    command: ["sh", "-c", "pip install -q '/romarionette[tui]' && romarionette --path /workspace"]
+    command: ["sh", "-c", "apt-get update -qq && apt-get install -y -qq ffmpeg && pip install -q '/romarionette[tui,media]' && romarionette --path /workspace"]

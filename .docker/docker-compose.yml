@@ -18,7 +18,7 @@ services:
     volumes:
       - ..:/workspace
       - uv_cache:/opt/uv_cache
-    command: ["sh", "-c", "uv sync --extra dev --extra agent --extra tui && uv run pytest -m integration -v && uv run pytest tests/test_tui_pilot.py -v"]
+    command: ["sh", "-c", "uv sync --extra dev --extra agent --extra tui --extra media && uv run pytest -m integration -v && uv run pytest tests/test_tui_pilot.py -v"]
 
   mock-agent:
     profiles: ["e2e"]
@@ -70,7 +70,7 @@ services:
       [
         "bash",
         "-c",
-        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e .; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ART_DIR=examples/warehouse_fleet_sample/.marionette/artifacts/ros-e2e_$$(date -u +%Y%m%d_%H%M%S); mkdir -p $$ART_DIR; ros2 launch warehouse_sim warehouse_sim.launch.py > $$ART_DIR/sim.log 2>&1 & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; romarionette test --path examples/warehouse_fleet_sample --attach --backend ros2 --progress on --output $$ART_DIR; PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -p romarionette.pytest_plugin.plugin -o addopts='' --marionette-manifest=examples/warehouse_fleet_sample/marionette.yaml --marionette-progress=on --marionette-artifact-dir=$$ART_DIR/parity tests/integration/test_docker_ros_parity.py --marionette-backend=ros2 -v",
+        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e '.[media]'; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ART_DIR=examples/warehouse_fleet_sample/.marionette/artifacts/ros-e2e_$$(date -u +%Y%m%d_%H%M%S); mkdir -p $$ART_DIR; ros2 launch warehouse_sim warehouse_sim.launch.py > $$ART_DIR/sim.log 2>&1 & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; romarionette test --path examples/warehouse_fleet_sample --attach --backend ros2 --progress on --render-media --output $$ART_DIR; PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -p romarionette.pytest_plugin.plugin -o addopts='' --marionette-manifest=examples/warehouse_fleet_sample/marionette.yaml --marionette-progress=on --marionette-artifact-dir=$$ART_DIR/parity tests/integration/test_docker_ros_parity.py --marionette-backend=ros2 -v",
       ]
 
   ros-client-sim:
@@ -147,7 +147,7 @@ services:
       - TERM=xterm-256color
     tty: true
     stdin_open: true
-    command: ["sh", "-c", "uv sync --extra tui && uv run romarionette --path examples/warehouse_fleet_sample"]
+    command: ["sh", "-c", "uv sync --extra tui --extra media && uv run romarionette --path examples/warehouse_fleet_sample"]
 
   tui-client-py:
     profiles: ["tui"]
