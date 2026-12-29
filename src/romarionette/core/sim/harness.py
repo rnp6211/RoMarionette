@@ -137,6 +137,8 @@ class FakeSimBackend:
         self.paused: bool = bool(paused)
         self.poses: dict[str, Pose] = dict(poses) if poses is not None else {}
         self.topic_ages: dict[str, float] = dict(topic_ages) if topic_ages is not None else {}
+        self.last_cmd_vel: tuple[float, float, float] | None = None
+        self.last_cmd_vel_by_topic: dict[str, tuple[float, float, float]] = {}
 
     def sim_time(self) -> float:
         """Return current in-memory simulation time."""
@@ -178,9 +180,16 @@ class FakeSimBackend:
         if hasattr(self, "messages"):
             self.messages.clear()
 
-    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
-        """Record the last commanded velocity tuple in memory."""
-        self.last_cmd_vel = (float(vx), float(vy), float(wz))
+    def publish_cmd_vel(
+        self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
+    ) -> bool:
+        """Record the last commanded velocity tuple in memory (optionally per topic)."""
+        cmd = (float(vx), float(vy), float(wz))
+        if topic is not None:
+            self.last_cmd_vel_by_topic[topic] = cmd
+        else:
+            self.last_cmd_vel = cmd
+            self.last_cmd_vel_by_topic["/cmd_vel"] = cmd
         return True
 
     def latest_message(self, topic: str) -> tuple[float, Any] | None:
@@ -1492,12 +1501,20 @@ class MarionetteSimHelper:
             )
         return delta
 
-    def zero_cmd_vel(self) -> bool:
-        """Publish zero velocity command if supported by the backend."""
+    def publish_cmd_vel(
+        self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
+    ) -> bool:
+        """Publish a velocity command (optionally targeting a secondary robot topic)."""
         fn = getattr(self._backend, "publish_cmd_vel", None)
-        if callable(fn):
-            return bool(fn(0.0, 0.0, 0.0))
-        return False
+        if not callable(fn):
+            return False
+        if topic is not None:
+            return bool(fn(vx, vy, wz, topic=topic))
+        return bool(fn(vx, vy, wz))
+
+    def zero_cmd_vel(self, *, topic: str | None = None) -> bool:
+        """Publish zero velocity command if supported by the backend."""
+        return self.publish_cmd_vel(0.0, 0.0, 0.0, topic=topic)
 
     def reset_topic_cache(self) -> float:
         """Clear cached topic messages on the backend and return current ``sim_time`` cutoff."""

@@ -109,6 +109,7 @@ class Ros2SimBackend:
         except ImportError:
             pass
         self._cmd_vel_pub = self._node.create_publisher(Twist, self._topic_cmd_vel, 10)
+        self._cmd_vel_pubs: dict[str, Any] = {self._topic_cmd_vel: self._cmd_vel_pub}
         self._messages: dict[str, tuple[float, Any]] = {}
         self.topic_hz: dict[str, float] = {}
         self._robot_entity = "rover_beta"
@@ -178,13 +179,22 @@ class Ros2SimBackend:
         """Return a shallow snapshot of observed message counts per topic."""
         return dict(self._counts)
 
-    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
-        self.last_cmd_vel = (float(vx), float(vy), float(wz))
+    def publish_cmd_vel(
+        self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
+    ) -> bool:
+        target = topic or self._topic_cmd_vel
+        pub = self._cmd_vel_pubs.get(target)
+        if pub is None:
+            pub = self._node.create_publisher(self._twist_cls, target, 10)
+            self._cmd_vel_pubs[target] = pub
+        cmd = (float(vx), float(vy), float(wz))
+        if topic is None or target == self._topic_cmd_vel:
+            self.last_cmd_vel = cmd
         twist = self._twist_cls()
-        twist.linear.x = float(vx)
-        twist.linear.y = float(vy)
-        twist.angular.z = float(wz)
-        self._cmd_vel_pub.publish(twist)
+        twist.linear.x = cmd[0]
+        twist.linear.y = cmd[1]
+        twist.angular.z = cmd[2]
+        pub.publish(twist)
         return True
 
     def latest_message(self, topic: str) -> tuple[float, Any] | None:

@@ -446,3 +446,17 @@ def test_robotics_motion_and_log_assertions() -> None:
         helper.assert_log_absent("INFO")
     ev = helper.note_event("dock_reached", {"ok": True})
     assert ev.topic == "/marionette/marker"
+
+
+def test_publish_cmd_vel_supports_secondary_robot_topic() -> None:
+    backend = FakeSimBackend(sim_t=0.0, dt=0.1)
+    helper = MarionetteSimHelper(backend)
+
+    assert helper.publish_cmd_vel(0.25, 0.0, 0.05, topic="/rover_alpha/cmd_vel") is True
+    assert backend.last_cmd_vel_by_topic["/rover_alpha/cmd_vel"] == (0.25, 0.0, 0.05)
+
+    assert helper.zero_cmd_vel(topic="/rover_alpha/cmd_vel") is True
+    assert backend.last_cmd_vel_by_topic["/rover_alpha/cmd_vel"] == (0.0, 0.0, 0.0)
+
+    assert helper.publish_cmd_vel(0.1, 0.0, 0.0) is True
+    assert backend.last_cmd_vel == (0.1, 0.0, 0.0)
