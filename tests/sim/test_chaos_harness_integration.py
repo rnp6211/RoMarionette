@@ -479,3 +479,135 @@ def test_chaos_session_cleans_up_on_exception() -> None:
     assert session.active_map_shapes() == []
     assert session.active_labels() == []
     assert any(ev["event"] == "chaos_end" for ev in helper.timeline)
+
+
+def test_marionette_chaos_fixture_reversed_order(tmp_path: Path) -> None:
+    manifest = tmp_path / "marionette.yaml"
+    manifest.write_text(
+        """
+version: 1
+project: reversed_chaos
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+chaos:
+  profiles:
+    brownout:
+      seed: 17
+""",
+        encoding="utf-8",
+    )
+    test_file = tmp_path / "test_reversed.py"
+    test_file.write_text(
+        """
+def test_reversed_fixture_order(marionette_chaos, marionette_sim):
+    assert marionette_chaos is not None
+    assert marionette_chaos is marionette_sim.active_chaos
+    assert marionette_chaos.profile_name == "brownout"
+    assert marionette_chaos.seed == 17
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(test_file),
+            "--marionette-chaos",
+            "brownout",
+            "-q",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_chaos_session_pid_resolver_offline_adapter_and_cleanup_guard() -> None:
+    backend = FakeSimBackend(sim_t=0.0, dt=0.1, poses={"rover": Pose(0.0, 0.0)})
+    helper = MarionetteSimHelper(backend)
+
+    # 1. pid_resolver is invoked for process_name-only specs.
+    resolved_names: list[str] = []
+    signals_sent: list[tuple[int, int]] = []
+    profile = ChaosProfile(
+        name="proc_name_chaos",
+        seed=33,
+        process_faults=(
+            ProcessFaultSpec(
+                process_name="nav_node",
+                action="freeze",
+                window=SimWindow(0.0, 2.0),
+            ),
+        ),
+    )
+
+    def _fake_resolver(name: str) -> list[int]:
+        resolved_names.append(name)
+        return [8765]
+
+    with (
+        patch(
+            "romarionette.core.sim.chaos.process.os.kill",
+            side_effect=lambda pid, sig: signals_sent.append((pid, sig)),
+        ),
+        patch("romarionette.core.sim.chaos.process.signal.SIGSTOP", 19, create=True),
+        patch("romarionette.core.sim.chaos.process.signal.SIGCONT", 18, create=True),
+        helper.chaos(profile, pid_resolver=_fake_resolver) as session,
+    ):
+        helper.wait_sim(0.2)
+        assert session.stats.backend_info.get("bridge_mode") == "offline_adapter"
+        assert session.spawn_obstacle("obs_off", Pose(1.0, 0.0), (0.5, 0.5, 0.5)) is True
+        assert session.apply_wrench("rover", force_xyz=(1.0, 0.0, 0.0)) is True
+        # skid_entity still updates FakeSimBackend pose.
+        assert session.skid_entity("rover", dx=0.5) is True
+        assert backend.pose("rover") == Pose(0.5, 0.0, 0.0, 0.0)
+
+    assert "nav_node" in resolved_names
+    assert (8765, 19) in signals_sent
+    assert (8765, 18) in signals_sent
+
+    # Imperative offline adapter events are explicitly tagged.
+    events_by_action = {ev.action: ev for ev in session.events}
+    assert events_by_action["spawn_obstacle"].detail.get("offline_adapter") is True
+    assert events_by_action["apply_wrench"].detail.get("offline_adapter") is True
+    assert events_by_action["remove_obstacle"].detail.get("offline_adapter") is True
+
+    # Calling imperative methods after cleanup raises RuntimeError.
+    with pytest.raises(RuntimeError, match="cleaned up"):
+        session.spawn_obstacle("late_box", Pose(0.0, 0.0), (0.5, 0.5, 0.5))
+    with pytest.raises(RuntimeError, match="cleaned up"):
+        session.skid_entity("rover", dx=0.1)
+    with pytest.raises(RuntimeError, match="cleaned up"):
+        session.apply_wrench("rover", force_xyz=(1.0, 0.0, 0.0))
+
+    # Unresolved process_name logs a warning cleanly once (never crashes).
+    warn_profile = ChaosProfile(
+        name="missing_proc",
+        seed=1,
+        process_faults=(
+            ProcessFaultSpec(
+                process_name="definitely_missing_proc",
+                action="freeze",
+                window=SimWindow(0.0, 2.0),
+            ),
+        ),
+    )
+    with (
+        patch("romarionette.core.sim.harness.logger.warning") as mock_warn,
+        helper.chaos(warn_profile, pid_resolver=lambda _n: []),
+    ):
+        helper.wait_sim(0.3)
+    assert mock_warn.call_count == 1
+
+    # format_root_cause_card falls back to "unknown" when profile is None.
+    summary = RunSummary(suite="s", passed=False, git_commit="abc", failure_reason="fail")
+    card = format_root_cause_card(
+        summary, chaos_info={"profile": None, "seed": 5, "events_fired": 0}
+    )
+    assert "Chaos: unknown (seed=5, events=0)" in card

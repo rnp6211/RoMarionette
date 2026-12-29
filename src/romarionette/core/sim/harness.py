@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import subprocess
@@ -9,6 +10,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, runtime_checkable
 
@@ -201,8 +203,38 @@ class FakeSimBackend:
         return list(getattr(self, "logs", []))
 
 
+logger = logging.getLogger(__name__)
+
+
+def _default_pid_resolver(process_name: str) -> list[int]:
+    """Resolve matching PIDs via Linux ``/proc`` ``comm``/``cmdline`` (empty elsewhere)."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return []
+    pids: list[int] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+            cmdline = (
+                (entry / "cmdline")
+                .read_bytes()
+                .replace(b"\x00", b" ")
+                .decode("utf-8", errors="ignore")
+                .strip()
+            )
+        except OSError:
+            continue
+        if process_name == comm or process_name in cmdline:
+            pids.append(int(entry.name))
+    return pids
+
+
 class _BackendBridgeAdapter:
     """Offline fallback bridge adapter for backends without a Gazebo ``SimBridgeClient``."""
+
+    is_offline_adapter: bool = True
 
     def __init__(self, backend: SimBackend) -> None:
         self._backend = backend
@@ -261,10 +293,12 @@ class ChaosSession:
         pose_lookup: Callable[[str], Pose | None],
         auditor: PostStepInvariantAuditor | None = None,
         sim_time_fn: Callable[[], float] | None = None,
+        pid_resolver: Callable[[str], list[int]] | None = None,
         epoch_s: float = 0.0,
     ) -> None:
         self._profile = profile
         self._bridge = bridge
+        self._is_offline_adapter = bool(getattr(bridge, "is_offline_adapter", False))
         self._pose_lookup = pose_lookup
         self._auditor = auditor
         self._sim_time_fn: Callable[[], float] = (
@@ -272,13 +306,28 @@ class ChaosSession:
         )
         self._engine = ChaosEngine(seed=profile.seed, epoch_s=epoch_s)
         self._engine.set_backend("bridge", type(bridge).__name__)
+        if self._is_offline_adapter:
+            self._engine.set_backend("bridge_mode", "offline_adapter")
         self._last_sim_time_s = epoch_s
         self._cleaned_up = False
         self._imperative_obstacles: dict[str, ObstacleChaosSpec] = {}
+        self._warned_unresolved_procs: set[str] = set()
 
         def _on_skid(entity: str, _new_pose: Pose) -> None:
             if self._auditor is not None:
                 self._auditor.exempt_next_pose_jump(entity)
+
+        base_resolver = pid_resolver if pid_resolver is not None else _default_pid_resolver
+
+        def _resolving_with_warning(name: str) -> list[int]:
+            pids = list(base_resolver(name))
+            if not pids and name not in self._warned_unresolved_procs:
+                self._warned_unresolved_procs.add(name)
+                logger.warning(
+                    "Chaos process fault target %r matched no PIDs; fault was not applied.",
+                    name,
+                )
+            return pids
 
         self._env_ctrl = EnvironmentChaosController(
             bridge,
@@ -289,7 +338,11 @@ class ChaosSession:
             on_skid=_on_skid,
             engine=self._engine,
         )
-        self._proc_ctrl = ProcessChaosController(profile.process_faults, engine=self._engine)
+        self._proc_ctrl = ProcessChaosController(
+            profile.process_faults,
+            pid_resolver=_resolving_with_warning,
+            engine=self._engine,
+        )
         self._compute_ctrl: ComputeStressController | None = (
             ComputeStressController(profile.compute_stress, engine=self._engine)
             if profile.compute_stress is not None
@@ -372,6 +425,13 @@ class ChaosSession:
             actions.extend(self._compute_ctrl.tick(self._last_sim_time_s))
         return actions
 
+    def _require_active(self, method: str) -> None:
+        if self._cleaned_up:
+            raise RuntimeError(
+                f"Cannot call ChaosSession.{method}() after session {self._profile.name!r} "
+                "has been cleaned up."
+            )
+
     def skid_entity(
         self,
         entity: str,
@@ -380,6 +440,7 @@ class ChaosSession:
         dyaw: float = 0.0,
     ) -> bool:
         """Displace ``entity`` via the bridge and exempt that single pose jump."""
+        self._require_active("skid_entity")
         current_pose = self._pose_lookup(entity)
         if current_pose is None:
             return False
@@ -406,19 +467,23 @@ class ChaosSession:
         torque_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> bool:
         """Apply a one-shot wrench impulse via the bridge and record a chaos event."""
+        self._require_active("apply_wrench")
         ok = bool(self._bridge.apply_wrench(entity, force_xyz=force_xyz, torque_xyz=torque_xyz))
         if ok:
             sim_t = float(self._sim_time_fn())
+            detail: dict[str, Any] = {
+                "entity": entity,
+                "force_xyz": list(force_xyz),
+                "torque_xyz": list(torque_xyz),
+            }
+            if self._is_offline_adapter:
+                detail["offline_adapter"] = True
             self._engine.record(
                 sim_t,
                 "environment",
                 f"wrench:{entity}",
                 "apply_wrench",
-                {
-                    "entity": entity,
-                    "force_xyz": list(force_xyz),
-                    "torque_xyz": list(torque_xyz),
-                },
+                detail,
             )
             self._engine.bump("environment_wrenches_applied")
         return ok
@@ -432,26 +497,30 @@ class ChaosSession:
         static: bool = True,
     ) -> bool:
         """Spawn a box obstacle immediately and track it for cleanup and evidence overlays."""
+        self._require_active("spawn_obstacle")
         ok = bool(self._bridge.spawn_box_obstacle(name, pose, size_xyz, static=static))
         if ok:
             self._imperative_obstacles[name] = ObstacleChaosSpec(
                 name=name, pose=pose, size_xyz=size_xyz, static=static
             )
             sim_t = float(self._sim_time_fn())
+            detail: dict[str, Any] = {
+                "name": name,
+                "x": pose.x,
+                "y": pose.y,
+                "z": pose.z,
+                "yaw": pose.yaw,
+                "size_xyz": list(size_xyz),
+                "static": static,
+            }
+            if self._is_offline_adapter:
+                detail["offline_adapter"] = True
             self._engine.record(
                 sim_t,
                 "environment",
                 f"obstacle:{name}",
                 "spawn_obstacle",
-                {
-                    "name": name,
-                    "x": pose.x,
-                    "y": pose.y,
-                    "z": pose.z,
-                    "yaw": pose.yaw,
-                    "size_xyz": list(size_xyz),
-                    "static": static,
-                },
+                detail,
             )
             self._engine.bump("environment_obstacles_spawned")
         return ok
@@ -461,12 +530,15 @@ class ChaosSession:
         for name in list(self._imperative_obstacles):
             self._imperative_obstacles.pop(name, None)
             if self._bridge.remove_entity(name):
+                detail: dict[str, Any] = {"name": name}
+                if self._is_offline_adapter:
+                    detail["offline_adapter"] = True
                 self._engine.record(
                     sim_t,
                     "environment",
                     f"obstacle:{name}",
                     "remove_obstacle",
-                    {"name": name},
+                    detail,
                 )
                 self._engine.bump("environment_obstacles_removed")
 
@@ -568,6 +640,7 @@ class MarionetteSimHelper:
         profile: str | ChaosProfile,
         *,
         seed_override: int | None = None,
+        pid_resolver: Callable[[str], list[int]] | None = None,
     ) -> Iterator[ChaosSession]:
         """Activate a scoped chaos profile, overriding any outer/CLI chaos inside this block."""
         if isinstance(profile, str):
@@ -595,6 +668,7 @@ class MarionetteSimHelper:
             pose_lookup=self._backend.pose,
             auditor=self._invariants_auditor,
             sim_time_fn=self.sim_time,
+            pid_resolver=pid_resolver,
             epoch_s=self.sim_time(),
         )
         self._chaos_stack.append(session)

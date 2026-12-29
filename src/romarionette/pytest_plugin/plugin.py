@@ -775,7 +775,10 @@ def marionette_chaos(request: pytest.FixtureRequest) -> Any:
     helpers: dict[str, MarionetteSimHelper] = getattr(request.config, _HELPERS_KEY, {})
     helper = helpers.get(request.node.nodeid)
     if helper is None:
-        return None
+        if "marionette_sim" in request.fixturenames:
+            helper = request.getfixturevalue("marionette_sim")
+        else:
+            return None
     return helper.active_chaos
 
 

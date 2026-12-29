@@ -454,7 +454,7 @@ def format_root_cause_card(
             unit = getattr(failed_expectation, "unit", "")
             lines.append(f"DELTA:       {failed_expectation.delta:.4f}{unit}")
     if chaos_info is not None:
-        c_profile = chaos_info.get("profile", "unknown")
+        c_profile = chaos_info.get("profile") or "unknown"
         c_seed = chaos_info.get("seed")
         c_events = int(chaos_info.get("events_fired", 0))
         lines.append(f"Chaos: {c_profile} (seed={c_seed}, events={c_events})")
