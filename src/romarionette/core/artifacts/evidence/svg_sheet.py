@@ -68,6 +68,22 @@ def _render_perception_tile_svg(
             f'<line x1="{x}" y1="{gy:.1f}" x2="{x + cam_w}" y2="{gy:.1f}" stroke="#172033" stroke-width="1"/>'
         )
 
+    # Optional chaos occlusion masks (cutouts/bars) drawn directly on camera viewport
+    for mask in pb.get("chaos_masks", []):
+        mx1 = x + float(mask.get("x1", 0.0)) * sx
+        my1 = vp_y + float(mask.get("y1", 0.0)) * sy
+        mw = max(2.0, (float(mask.get("x2", 0.0)) - float(mask.get("x1", 0.0))) * sx)
+        mh = max(2.0, (float(mask.get("y2", 0.0)) - float(mask.get("y1", 0.0))) * sy)
+        mkind = html.escape(str(mask.get("kind", "OCCLUSION")).upper(), quote=True)
+        parts.append(
+            f'<rect x="{mx1:.1f}" y="{my1:.1f}" width="{mw:.1f}" height="{mh:.1f}" '
+            f'fill="url(#chaos-hatch)" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3,2"/>'
+        )
+        parts.append(
+            f'<text x="{mx1 + mw * 0.5:.1f}" y="{my1 + mh * 0.5 + 3:.1f}" fill="#fde68a" '
+            f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{mkind}</text>'
+        )
+
     # Optional raw pre-merge fragments (dotted amber)
     for raw in pb.get("raw_boxes", []):
         bx = x + float(raw.get("x1", 0.0)) * sx
@@ -177,6 +193,11 @@ def _render_perception_tile_svg(
         parts.append(
             f'<text x="{panel_x + 8}" y="{py}" fill="#cbd5e1" font-family="monospace" font-size="8">{html.escape(str(pb["hud_summary"]), quote=True)}</text>'
         )
+        py += 14
+    if pb.get("chaos_summary"):
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#fbbf24" font-family="monospace" font-size="8" font-weight="bold">{html.escape(str(pb["chaos_summary"])[:28], quote=True)}</text>'
+        )
 
     if frame.hud.active_chaos:
         chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"
@@ -222,8 +243,8 @@ def _render_tile_svg(
 
     status_tag, badge_col, kind = _status_badge_info(frame)
     has_fail = kind == "fail"
-    border_col = badge_col if kind in {"fail", "pass"} else "#1e293b"
-    border_w = 3 if has_fail else (2 if kind == "pass" else 1)
+    border_col = badge_col if kind in {"fail", "pass", "chaos"} else "#1e293b"
+    border_w = 3 if (has_fail or kind == "chaos") else (2 if kind == "pass" else 1)
 
     vp_y = y + hdr_h
     vp_h = tile_h - hdr_h - cap_h
@@ -281,28 +302,117 @@ def _render_tile_svg(
                 f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
             )
 
-    # Dynamic chaos-injected shapes (dashed amber highlight)
+    # Dynamic chaos-injected shapes (hatched hazard highlight + role pill)
     for shape in frame.dynamic_shapes:
         sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, x, vp_y, tile_w, vp_h)
+        is_occ = "occluder" in shape.name.lower()
+        stroke_c = "#c084fc" if is_occ else "#f59e0b"
+        role_lbl = f"{'OCCLUDER' if is_occ else 'OBSTACLE'}: {shape.name}"
         if shape.kind == "box":
-            bw = _scale_len(shape.width, bounds, tile_w, vp_h)
-            bh = _scale_len(shape.depth, bounds, tile_w, vp_h)
+            bw = max(12.0, _scale_len(shape.width, bounds, tile_w, vp_h))
+            bh = max(12.0, _scale_len(shape.depth, bounds, tile_w, vp_h))
             deg = -math.degrees(shape.yaw)
             parts.append(
                 f'<rect x="{sx_s - bw * 0.5:.1f}" y="{sy_s - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
-                f'fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5,3" '
+                f'fill="url(#chaos-hatch)" stroke="{stroke_c}" stroke-width="2.2" stroke-dasharray="5,3" '
                 f'transform="rotate({deg:.1f} {sx_s:.1f} {sy_s:.1f})"/>'
             )
+            lbl_y = sy_s - bh * 0.5 - 6
         else:
-            rad = _scale_len(shape.radius, bounds, tile_w, vp_h)
+            rad = max(8.0, _scale_len(shape.radius, bounds, tile_w, vp_h))
             parts.append(
                 f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" '
-                f'fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5,3"/>'
+                f'fill="url(#chaos-hatch)" stroke="{stroke_c}" stroke-width="2.2" stroke-dasharray="5,3"/>'
             )
+            lbl_y = sy_s - rad - 6
+        pill_w = min(tile_w - 20, max(72, len(role_lbl) * 5.6 + 10))
         parts.append(
-            f'<text x="{sx_s:.1f}" y="{sy_s - 4:.1f}" fill="#fde68a" font-family="monospace" '
-            f'font-size="8" text-anchor="middle">{html.escape(shape.name, quote=True)}</text>'
+            f'<rect x="{sx_s - pill_w * 0.5:.1f}" y="{lbl_y - 10:.1f}" width="{pill_w:.1f}" height="13" '
+            f'fill="#1c1917" fill-opacity="0.92" stroke="{stroke_c}" stroke-width="0.9" rx="2"/>'
         )
+        parts.append(
+            f'<text x="{sx_s:.1f}" y="{lbl_y:.1f}" fill="#fde68a" font-family="monospace" '
+            f'font-size="8" font-weight="bold" text-anchor="middle">{html.escape(role_lbl, quote=True)}</text>'
+        )
+
+    # Tactical chaos overlays: sightlines, LiDAR blind sectors, skid & wrench vectors
+    banners: list[dict[str, Any]] = []
+    for ov in frame.chaos_overlays:
+        ov_kind = str(ov.get("kind", ""))
+        if ov_kind == "banner":
+            banners.append(ov)
+        elif ov_kind == "sightline":
+            x1s, y1s = _world_to_screen(
+                float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            x2s, y2s = _world_to_screen(
+                float(ov.get("x2", 0.0)), float(ov.get("y2", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            parts.append(
+                f'<line x1="{x1s:.1f}" y1="{y1s:.1f}" x2="{x2s:.1f}" y2="{y2s:.1f}" '
+                f'stroke="#c084fc" stroke-width="1.8" stroke-dasharray="6,4" opacity="0.9"/>'
+            )
+            mx, my = (x1s + x2s) * 0.5, (y1s + y2s) * 0.5
+            parts.append(
+                f'<text x="{mx:.1f}" y="{my + 4:.1f}" fill="#f43f5e" font-family="monospace" '
+                f'font-size="11" font-weight="bold" text-anchor="middle">X</text>'
+            )
+        elif ov_kind == "lidar_blind":
+            cx_l, cy_l = _world_to_screen(
+                float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            yaw_l = float(ov.get("yaw", 0.0))
+            a0 = yaw_l + float(ov.get("start_rad", -0.5))
+            a1 = yaw_l + float(ov.get("end_rad", 0.5))
+            r_px = max(24.0, _scale_len(float(ov.get("radius_m", 0.9)), bounds, tile_w, vp_h))
+            p0x, p0y = cx_l + math.cos(a0) * r_px, cy_l - math.sin(a0) * r_px
+            p1x, p1y = cx_l + math.cos(a1) * r_px, cy_l - math.sin(a1) * r_px
+            large_arc = 1 if abs(a1 - a0) > math.pi else 0
+            parts.append(
+                f'<path d="M {cx_l:.1f} {cy_l:.1f} L {p0x:.1f} {p0y:.1f} '
+                f'A {r_px:.1f} {r_px:.1f} 0 {large_arc} 0 {p1x:.1f} {p1y:.1f} Z" '
+                f'fill="rgba(239,68,68,0.22)" stroke="#ef4444" stroke-width="1.4" stroke-dasharray="4,2"/>'
+            )
+        elif ov_kind == "skid":
+            fr = ov.get("from") or {}
+            to = ov.get("to") or {}
+            fx_s, fy_s = _world_to_screen(
+                float(fr.get("x", 0.0)), float(fr.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            tx_s, ty_s = _world_to_screen(
+                float(to.get("x", 0.0)), float(to.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            parts.append(
+                f'<circle cx="{fx_s:.1f}" cy="{fy_s:.1f}" r="5" fill="none" stroke="#f43f5e" stroke-width="1.6" stroke-dasharray="2,2"/>'
+            )
+            parts.append(
+                f'<line x1="{fx_s:.1f}" y1="{fy_s:.1f}" x2="{tx_s:.1f}" y2="{ty_s:.1f}" '
+                f'stroke="#f43f5e" stroke-width="2.4" stroke-dasharray="5,3"/>'
+            )
+            lbl = html.escape(str(ov.get("label") or "SKID"), quote=True)
+            parts.append(
+                f'<text x="{(fx_s + tx_s) * 0.5:.1f}" y="{min(fy_s, ty_s) - 10:.1f}" fill="#fda4af" '
+                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{lbl}</text>'
+            )
+        elif ov_kind == "wrench":
+            wx_s, wy_s = _world_to_screen(
+                float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            fx_n = float(ov.get("fx", 0.0))
+            fy_n = float(ov.get("fy", 0.0))
+            mag = max(1e-6, math.hypot(fx_n, fy_n))
+            vec_px = max(22.0, min(48.0, mag * 6.0))
+            ex_s = wx_s + (fx_n / mag) * vec_px
+            ey_s = wy_s - (fy_n / mag) * vec_px
+            parts.append(
+                f'<line x1="{wx_s:.1f}" y1="{wy_s:.1f}" x2="{ex_s:.1f}" y2="{ey_s:.1f}" '
+                f'stroke="#fb923c" stroke-width="3"/>'
+            )
+            lbl = html.escape(str(ov.get("label") or "WRENCH"), quote=True)
+            parts.append(
+                f'<text x="{ex_s:.1f}" y="{ey_s - 6:.1f}" fill="#fdba74" '
+                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{lbl}</text>'
+            )
 
     # Trajectory trails
     trails_to_draw: list[list[tuple[float, float]]] = []
@@ -368,7 +478,33 @@ def _render_tile_svg(
             f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2.5"/>'
         )
 
-    # Oriented robot footprints + heading nose + staggered labels
+    # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector + error readout
+    for entity, est_pose in sorted(frame.estimated_poses.items()):
+        erx, ery = _world_to_screen(est_pose.x, est_pose.y, bounds, x, vp_y, tile_w, vp_h)
+        fp = footprint_map.get(entity)
+        rw = max(14.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, tile_w, vp_h))
+        rh = max(10.0, _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, tile_w, vp_h))
+        poly = _robot_polygon_points(erx, ery, rw, rh, est_pose.yaw)
+        poly_str = " ".join(f"{px:.1f},{py:.1f}" for px, py in poly)
+        parts.append(
+            f'<polygon points="{poly_str}" fill="rgba(232,121,249,0.16)" stroke="#e879f9" '
+            f'stroke-width="1.8" stroke-dasharray="4,2"/>'
+        )
+        act = frame.poses.get(entity)
+        if act is not None:
+            arx, ary = _world_to_screen(act.x, act.y, bounds, x, vp_y, tile_w, vp_h)
+            err_m = math.hypot(est_pose.x - act.x, est_pose.y - act.y)
+            parts.append(
+                f'<line x1="{arx:.1f}" y1="{ary:.1f}" x2="{erx:.1f}" y2="{ery:.1f}" '
+                f'stroke="#e879f9" stroke-width="1.5" stroke-dasharray="3,2"/>'
+            )
+            parts.append(
+                f'<text x="{erx:.1f}" y="{ery + rh * 0.7 + 22:.1f}" fill="#f0abfc" '
+                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">'
+                f"odom err: {err_m:.2f}m</text>"
+            )
+
+    # Oriented robot footprints + heading nose + staggered labels (Actual / Ground Truth)
     for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
         rx, ry = _world_to_screen(pose.x, pose.y, bounds, x, vp_y, tile_w, vp_h)
         fp = footprint_map.get(entity)
@@ -389,6 +525,43 @@ def _render_tile_svg(
         parts.append(
             f'<text x="{rx:.1f}" y="{lbl_y:.1f}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
         )
+
+    # Compact pose legend bottom-right when chaos or estimated_poses is present
+    if frame.hud.active_chaos or frame.estimated_poses:
+        leg_txt = (
+            "■ Actual  □ Chaos Odom" if frame.estimated_poses else "■ Actual Pose (Ground Truth)"
+        )
+        leg_w = max(112, len(leg_txt) * 5.8 + 12)
+        leg_x = x + tile_w - 8 - leg_w
+        leg_y = vp_y + vp_h - 22
+        parts.append(
+            f'<rect x="{leg_x:.1f}" y="{leg_y:.1f}" width="{leg_w:.1f}" height="15" '
+            f'fill="#020617" fill-opacity="0.88" stroke="#334155" stroke-width="1" rx="2"/>'
+        )
+        parts.append(
+            f'<text x="{leg_x + 6:.1f}" y="{leg_y + 10.5:.1f}" fill="#cbd5e1" '
+            f'font-family="monospace" font-size="8">{leg_txt}</text>'
+        )
+
+    # Top-left chaos event banners (blackout, brownout, compute stress, spawn/remove)
+    if banners:
+        by_b = vp_y + 6
+        for b in banners[:2]:
+            sev = str(b.get("severity", "warn"))
+            b_bg = "#450a0a" if sev == "alert" else "#451a03"
+            b_bd = "#ef4444" if sev == "alert" else "#f59e0b"
+            b_tx = "#fca5a5" if sev == "alert" else "#fde68a"
+            b_lbl = str(b.get("label", "CHAOS"))[:34]
+            bw_b = min(tile_w - 180, max(96, len(b_lbl) * 6 + 14))
+            parts.append(
+                f'<rect x="{x + 8}" y="{by_b}" width="{bw_b:.1f}" height="17" '
+                f'fill="{b_bg}" fill-opacity="0.94" stroke="{b_bd}" stroke-width="1.2" rx="3"/>'
+            )
+            parts.append(
+                f'<text x="{x + 15}" y="{by_b + 12}" fill="{b_tx}" font-family="monospace" '
+                f'font-size="8.5" font-weight="bold">{html.escape(b_lbl, quote=True)}</text>'
+            )
+            by_b += 20
 
     # 1m scale bar bottom-left
     bar_px = _scale_len(1.0, bounds, tile_w, vp_h)
@@ -491,6 +664,12 @@ def render_evidence_sheet_svg(
     title = html.escape(f"Marionette Evidence Sheet — {suite} ({git_commit})", quote=True)
     parts: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{sheet_w}" height="{sheet_h}" viewBox="0 0 {sheet_w} {sheet_h}">',
+        "<defs>",
+        '<pattern id="chaos-hatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">',
+        '<rect width="8" height="8" fill="rgba(245,158,11,0.22)"/>',
+        '<line x1="0" y1="0" x2="0" y2="8" stroke="#f59e0b" stroke-width="2.5" stroke-opacity="0.55"/>',
+        "</pattern>",
+        "</defs>",
         f'<rect width="{sheet_w}" height="{sheet_h}" fill="#0b0d12"/>',
         f'<rect x="0" y="0" width="{sheet_w}" height="{banner_h}" fill="#020617"/>',
         f'<text x="{gap}" y="24" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{title}</text>',
