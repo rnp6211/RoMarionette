@@ -473,3 +473,96 @@ def test_pilot_artifacts_render_uses_selected_row(tmp_path: Path) -> None:
             assert "20260101_old" in preview
 
     asyncio.run(_run())
+
+
+def test_tui_test_tab_chaos_profile_selector(tmp_path: Path) -> None:
+    from textual.widgets import Button
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    (tmp_path / "marionette.yaml").write_text(
+        """version: 1
+project: chaos_tui_bot
+target:
+  profile: humble-fortress
+  ubuntu: "22.04"
+  ros_distro: humble
+  gazebo: fortress
+subsystems:
+  nav:
+    contracts:
+      - id: nav.goal_reached
+        required_tier: 1
+chaos:
+  profiles:
+    zeta_blur:
+      seed: 9
+    alpha_storm:
+      seed: 3
+""",
+        encoding="utf-8",
+    )
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause(0.35)
+
+            btn = app.query_one("#btn-cycle-chaos", Button)
+            assert app._selected_chaos_profile is None
+            assert "Chaos: none" in btn.label.plain
+            assert "[" in btn.label.plain and "]" in btn.label.plain
+            assert (
+                str(app.query_one("#cli-mirror-bar", Static).render())
+                == "$ romarionette test --dry-run"
+            )
+
+            # Click cycles: none -> alpha_storm -> zeta_blur -> none
+            await pilot.click("#btn-cycle-chaos")
+            await pilot.pause(0.1)
+            assert app._selected_chaos_profile == "alpha_storm"
+            assert "Chaos: alpha_storm" in btn.label.plain
+            assert (
+                str(app.query_one("#cli-mirror-bar", Static).render())
+                == "$ romarionette test --dry-run --chaos alpha_storm"
+            )
+
+            await pilot.click("#btn-cycle-chaos")
+            await pilot.pause(0.1)
+            assert app._selected_chaos_profile == "zeta_blur"
+            assert "Chaos: zeta_blur" in btn.label.plain
+            assert (
+                str(app.query_one("#cli-mirror-bar", Static).render())
+                == "$ romarionette test --dry-run --chaos zeta_blur"
+            )
+
+            # Dry-run test button carries --chaos zeta_blur in CLI mirror and log
+            await pilot.click("#btn-test-dry")
+            await pilot.pause(0.4)
+            assert (
+                str(app.query_one("#cli-mirror-bar", Static).render())
+                == "$ romarionette test --dry-run --chaos zeta_blur"
+            )
+            log_text = "\n".join(str(line) for line in app.query_one("#tests-log", RichLog).lines)
+            assert "--chaos zeta_blur" in log_text
+
+            # Cycle back to none via click
+            await pilot.click("#btn-cycle-chaos")
+            await pilot.pause(0.1)
+            assert app._selected_chaos_profile is None
+            assert "Chaos: none" in btn.label.plain
+            assert (
+                str(app.query_one("#cli-mirror-bar", Static).render())
+                == "$ romarionette test --dry-run"
+            )
+
+            # Remaining Test tab buttons all execute cleanly
+            await pilot.click("#btn-coverage")
+            await pilot.pause(0.3)
+            await pilot.click("#btn-test-changed")
+            await pilot.pause(0.3)
+            await pilot.click("#btn-test-all")
+            await pilot.pause(0.3)
+            assert str(app.query_one("#worker-status", Static).render()).strip() != ""
+
+    asyncio.run(_run())

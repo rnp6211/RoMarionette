@@ -583,3 +583,125 @@ chaos:
     by_in["/hdr"].payload_mutator(hdr_msg, 1.0)
     assert hdr_msg.header.stamp.sec == 11
     assert hdr_msg.header.stamp.nanosec == 500_000_000
+
+
+def test_doctor_validates_chaos_profiles_and_relay_topics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run_doctor` emits `chaos_profiles_valid` covering empty, valid, bad relay, and hydration errors."""
+    from romarionette.core.workspace import workspace as ws_mod
+    from romarionette.core.workspace.workspace import init_workspace, run_doctor
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+
+    # 1. Empty chaos.profiles passes with clear message.
+    empty_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert "chaos_profiles_valid" in empty_checks
+    assert empty_checks["chaos_profiles_valid"].ok is True
+    assert empty_checks["chaos_profiles_valid"].detail == "no chaos profiles declared"
+
+    # 2. Valid chaos profile and valid relay pass.
+    _write_manifest(
+        tmp_path,
+        """
+chaos:
+  profiles:
+    storm:
+      seed: 7
+      relays:
+        - input_topic: /cmd_vel_in
+          output_topic: /cmd_vel
+          msg_type: geometry_msgs/msg/Twist
+          mutator: cmd_vel
+""",
+    )
+    valid_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert valid_checks["chaos_profiles_valid"].ok is True
+
+    # 3. Relay input_topic missing leading '/' fails.
+    _write_manifest(
+        tmp_path,
+        """
+chaos:
+  profiles:
+    bad_in:
+      relays:
+        - input_topic: cmd_vel_in
+          output_topic: /cmd_vel
+          msg_type: geometry_msgs/msg/Twist
+""",
+    )
+    bad_in_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert bad_in_checks["chaos_profiles_valid"].ok is False
+    assert "input_topic" in bad_in_checks["chaos_profiles_valid"].detail
+
+    # 4. Relay output_topic missing leading '/' fails.
+    _write_manifest(
+        tmp_path,
+        """
+chaos:
+  profiles:
+    bad_out:
+      relays:
+        - input_topic: /cmd_vel_in
+          output_topic: cmd_vel
+          msg_type: geometry_msgs/msg/Twist
+""",
+    )
+    bad_out_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert bad_out_checks["chaos_profiles_valid"].ok is False
+    assert "output_topic" in bad_out_checks["chaos_profiles_valid"].detail
+
+    # 5. Identical input_topic and output_topic fails.
+    _write_manifest(
+        tmp_path,
+        """
+chaos:
+  profiles:
+    same_topic:
+      relays:
+        - input_topic: /scan
+          output_topic: /scan
+          msg_type: sensor_msgs/msg/LaserScan
+""",
+    )
+    same_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert same_checks["chaos_profiles_valid"].ok is False
+    assert "/scan" in same_checks["chaos_profiles_valid"].detail
+
+    # 6. Invalid msg_type format (must be pkg/msg/Name) fails.
+    for bad_msg_type in ("geometry_msgs/Twist", "geometry_msgs/srv/Trigger", "pkg/msg/"):
+        _write_manifest(
+            tmp_path,
+            f"""
+chaos:
+  profiles:
+    bad_type:
+      relays:
+        - input_topic: /in
+          output_topic: /out
+          msg_type: {bad_msg_type}
+""",
+        )
+        type_checks = {c.name: c for c in run_doctor(tmp_path)}
+        assert type_checks["chaos_profiles_valid"].ok is False
+        assert "msg_type" in type_checks["chaos_profiles_valid"].detail
+
+    # 7. Runtime error from hydrate_chaos_profile fails cleanly with detail.
+    _write_manifest(
+        tmp_path,
+        """
+chaos:
+  profiles:
+    runtime_err:
+      seed: 1
+""",
+    )
+
+    def _boom(_name: str, _cfg: object) -> object:
+        raise ValueError("synthetic hydration failure")
+
+    monkeypatch.setattr(ws_mod, "hydrate_chaos_profile", _boom)
+    runtime_checks = {c.name: c for c in run_doctor(tmp_path)}
+    assert runtime_checks["chaos_profiles_valid"].ok is False
+    assert "synthetic hydration failure" in runtime_checks["chaos_profiles_valid"].detail

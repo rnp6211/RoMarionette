@@ -313,6 +313,7 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
         "claude_md_managed",
         "skills_agent_freshness",
         "manifest_valid",
+        "chaos_profiles_valid",
     }
     assert check_map["claude_md_managed"].ok is True
     assert check_map["skills_agent_freshness"].ok is False

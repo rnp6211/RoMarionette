@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from romarionette.core.testing.coverage import scan_covers_decorators, verify_coverage
@@ -41,6 +42,7 @@ class TestsSnapshot:
     domain_id: int | None
     suites: list[str]
     rows: list[ContractRow]
+    chaos_profiles: list[str] = field(default_factory=list)
     error: str | None = None
 
 
@@ -114,7 +116,53 @@ def load_tests_snapshot(workspace_root: Path) -> TestsSnapshot:
         domain_id=domain_id,
         suites=sorted(config.test_suites),
         rows=rows,
+        chaos_profiles=sorted(config.chaos.profiles),
     )
+
+
+def load_chaos_profiles(workspace_root: Path) -> list[str]:
+    """Return sorted chaos profile names declared in ``marionette.yaml``."""
+    config, _error = load_optional_config(workspace_root)
+    if config is None:
+        return []
+    return sorted(config.chaos.profiles)
+
+
+def cycle_chaos_profile(current: str | None, profiles: Sequence[str]) -> str | None:
+    """Cycle ``None -> profiles[0] -> ... -> profiles[-1] -> None``."""
+    if not profiles:
+        return None
+    if current is None or current not in profiles:
+        return profiles[0]
+    idx = list(profiles).index(current)
+    if idx + 1 < len(profiles):
+        return profiles[idx + 1]
+    return None
+
+
+def format_chaos_button_label(chaos_profile: str | None) -> str:
+    """Format the compact Tests toolbar chaos selector button label with key badge."""
+    return f"[z] Chaos: {chaos_profile or 'none'}"
+
+
+def build_tests_cli_command(
+    *,
+    changed: bool = False,
+    dry_run: bool = False,
+    suite: str | None = None,
+    chaos_profile: str | None = None,
+) -> str:
+    """Build the canonical ``romarionette test`` CLI command string."""
+    parts = ["romarionette", "test"]
+    if suite:
+        parts.extend(["--suite", suite])
+    if changed:
+        parts.append("--changed")
+    if dry_run:
+        parts.append("--dry-run")
+    if chaos_profile:
+        parts.extend(["--chaos", chaos_profile])
+    return " ".join(parts)
 
 
 def run_tests_action(
@@ -123,16 +171,15 @@ def run_tests_action(
     changed: bool = False,
     dry_run: bool = False,
     suite: str | None = None,
+    chaos_profile: str | None = None,
 ) -> ActionResult:
     """Execute or dry-run tests via ``core/orchestrator.py``."""
-    parts = ["romarionette", "test"]
-    if suite:
-        parts.extend(["--suite", suite])
-    if changed:
-        parts.append("--changed")
-    if dry_run:
-        parts.append("--dry-run")
-    cli_cmd = " ".join(parts)
+    cli_cmd = build_tests_cli_command(
+        changed=changed,
+        dry_run=dry_run,
+        suite=suite,
+        chaos_profile=chaos_profile,
+    )
 
     config, error = load_optional_config(workspace_root)
     if config is None:
@@ -146,7 +193,12 @@ def run_tests_action(
         outcome = run_test_session(
             workspace_root,
             config,
-            TestRunConfig(suite=suite, changed=changed, dry_run=dry_run),
+            TestRunConfig(
+                suite=suite,
+                changed=changed,
+                dry_run=dry_run,
+                chaos_profile=chaos_profile or None,
+            ),
         )
     except Exception as exc:  # noqa: BLE001
         return ActionResult(ok=False, cli_command=cli_cmd, title="Test Run", output=f"Error: {exc}")
