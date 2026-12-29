@@ -51,6 +51,12 @@ from romarionette.core.sim.chaos.process import (
     TimestampChaosConfig,
     TimestampChaosMutator,
 )
+from romarionette.core.sim.chaos.ros_relay import (
+    Ros2ChaosRelay,
+    Ros2ChaosRelayManager,
+    TopicRelaySpec,
+    resolve_ros_msg_type,
+)
 
 __all__ = [
     "ActuationChaosConfig",
@@ -80,12 +86,16 @@ __all__ = [
     "OdomState",
     "ProcessChaosController",
     "ProcessFaultSpec",
+    "Ros2ChaosRelay",
+    "Ros2ChaosRelayManager",
     "SimWindow",
     "SkidChaosSpec",
     "TimestampChaosConfig",
     "TimestampChaosMutator",
+    "TopicRelaySpec",
     "WrenchChaosSpec",
     "child_rng",
     "resolve_agent_chaos_config",
+    "resolve_ros_msg_type",
     "should_drop_ws_frame",
 ]
