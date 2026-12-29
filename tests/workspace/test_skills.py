@@ -28,6 +28,7 @@ EXPECTED_CORE_SKILLS = [
     "marionette-navigation",
     "marionette-refs-lookup",
     "marionette-testing",
+    "marionette-testing-chaos",
     "marionette-vision",
 ]
 REQUIRED_HEADINGS = [
@@ -39,7 +40,7 @@ REQUIRED_HEADINGS = [
 
 
 def _line_limit(slug: str) -> int:
-    if slug == "marionette-guide":
+    if slug in {"marionette-guide", "marionette-testing-chaos"}:
         return 350
     if slug == "marionette-testing":
         return 300

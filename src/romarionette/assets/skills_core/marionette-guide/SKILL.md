@@ -10,8 +10,8 @@ description: >-
 Comprehensive reference for developers and LLM agents working in a Marionette-managed ROS 2 or Client PWA project.
 
 ## Trigger Scope
-- Setting up, configuring, or modifying `marionette.yaml` or `marionette-client.yaml`.
-- Writing or running Unit, Tier 1, Tier 2, Tier 3, or HIL tests with `romarionette` / `pytest`.
+- Setting up, configuring, or modifying `marionette.yaml` (including optional `chaos.profiles`) or `marionette-client.yaml`.
+- Writing or running Unit, Tier 1, Tier 2, Tier 3, or HIL tests with `romarionette` / `pytest` (route fault-injection and `@pytest.mark.chaos` tests to **`marionette-testing-chaos`**).
 - Reading forensic artifacts, profiling budgets, or debugging simulation failures.
 - Adding new ROS 2 nodes, topics, contracts, or deployment targets in a 4-bucket workspace.
 
@@ -43,6 +43,14 @@ subsystems:
         required_tier: 2
         priority: P0
         wave: mutating-fast
+
+# Optional: 6-domain fault-injection profiles (see marionette-testing-chaos)
+chaos:
+  profiles:
+    floor_slip:
+      seed: 42
+      physics:
+        odom_slip: {linear_scale: 0.7, drift_std_per_m: 0.01}
 ```
 
 ### 2. Black-Box Tier 2/3 Test with `marionette_sim` & `marionette_topics`

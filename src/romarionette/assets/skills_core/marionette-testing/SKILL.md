@@ -10,7 +10,7 @@ description: >-
 
 ## Trigger Scope
 
-Activate when writing, organizing, or debugging any Marionette test under the wave scheduler and `@covers(subsystem=..., contract=..., tier=..., priority=...)`: pure-Python/C++ unit tests, bag/mock Tier 1 tests, perception Tier 1 tests, warm-Gazebo Tier 2 tests, full-stack Tier 3 missions, or Hardware-in-the-Loop (HIL) bench replays.
+Activate when writing, organizing, or debugging any Marionette test under the wave scheduler and `@covers(subsystem=..., contract=..., tier=..., priority=...)`: pure-Python/C++ unit tests, bag/mock Tier 1 tests, perception Tier 1 tests, warm-Gazebo Tier 2 tests, full-stack Tier 3 missions, or Hardware-in-the-Loop (HIL) bench replays. For fault-injection, `chaos.profiles`, `@pytest.mark.chaos`, `--chaos`, and clean-vs-chaos `compare`, see the dedicated **`marionette-testing-chaos`** skill.
 
 ## Hard Constraints (Do / Don't)
 
@@ -29,7 +29,7 @@ Activate when writing, organizing, or debugging any Marionette test under the wa
 | Test Type | `tier` | Primary Fixtures / APIs | Isolation & Step Mechanism | Evidence Output |
 | :--- | :--- | :--- | :--- | :--- |
 | **Unit** | `"unit"` | Direct imports, `marionette_expect` | Pure function/class call; no ROS/Gazebo | `expectations.json` |
-| **Tier 1 (Bag/Mock)** | `1` | `MarionetteBagHelper`, `ChaosProxy`, `marionette_assert`, `marionette_expect` | Load deterministic recording/clip; zero Gazebo | `expectations.json` |
+| **Tier 1 (Bag/Mock)** | `1` | `MarionetteBagHelper`, `NetworkFaultEngine`, `marionette_assert`, `marionette_expect` | Load deterministic recording/clip; zero Gazebo | `expectations.json` |
 | **Tier 1 Perception** | `1` | `BoundingBox`, `marionette_expect.perception_detections(...)` | Frame pairs `(gt, pred)` + `image_size` + optional raw boxes | Perception Inspector (`evidence_sheet.svg`/`.png`, `evidence.mp4`) |
 | **Tier 2 (Subsystem)** | `2` | `marionette_sim`, `marionette_topics` | `isolation_scope({...})` + `set_total_steps(N)` + `step("...")` | 2D tactical sheet, 10 Hz motion MP4, `steps.json`, invariants |
 | **Tier 3 (Mission)** | `3` | `marionette_sim`, `marionette_topics`, `evaluate_budgets` | `isolation_scope({...})` for all robots + `run_sequence(seq)` | Multi-robot tactical sheet, stage timings, forensics, budgets |
@@ -52,9 +52,12 @@ def test_unit_dock_controller_estop_zeros_output(marionette_expect) -> None:
 
 ### 2. Tier 1 Test (`tier=1`, bag / replay / mock)
 
-Replay deterministic recorded clips and inject network faults with `ChaosProxy`—no Gazebo required:
+Replay deterministic recorded clips and inject network faults with `NetworkFaultEngine`—no Gazebo required (see `marionette-testing-chaos` for all 6 chaos domains):
 
 ```python
+from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
+
+
 @covers("localization", "odom_bag_replay", tier=1, priority="P0")
 def test_odom_bag_replay(marionette_assert, marionette_expect) -> None:
     bag = MarionetteBagHelper(load_recorded_events(clip_path))
@@ -64,9 +67,16 @@ def test_odom_bag_replay(marionette_assert, marionette_expect) -> None:
         estimated_poses, truth_poses, max_pos_rmse_m=0.05, max_yaw_rmse_rad=0.05
     )
 
-    chaos = ChaosProxy(ChaosConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42))
-    outcomes = [chaos.apply(float(i) * 0.1) for i in range(10)]
-    marionette_expect.that("chaos_drops_observed", any(t is None for t in outcomes))
+    net = NetworkFaultEngine(
+        NetworkFaultConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42)
+    )
+    outcomes = [net.apply(float(i) * 0.1, f"msg-{i}") for i in range(10)]
+    marionette_expect.that(
+        "chaos_drops_observed",
+        any(len(deliveries) == 0 for deliveries in outcomes),
+        expected=">= 1 dropped packet",
+        actual=str(net.engine.stats.counts.get("network_dropped", 0)),
+    )
 ```
 
 ### 3. Tier 1 Perception Test (`tier=1`, vision / detection / tracking)
