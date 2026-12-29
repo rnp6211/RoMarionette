@@ -73,6 +73,15 @@ def test_mission_budgets(marionette_sim):
     assert breaches == []
 ```
 
+## Expectation-vs-Reality Testing & A/B Comparison
+
+- Group scenario phases with `with marionette_sim.step("label"):` so post-step invariants (`clock_advancing`, `no_fatal_ros_logs` after `bringup_grace_sim_s`, optional `min_rtf`, `max_pose_jump_m`) run automatically.
+- Assert contracts with `marionette_sim.expect.*` (`pose`, `truth_vs_estimated`, `no_drift`, `moving`, `topic_hz`, `latency_within`, `rtf_above`, `log_absent`, `metric_in_range`, `equals`, `that`, or `with marionette_sim.expect.soft():`). Use `marionette_expect` for unit tests without `marionette_sim`.
+- Control hollow-test gating with `testing.require_expectations` (`"warn"` default, `"error"` to fail runs with zero explicit expectations) and `--marionette-require-expectations`.
+- Abort waits early instead of burning timeouts: `marionette_sim.wait_until(pred, sim_timeout_s=10.0, fail_log="FATAL", stuck_fn=..., stuck_s=1.0)`.
+- Run interleaved statistical A/B comparisons with `romarionette compare --base-ref main --cand-ref HEAD --rounds 3` (default 3 rounds for Student-t 95% CI; offline bundles supported via `--base-dir` / `--cand-dir`).
+- Every sim test writes zero-dep `evidence_sheet.svg` + `raw_frames/frames_meta.json`. Opt into PNG/MP4 reels via `romarionette test --render-media` or offline `romarionette render <bundle_dir>` (requires `romarionette[media]` + `ffmpeg`).
+
 ## Required Verification Command
 
 ```bash
