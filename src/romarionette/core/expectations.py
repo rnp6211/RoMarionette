@@ -338,18 +338,23 @@ class ExpectationFacade:
             passed = passed and (yaw_err <= yaw_tol)
             exp_str += f", yaw={target.yaw:.3f}±{yaw_tol:g}rad"
             act_str += f", yaw={actual_pose.yaw:.3f}rad (Δyaw={yaw_err:.3f}rad)"
-        return self._commit(
-            self._make(
-                name=name,
-                passed=passed,
-                expected=exp_str,
-                actual=act_str,
-                delta=xy_err,
-                unit="m",
-                tolerance=xy_tol,
-                entity=entity,
-            )
+        res = self._make(
+            name=name,
+            passed=passed,
+            expected=exp_str,
+            actual=act_str,
+            delta=xy_err,
+            unit="m",
+            tolerance=xy_tol,
+            entity=entity,
         )
+        if not passed:
+            res.context["target_pose"] = {
+                "x": float(target.x),
+                "y": float(target.y),
+                "yaw": float(getattr(target, "yaw", 0.0)),
+            }
+        return self._commit(res)
 
     def truth_vs_estimated(
         self,

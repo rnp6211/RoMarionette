@@ -23,6 +23,12 @@ from romarionette.core.recorder import MARKER_TOPIC, RecordedEvent
 from romarionette.core.runner import ScenarioSequence
 from romarionette.core.schema import TestingInvariantsConfig
 from romarionette.core.sim_bridge import Pose
+from romarionette.core.visual_evidence import (
+    EvidenceRecorder,
+    FailureCallout,
+    HudSnapshot,
+    MapShape,
+)
 
 
 def _sample_rss_mb() -> float | None:
@@ -194,6 +200,7 @@ class MarionetteSimHelper:
         heartbeat_wall_s: float = 5.0,
         invariants_config: TestingInvariantsConfig | None = None,
         expectation_ledger: ExpectationLedger | None = None,
+        map_shapes: list[MapShape] | None = None,
     ) -> None:
         self._backend: SimBackend = backend
         self.metrics: dict[str, float] = {}
@@ -210,9 +217,69 @@ class MarionetteSimHelper:
         )
         self.expect: ExpectationFacade = ExpectationFacade(self, self.expectation_ledger)
         self._invariants_auditor = PostStepInvariantAuditor(invariants_config)
+        self.evidence_recorder = EvidenceRecorder(map_shapes=map_shapes)
         self._step_counter = 0
         self._step_total = 0
         self._allowed_ros_errors = 0
+        self.expect._on_failure = self._on_expectation_failure
+
+    def _on_expectation_failure(self, result: Any) -> None:
+        poses = self._snapshot_poses()
+        actual_pose = None
+        if result.entity and result.entity in poses:
+            p = poses[result.entity]
+            actual_pose = {"x": p.x, "y": p.y, "yaw": p.yaw}
+        callout = FailureCallout(
+            label=result.name,
+            expected=result.expected,
+            actual=result.actual,
+            delta=f"{result.delta:.4f}{result.unit}" if result.delta is not None else "",
+            entity=result.entity,
+            target_pose=result.context.get("target_pose"),
+            actual_pose=actual_pose,
+            tol_m=result.tolerance if result.unit == "m" else None,
+        )
+        self.capture_evidence_frame(caption=f"FAIL: {result.name}", keyframe=True, callout=callout)
+
+    def capture_evidence_frame(
+        self,
+        *,
+        caption: str = "",
+        keyframe: bool = False,
+        hold_s: float = 0.0,
+        callout: FailureCallout | None = None,
+        image_relpath: str | None = None,
+    ) -> None:
+        """Record a lightweight telemetry-backed evidence frame into ``evidence_recorder``."""
+        summary = self.expectation_ledger.summary()
+        hz_map = {
+            str(k): float(v)
+            for k, v in (getattr(self._backend, "topic_hz", {}) or {}).items()
+        }
+        history_fn = getattr(self._backend, "pose_history", None)
+        pose_hist = history_fn() if callable(history_fn) else {}
+        hud = HudSnapshot(
+            sim_time_s=self.sim_time(),
+            step_idx=self.expectation_ledger.current_step_idx,
+            step_total=self._step_total,
+            step_title=self.expectation_ledger.current_step_title,
+            rtf=self._rtf(),
+            topic_hz=hz_map,
+            expectations_passed=summary["passed"],
+            expectations_failed=summary["failed"],
+            ros_errors=summary["invariants_failed"],
+        )
+        self.evidence_recorder.record(
+            sim_time_s=self.sim_time(),
+            hud=hud,
+            poses=self._snapshot_poses(),
+            pose_history=pose_hist,
+            keyframe=keyframe,
+            hold_s=hold_s,
+            caption=caption,
+            callout=callout,
+            image_relpath=image_relpath,
+        )
 
     def set_total_steps(self, total: int) -> None:
         """Set expected total step count for timeline/evidence HUD overlays."""
@@ -288,6 +355,7 @@ class MarionetteSimHelper:
                 event_type="step_end",
                 step_idx=step_idx,
             )
+            self.capture_evidence_frame(caption=title, keyframe=True)
         finally:
             self.expectation_ledger.end_step(
                 sim_end_s=self.sim_time(),

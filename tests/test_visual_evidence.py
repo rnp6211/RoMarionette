@@ -1,0 +1,210 @@
+"""Unit tests for SDF map parsing, evidence_sheet.svg, and optional media/video rendering."""
+
+from __future__ import annotations
+
+import json
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+from romarionette.core.harness import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim_bridge import Pose
+from romarionette.core.visual_evidence import (
+    EvidenceFrame,
+    FailureCallout,
+    HudSnapshot,
+    MapShape,
+    build_ffmpeg_concat_manifest,
+    compute_frame_durations,
+    load_sdf_map_geometry,
+    render_bundle_media,
+    render_evidence_sheet_svg,
+    sample_evidence_frames,
+    stitch_comparison_video,
+)
+
+
+def _sample_frame(
+    idx: int,
+    sim_t: float,
+    step_idx: int = 1,
+    step_total: int = 2,
+    *,
+    keyframe: bool = False,
+    callout: FailureCallout | None = None,
+    x: float = 0.0,
+) -> EvidenceFrame:
+    return EvidenceFrame(
+        frame_idx=idx,
+        sim_time_s=sim_t,
+        hud=HudSnapshot(
+            sim_time_s=sim_t,
+            step_idx=step_idx,
+            step_total=step_total,
+            step_title=f"step {step_idx}",
+            rtf=0.95,
+            topic_hz={"/odom": 20.0},
+            expectations_passed=idx,
+            expectations_failed=1 if callout else 0,
+            ros_errors=0,
+        ),
+        poses={"rover_beta": Pose(x, 0.0, 0.15, 0.0)},
+        pose_history={"rover_beta": [{"x": 0.0, "y": 0.0}, {"x": x, "y": 0.0}]},
+        keyframe=keyframe,
+        caption=f"caption {idx}",
+        callout=callout,
+    )
+
+
+def test_load_sdf_map_geometry_parses_static_and_robot_footprints() -> None:
+    sdf_path = Path(
+        "examples/warehouse_fleet_sample/src/sim/warehouse_sim/worlds/warehouse_arena.sdf"
+    )
+    shapes = load_sdf_map_geometry(sdf_path)
+    names = {s.name for s in shapes}
+    assert "floor" in names
+    assert "beacon_stand" in names
+    assert "rover_alpha" in names
+    assert "rover_beta" in names
+
+    floor = next(s for s in shapes if s.name == "floor")
+    assert floor.is_floor is True
+    assert floor.width == 10.0
+
+    rover = next(s for s in shapes if s.name == "rover_alpha")
+    assert rover.is_static is False
+    assert rover.width == 0.4
+    assert rover.depth == 0.3
+
+    assert load_sdf_map_geometry(Path("nonexistent/missing.sdf")) == []
+
+
+def test_sample_evidence_frames_preserves_first_last_transitions_and_failures() -> None:
+    frames = [_sample_frame(i, float(i) * 0.1, step_idx=1 if i < 20 else 2, x=i * 0.02) for i in range(40)]
+    frames[12] = _sample_frame(
+        12,
+        1.2,
+        step_idx=1,
+        callout=FailureCallout(label="drift", expected="<=0.01m", actual="0.08m"),
+    )
+    sampled = sample_evidence_frames(frames, max_tiles=16)
+    assert len(sampled) == 16
+    indices = {f.frame_idx for f in sampled}
+    assert 0 in indices
+    assert 39 in indices
+    assert 12 in indices
+    assert 20 in indices
+
+
+def test_render_evidence_sheet_svg_is_valid_xml_with_failure_callout() -> None:
+    callout = FailureCallout(
+        label="pose <bad> & off",
+        expected="(1.00, 0.00) ±0.03m",
+        actual="(0.91, 0.02)",
+        delta="0.092m",
+        entity="rover_beta",
+        target_pose={"x": 1.0, "y": 0.0, "yaw": 0.0},
+        actual_pose={"x": 0.91, "y": 0.02, "yaw": 0.0},
+        tol_m=0.03,
+    )
+    frames = [
+        _sample_frame(0, 0.5, 1, 2, keyframe=True, x=0.0),
+        _sample_frame(1, 2.0, 2, 2, keyframe=True, callout=callout, x=0.91),
+    ]
+    shapes = [
+        MapShape(name="floor", kind="box", x=0.0, y=0.0, yaw=0.0, width=6.0, depth=6.0, is_floor=True),
+        MapShape(name="pillar", kind="cylinder", x=2.0, y=0.0, yaw=0.0, radius=0.15, is_static=True),
+        MapShape(name="rover_beta", kind="box", x=0.0, y=0.0, yaw=0.0, width=0.4, depth=0.3, is_static=False),
+    ]
+    svg = render_evidence_sheet_svg(frames, suite="tier2", git_commit="abc1234", map_shapes=shapes)
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert "#ef4444" in svg
+    assert "FAIL" in svg
+    assert "EXPECTED" in svg
+    assert "ACTUAL" in svg
+    assert "&lt;bad&gt;" in svg
+    assert "Step 2/2" in svg
+
+
+def test_ffmpeg_durations_and_concat_manifest_with_3beat_failure() -> None:
+    callout = FailureCallout(
+        label="pose miss",
+        expected="(1.0, 0.0)",
+        actual="(0.8, 0.0)",
+        target_pose={"x": 1.0, "y": 0.0, "yaw": 0.0},
+        actual_pose={"x": 0.8, "y": 0.0, "yaw": 0.0},
+        tol_m=0.03,
+    )
+    frames = [
+        _sample_frame(0, 0.0, 1, 2, keyframe=True),
+        _sample_frame(1, 0.2, 1, 2, keyframe=False),
+        _sample_frame(2, 0.4, 2, 2, keyframe=True, callout=callout),
+    ]
+    durs = compute_frame_durations(frames, final_hold_s=2.0)
+    assert durs[0] >= 1.5  # keyframe hold
+    assert durs[1] >= 1.5  # step transition hold
+    assert durs[2] == 2.0
+
+    manifest = build_ffmpeg_concat_manifest(
+        [r"sub\frame_00001.png", r"sub\frame_00002.png"],
+        [1.5, 4.0],
+    )
+    assert "sub/frame_00001.png" in manifest
+    assert "duration 1.500" in manifest
+    assert manifest.strip().endswith("file 'sub/frame_00002.png'")
+
+
+def test_render_bundle_media_skips_honestly_when_tools_missing(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw_frames"
+    raw_dir.mkdir()
+    frame = _sample_frame(0, 1.0, 1, 1, keyframe=True, x=0.5)
+    (raw_dir / "frames_meta.json").write_text(
+        json.dumps({"frames": [frame.to_dict()], "map_shapes": []}),
+        encoding="utf-8",
+    )
+
+    with (
+        patch("romarionette.core.visual_evidence._has_pillow", return_value=False),
+        patch("romarionette.core.visual_evidence.shutil.which", return_value=None),
+    ):
+        status = render_bundle_media(tmp_path, formats=("png", "mp4"))
+
+    assert status["status"] == "skipped"
+    assert "pillow" in status["reason"].lower() or "ffmpeg" in status["reason"].lower()
+    status_file = tmp_path / "media_status.json"
+    assert status_file.is_file()
+    persisted = json.loads(status_file.read_text(encoding="utf-8"))
+    assert persisted["status"] == "skipped"
+
+
+def test_stitch_comparison_video_skips_when_ffmpeg_missing(tmp_path: Path) -> None:
+    cand = tmp_path / "cand.mp4"
+    base = tmp_path / "base.mp4"
+    cand.write_bytes(b"fake")
+    base.write_bytes(b"fake")
+    out = tmp_path / "comparison.mp4"
+
+    with patch("romarionette.core.visual_evidence.shutil.which", return_value=None):
+        status = stitch_comparison_video(
+            cand,
+            base,
+            slate_title="BASELINE",
+            out_mp4=out,
+        )
+    assert status["status"] == "skipped"
+    assert "ffmpeg" in status["reason"].lower()
+
+
+def test_helper_records_evidence_frames_on_step_and_failure() -> None:
+    backend = FakeSimBackend(sim_t=4.0, dt=0.1, poses={"rover": Pose(0.0, 0.0, 0.0, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    helper.set_total_steps(1)
+
+    with helper.step("drive"):
+        helper.wait_sim(0.2)
+        backend.poses["rover"] = Pose(1.0, 0.0, 0.0, 0.0)
+        helper.expect.pose("rover", Pose(1.0, 0.0, 0.0, 0.0), xy_tol=0.05)
+
+    assert len(helper.evidence_recorder.frames) >= 1
+    assert helper.evidence_recorder.frames[-1].keyframe is True
