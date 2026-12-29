@@ -7,7 +7,7 @@ from pathlib import Path
 
 from romarionette.core.chaos import ChaosConfig, ChaosProxy
 from romarionette.core.harness import MarionetteBagHelper
-from romarionette.core.perception_eval import BoundingBox, evaluate_detections
+from romarionette.core.perception_eval import BoundingBox
 from romarionette.core.recorder import load_recorded_events
 from romarionette.pytest_plugin.markers import covers
 
@@ -20,7 +20,7 @@ from box_merger import merge_occluded_boxes
 
 
 @covers("vision", "beacon_occlusion_merge", tier=1)
-def test_beacon_occlusion_merge(marionette_assert) -> None:
+def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
     merged = merge_occluded_boxes([(10, 10, 40, 80), (50, 10, 80, 80)], max_gap=15.0)
     assert merged == [(10, 10, 80, 80)]
 
@@ -34,7 +34,14 @@ def test_beacon_occlusion_merge(marionette_assert) -> None:
             [BoundingBox(14, 12, 84, 82, cls="beacon", score=0.93, track_id=1)],
         ),
     ]
-    metrics = evaluate_detections(frames)
+    metrics = marionette_expect.perception_detections(
+        frames,
+        min_precision=0.9,
+        min_recall=0.9,
+        max_id_switches=0,
+        image_size=(160, 120),
+        label="beacon_occlusion_merge",
+    )
     assert metrics["beacon"].precision >= 0.9
     assert metrics["beacon"].recall >= 0.9
     assert metrics["beacon"].id_switches == 0

@@ -223,3 +223,43 @@ def test_helper_records_evidence_frames_on_step_and_failure() -> None:
 
     assert len(helper.evidence_recorder.frames) >= 1
     assert helper.evidence_recorder.frames[-1].keyframe is True
+
+
+def test_perception_boxes_evidence_svg_and_run_sequence() -> None:
+    from romarionette.core.expectations import ExpectationFacade, ExpectationLedger
+    from romarionette.core.perception_eval import BoundingBox
+    from romarionette.core.visual_evidence import EvidenceRecorder
+
+    rec = EvidenceRecorder()
+    facade = ExpectationFacade(helper=None, ledger=ExpectationLedger(), evidence_recorder=rec)
+    frames = [
+        (
+            [BoundingBox(10, 10, 80, 80, cls="beacon", track_id=1)],
+            [BoundingBox(12, 12, 82, 82, cls="beacon", score=0.95, track_id=1)],
+        )
+    ]
+    metrics = facade.perception_detections(
+        frames, min_precision=0.9, min_recall=0.9, max_id_switches=0, image_size=(160, 120)
+    )
+    assert metrics["beacon"].precision == 1.0
+    assert len(rec.frames) == 1
+    assert rec.frames[0].perception_boxes is not None
+
+    svg = render_evidence_sheet_svg(rec.frames, suite="tier1", git_commit="abc1234")
+    ET.fromstring(svg)
+    assert "GT:beacon#1" in svg
+    assert "beacon 0.95" in svg
+
+    backend = FakeSimBackend(sim_t=1.0, dt=0.1, poses={"rover": Pose(0.0, 0.0, 0.0, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    seq = (
+        helper.sequence()
+        .stage("s1")
+        .step("a", lambda: helper.wait_sim(0.1))
+        .stage("s2")
+        .step("b", lambda: helper.wait_sim(0.2))
+    )
+    timings = helper.run_sequence(seq)
+    assert timings["s1"] == 0.1 or abs(timings["s1"] - 0.1) < 1e-6
+    assert len(helper.expectation_ledger.steps) == 2
+    assert len(helper.evidence_recorder.frames) == 2

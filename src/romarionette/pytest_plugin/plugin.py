@@ -26,11 +26,16 @@ from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
 from romarionette.core.reporter import RunSummary, format_root_cause_card, write_artifact_bundle
 from romarionette.core.runner import WAVE_ORDER
 from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
-from romarionette.core.visual_evidence import load_sdf_map_geometry, render_bundle_media
+from romarionette.core.visual_evidence import (
+    EvidenceRecorder,
+    load_sdf_map_geometry,
+    render_bundle_media,
+)
 
 _HELPERS_KEY = "_marionette_helpers"
 _CASES_KEY = "_marionette_cases"
 _EXPECT_LEDGERS_KEY = "_marionette_expect_ledgers"
+_EXPECT_RECORDERS_KEY = "_marionette_expect_recorders"
 _PROFILER_KEY = "_marionette_profiler"
 _DEEP_PROFILER_KEY = "_marionette_deep_profiler"
 
@@ -454,6 +459,9 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     artifact_dir = Path(raw_dir)
     helpers: dict[str, MarionetteSimHelper] = getattr(session.config, _HELPERS_KEY, {})
     expect_ledgers: dict[str, ExpectationLedger] = getattr(session.config, _EXPECT_LEDGERS_KEY, {})
+    expect_recorders: dict[str, EvidenceRecorder] = getattr(
+        session.config, _EXPECT_RECORDERS_KEY, {}
+    )
     cases: list[CaseReport] = getattr(session.config, _CASES_KEY, [])
     manifest = _load_optional_manifest(session.config)
     raw_manifest_path = session.config.getoption("--marionette-manifest", default=None)
@@ -520,6 +528,10 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
             fails = ledger.failed_results()
             if fails:
                 first_failed_exp = fails[0]
+
+    for recorder in expect_recorders.values():
+        if recorder.frames:
+            all_frames.extend(recorder.frames)
 
     if not map_shapes and all_frames:
         map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
@@ -703,9 +715,15 @@ def marionette_expect(request: pytest.FixtureRequest) -> ExpectationFacade:
     if store is None:
         store = {}
         setattr(request.config, _EXPECT_LEDGERS_KEY, store)
+    rec_store = getattr(request.config, _EXPECT_RECORDERS_KEY, None)
+    if rec_store is None:
+        rec_store = {}
+        setattr(request.config, _EXPECT_RECORDERS_KEY, rec_store)
     ledger = ExpectationLedger()
+    recorder = EvidenceRecorder()
     store[request.node.nodeid] = ledger
-    return ExpectationFacade(helper=None, ledger=ledger)
+    rec_store[request.node.nodeid] = recorder
+    return ExpectationFacade(helper=None, ledger=ledger, evidence_recorder=recorder)
 
 
 @pytest.fixture

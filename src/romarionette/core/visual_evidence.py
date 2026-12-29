@@ -83,6 +83,7 @@ class EvidenceFrame:
     caption: str = ""
     callout: FailureCallout | None = None
     image_relpath: str | None = None
+    perception_boxes: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
@@ -97,6 +98,7 @@ class EvidenceFrame:
             "caption": self.caption,
             "callout": asdict(self.callout) if self.callout is not None else None,
             "image_relpath": self.image_relpath,
+            "perception_boxes": self.perception_boxes,
         }
 
     @classmethod
@@ -151,6 +153,7 @@ class EvidenceFrame:
             caption=str(data.get("caption", "")),
             callout=callout,
             image_relpath=data.get("image_relpath"),
+            perception_boxes=data.get("perception_boxes"),
         )
 
 
@@ -262,6 +265,7 @@ class EvidenceRecorder:
         caption: str = "",
         callout: FailureCallout | None = None,
         image_relpath: str | None = None,
+        perception_boxes: dict[str, Any] | None = None,
     ) -> EvidenceFrame:
         """Append a new ``EvidenceFrame`` and return it."""
         frame = EvidenceFrame(
@@ -275,6 +279,7 @@ class EvidenceRecorder:
             caption=caption,
             callout=callout,
             image_relpath=image_relpath,
+            perception_boxes=perception_boxes,
         )
         self.frames.append(frame)
         return frame
@@ -450,6 +455,62 @@ def _render_tile_svg(
         f'<text x="{x + 10}" y="{y + 17}" fill="#f8fafc" font-family="monospace" font-size="11">{left_lbl}</text>',
         f'<text x="{x + tile_w - 10}" y="{y + 17}" fill="{status_col}" font-family="monospace" font-size="11" font-weight="bold" text-anchor="end">{html.escape(status_tag, quote=True)}</text>',
     ]
+
+    if frame.perception_boxes is not None:
+        pb = frame.perception_boxes
+        img_w = max(1.0, float(pb.get("width", 640)))
+        img_h = max(1.0, float(pb.get("height", 480)))
+        sx_scale = tile_w / img_w
+        sy_scale = vp_h / img_h
+        for box in pb.get("gt", []):
+            bx1 = x + float(box.get("x1", 0.0)) * sx_scale
+            by1 = vp_y + float(box.get("y1", 0.0)) * sy_scale
+            bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx_scale)
+            bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy_scale)
+            lbl = html.escape(
+                f"GT:{box.get('cls', 'obj')}"
+                + (f"#{box['track_id']}" if box.get("track_id") is not None else ""),
+                quote=True,
+            )
+            parts.append(
+                f'<rect x="{bx1:.1f}" y="{by1:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+                f'fill="rgba(34,197,94,0.12)" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>'
+            )
+            parts.append(
+                f'<text x="{bx1:.1f}" y="{max(vp_y + 11, by1 - 3):.1f}" fill="#86efac" font-family="monospace" font-size="9">{lbl}</text>'
+            )
+        for box in pb.get("pred", []):
+            bx1 = x + float(box.get("x1", 0.0)) * sx_scale
+            by1 = vp_y + float(box.get("y1", 0.0)) * sy_scale
+            bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx_scale)
+            bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy_scale)
+            p_col = "#ef4444" if has_fail else "#38bdf8"
+            lbl = html.escape(
+                f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}", quote=True
+            )
+            parts.append(
+                f'<rect x="{bx1:.1f}" y="{by1:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+                f'fill="none" stroke="{p_col}" stroke-width="1.5"/>'
+            )
+            parts.append(
+                f'<text x="{bx1:.1f}" y="{min(vp_y + vp_h - 4, by1 + bh + 10):.1f}" fill="{p_col}" font-family="monospace" font-size="9">{lbl}</text>'
+            )
+        hud_text_p = html.escape(str(pb.get("hud_summary") or hud_pill), quote=True)
+        parts.append(
+            f'<rect x="{x + tile_w - 224}" y="{vp_y + 6}" width="216" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
+        )
+        parts.append(
+            f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_text_p}</text>'
+        )
+        cap_y = vp_y + vp_h
+        parts.append(
+            f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#000000"/>'
+        )
+        parts.append(
+            f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>'
+        )
+        parts.append("</g>")
+        return "\n".join(parts)
 
     # 1m coordinate grid
     gx_start = math.floor(bounds[0])
@@ -719,6 +780,42 @@ def _draw_frame_pillow(
         "FAIL" if has_fail else "OK",
         fill=(239, 68, 68, 255) if has_fail else (244, 224, 130, 255),
     )
+
+    if frame.perception_boxes is not None:
+        pb = frame.perception_boxes
+        img_w = max(1.0, float(pb.get("width", 640)))
+        img_h = max(1.0, float(pb.get("height", 480)))
+        sx_scale = w / img_w
+        sy_scale = vp_h / img_h
+        for box in pb.get("gt", []):
+            bx1 = float(box.get("x1", 0.0)) * sx_scale
+            by1 = hdr_h + float(box.get("y1", 0.0)) * sy_scale
+            bx2 = float(box.get("x2", 0.0)) * sx_scale
+            by2 = hdr_h + float(box.get("y2", 0.0)) * sy_scale
+            draw.rectangle([bx1, by1, bx2, by2], outline=(34, 197, 94, 255), width=2)
+            draw.text(
+                (bx1, max(hdr_h, by1 - 12)),
+                f"GT:{box.get('cls', 'obj')}",
+                fill=(134, 239, 172, 255),
+            )
+        for box in pb.get("pred", []):
+            bx1 = float(box.get("x1", 0.0)) * sx_scale
+            by1 = hdr_h + float(box.get("y1", 0.0)) * sy_scale
+            bx2 = float(box.get("x2", 0.0)) * sx_scale
+            by2 = hdr_h + float(box.get("y2", 0.0)) * sy_scale
+            col = (239, 68, 68, 255) if has_fail else (56, 189, 248, 255)
+            draw.rectangle([bx1, by1, bx2, by2], outline=col, width=2)
+            draw.text(
+                (bx1, min(hdr_h + vp_h - 14, by2 + 2)),
+                f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}",
+                fill=col,
+            )
+        draw.text(
+            (12, hdr_h + vp_h + 14),
+            (frame.caption or frame.hud.step_title)[:96],
+            fill=(244, 224, 130, 255),
+        )
+        return img
 
     # Draw static map shapes
     for shape in map_shapes:

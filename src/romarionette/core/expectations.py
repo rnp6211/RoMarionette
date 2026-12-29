@@ -215,9 +215,11 @@ class ExpectationFacade:
         self,
         helper: Any | None = None,
         ledger: ExpectationLedger | None = None,
+        evidence_recorder: Any | None = None,
     ) -> None:
         self._helper = helper
         self.ledger = ledger if ledger is not None else ExpectationLedger()
+        self.evidence_recorder = evidence_recorder
         self._soft_depth = 0
         self._soft_failures: list[ExpectationResult] = []
         self._on_failure: Any | None = None
@@ -671,6 +673,98 @@ class ExpectationFacade:
                 unit=unit,
             )
         )
+
+    def perception_detections(
+        self,
+        frames: list[tuple[list[Any], list[Any]]],
+        *,
+        min_precision: float = 0.9,
+        min_recall: float = 0.9,
+        max_id_switches: int = 0,
+        iou_threshold: float = 0.5,
+        image_size: tuple[int, int] = (640, 480),
+        label: str = "perception",
+    ) -> dict[str, Any]:
+        """Evaluate 2D detection/tracking frames, record expectations, and emit perception evidence frames."""
+        from dataclasses import asdict as _asdict
+
+        from romarionette.core.perception_eval import evaluate_detections
+        from romarionette.core.visual_evidence import FailureCallout, HudSnapshot
+
+        metrics = evaluate_detections(frames, iou_threshold=iou_threshold)
+        results: list[ExpectationResult] = []
+        any_fail = False
+        for cls_name, m in metrics.items():
+            r_p = self._make(
+                name=f"{label}.precision({cls_name})",
+                passed=m.precision >= min_precision,
+                expected=f">= {min_precision:.2f}",
+                actual=f"{m.precision:.2f}",
+                delta=m.precision - min_precision,
+            )
+            r_r = self._make(
+                name=f"{label}.recall({cls_name})",
+                passed=m.recall >= min_recall,
+                expected=f">= {min_recall:.2f}",
+                actual=f"{m.recall:.2f}",
+                delta=m.recall - min_recall,
+            )
+            r_id = self._make(
+                name=f"{label}.id_switches({cls_name})",
+                passed=m.id_switches <= max_id_switches,
+                expected=f"<= {max_id_switches}",
+                actual=f"{m.id_switches}",
+                delta=float(m.id_switches - max_id_switches),
+            )
+            for r in (r_p, r_r, r_id):
+                if not r.passed:
+                    any_fail = True
+                results.append(r)
+
+        if self.evidence_recorder is not None:
+            summary_bits = [
+                f"{c}: P={m.precision:.2f} R={m.recall:.2f} ID={m.id_switches}"
+                for c, m in metrics.items()
+            ]
+            hud_summary = "  ".join(summary_bits)[:42]
+            width, height = image_size
+            for idx, (gts, preds) in enumerate(frames):
+                callout = (
+                    FailureCallout(
+                        label=f"{label} threshold miss",
+                        expected=f"P>={min_precision:.2f} R>={min_recall:.2f} ID<={max_id_switches}",
+                        actual=hud_summary,
+                    )
+                    if any_fail and idx == len(frames) - 1
+                    else None
+                )
+                self.evidence_recorder.record(
+                    sim_time_s=float(idx),
+                    hud=HudSnapshot(
+                        sim_time_s=float(idx),
+                        step_idx=idx + 1,
+                        step_total=len(frames),
+                        step_title=f"{label} frame {idx + 1}",
+                        expectations_passed=sum(1 for r in results if r.passed),
+                        expectations_failed=sum(1 for r in results if not r.passed),
+                    ),
+                    poses={},
+                    keyframe=True,
+                    caption=f"{label} frame {idx + 1}/{len(frames)}",
+                    callout=callout,
+                    perception_boxes={
+                        "width": width,
+                        "height": height,
+                        "gt": [_asdict(b) for b in gts],
+                        "pred": [_asdict(b) for b in preds],
+                        "hud_summary": hud_summary,
+                    },
+                )
+
+        with self.soft():
+            for r in results:
+                self._commit(r)
+        return metrics
 
     def that(
         self,

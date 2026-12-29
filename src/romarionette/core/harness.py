@@ -218,6 +218,7 @@ class MarionetteSimHelper:
         self.expect: ExpectationFacade = ExpectationFacade(self, self.expectation_ledger)
         self._invariants_auditor = PostStepInvariantAuditor(invariants_config)
         self.evidence_recorder = EvidenceRecorder(map_shapes=map_shapes)
+        self.expect.evidence_recorder = self.evidence_recorder
         self._step_counter = 0
         self._step_total = 0
         self._allowed_ros_errors = 0
@@ -562,6 +563,33 @@ class MarionetteSimHelper:
         finally:
             unpaused = self._backend.unpause()
         return moved and unpaused
+
+    def run_sequence(
+        self,
+        seq: ScenarioSequence,
+        *,
+        audit_invariants: bool = False,
+    ) -> dict[str, float]:
+        """Run a ``ScenarioSequence`` while recording steps, timeline events, and evidence frames."""
+        stages = getattr(seq, "_stages", [])
+        total_steps = sum(len(steps) for _, steps in stages)
+        if total_steps > 0:
+            self.set_total_steps(total_steps)
+        stage_timings: dict[str, float] = {}
+        for stage_name, steps in stages:
+            stage_start = self.sim_time()
+            self._emit_status(f"[stage:{stage_name}] start", event_type="stage_start")
+            for label, fn in steps:
+                with self.step(f"{stage_name}:{label}", audit_invariants=audit_invariants):
+                    fn()
+            elapsed = self.sim_time() - stage_start
+            stage_timings[stage_name] = elapsed
+            self._emit_status(
+                f"[stage:{stage_name}] end ({elapsed:.2f}s sim)",
+                event_type="stage_end",
+            )
+        self.stage_timings.update(stage_timings)
+        return stage_timings
 
     def sequence(self) -> ScenarioSequence:
         """Return a fresh ``ScenarioSequence`` for sim-time stage timing."""

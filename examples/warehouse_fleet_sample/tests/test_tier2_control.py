@@ -16,6 +16,14 @@ def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
             marionette_sim.wait_until(
                 lambda: (
                     (p := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(p.x) <= 0.15
+                ),
+                sim_timeout_s=5.0,
+                description="rover_beta reset near (0,0)",
+            )
+            marionette_sim.wait_until(
+                lambda: (
+                    (p := marionette_sim._backend.pose("rover_beta")) is not None
                     and abs(p.x - 1.0) <= 0.03
                 ),
                 sim_timeout_s=10.0,
@@ -24,12 +32,12 @@ def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
             )
             marionette_sim.expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.03)
         with marionette_sim.step("verify odom rate and latency"):
-            marionette_sim.wait_sim(0.1)
             marionette_sim.wait_until(
                 lambda: marionette_sim._backend.topic_hz.get(odom_topic, 0.0) >= 10.0,
                 sim_timeout_s=5.0,
                 description=f"{odom_topic} rate >= 10 Hz",
             )
+            marionette_sim.wait_for_fresh_message(odom_topic, timeout_s=2.0)
             marionette_sim.expect.topic_hz(odom_topic, min_hz=10.0)
             marionette_sim.expect.latency_within(odom_topic, max_ms=50.0)
 
