@@ -1,5 +1,9 @@
 """Deterministic sim-time chaos engine and fault injectors."""
 
+from romarionette.core.sim.chaos.actuation import (
+    ActuationChaosConfig,
+    CmdVelChaosMutator,
+)
 from romarionette.core.sim.chaos.agent_chaos import (
     AgentLinkChaosConfig,
     ChaosAgentTransport,
@@ -24,20 +28,38 @@ from romarionette.core.sim.chaos.perception import (
     ImageChaosConfig,
     ImageChaosMutator,
 )
+from romarionette.core.sim.chaos.physics import (
+    ImuChaosConfig,
+    ImuChaosMutator,
+    LaserScanChaosConfig,
+    LaserScanChaosMutator,
+    OdomSlipConfig,
+    OdomSlipMutator,
+    OdomState,
+)
 
 __all__ = [
+    "ActuationChaosConfig",
     "AgentLinkChaosConfig",
     "ChaosAgentTransport",
     "ChaosEngine",
     "ChaosEvent",
     "ChaosRelayQueue",
     "ChaosStats",
+    "CmdVelChaosMutator",
     "DetectionChaosConfig",
     "DetectionChaosMutator",
     "ImageChaosConfig",
     "ImageChaosMutator",
+    "ImuChaosConfig",
+    "ImuChaosMutator",
+    "LaserScanChaosConfig",
+    "LaserScanChaosMutator",
     "NetworkFaultConfig",
     "NetworkFaultEngine",
+    "OdomSlipConfig",
+    "OdomSlipMutator",
+    "OdomState",
     "SimWindow",
     "child_rng",
     "resolve_agent_chaos_config",
