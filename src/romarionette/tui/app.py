@@ -391,6 +391,9 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         "Run bundles & timeline  •  j/k Move  Enter Inspect  / Filter  Esc Back",
                         classes="tab-hint",
                     )
+                    with Horizontal(classes="toolbar"):
+                        yield _cmd_button("[v] Render Evidence", button_id="btn-artifact-render")
+                        yield _cmd_button("[b] Compare Latest 2", button_id="btn-artifact-compare")
                     yield Static("Recorded Runs", classes="panel-title")
                     yield DataTable(id="artifacts-runs-table", cursor_type="row")
                     yield Input(
@@ -895,6 +898,38 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 self.query_one("#dev-activity", Static).update("▶ Running audit & skill refresh...")
                 self._start_spinner("Audit Refresh")
                 self._request_tab_load("dev_refs", force=True)
+            elif bid == "btn-artifact-render":
+                if not self._runs:
+                    self.query_one("#artifact-preview", Static).update("No recorded runs to render.")
+                else:
+                    from romarionette.core.visual_evidence import render_bundle_media
+
+                    run_dir = self._runs[0].path
+                    status = render_bundle_media(run_dir, formats=("png", "mp4"))
+                    self.query_one("#artifact-preview", Static).update(
+                        f"Render [{status['status']}] for {run_dir.name}: "
+                        f"outputs={status.get('outputs', [])} reason={status.get('reason', '')}"
+                    )
+                    self._set_mirror_bar(f"romarionette render {run_dir}")
+            elif bid == "btn-artifact-compare":
+                if len(self._runs) < 2:
+                    self.query_one("#artifact-preview", Static).update(
+                        "Need at least 2 recorded runs for A/B compare."
+                    )
+                else:
+                    from romarionette.core.compare import compare_artifact_bundles
+
+                    cand_dir = self._runs[0].path
+                    base_dir = self._runs[1].path
+                    out_dir = self._workspace_root / ".marionette" / "artifacts" / "compare_latest"
+                    rep = compare_artifact_bundles(base_dir, cand_dir, output_dir=out_dir)
+                    self.query_one("#artifact-preview", Static).update(
+                        f"A/B Compare [{rep.verdict}]: {rep.base_label} vs {rep.cand_label}\n"
+                        f"Saved: {out_dir / 'comparison.json'}"
+                    )
+                    self._set_mirror_bar(
+                        f"romarionette compare --base-dir {base_dir} --cand-dir {cand_dir}"
+                    )
 
         def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
             tid = event.data_table.id

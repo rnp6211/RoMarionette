@@ -30,6 +30,7 @@ from romarionette.core import (
     verify_coverage,
 )
 from romarionette.core.codegen import sync_workspace
+from romarionette.core.compare import compare_artifact_bundles, run_ab_comparison
 from romarionette.core.exporter import build_deploy_plan, write_export_bundle
 from romarionette.core.orchestrator import (
     TestRunConfig,
@@ -39,6 +40,7 @@ from romarionette.core.orchestrator import (
 )
 from romarionette.core.recorder import load_mcap_events
 from romarionette.core.reporter import harvest_anomalies
+from romarionette.core.visual_evidence import render_bundle_media
 from romarionette.tui import launch_tui
 
 _DEFAULT_WORKSPACE = Path(".")
@@ -410,6 +412,20 @@ def test(
     output: Annotated[
         Path | None, typer.Option("--output", help="Artifact directory or summary JSON path.")
     ] = None,
+    render_media: Annotated[
+        bool,
+        typer.Option(
+            "--render-media",
+            help="Opt-in to render evidence_sheet.png and evidence.mp4 when [media]/ffmpeg exist.",
+        ),
+    ] = False,
+    require_expectations: Annotated[
+        str | None,
+        typer.Option(
+            "--require-expectations",
+            help="Override testing.require_expectations gate (off|warn|error).",
+        ),
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print planned domain and waves without running.")
     ] = False,
@@ -451,6 +467,8 @@ def test(
             baseline_path=baseline,
             save_baseline_path=save_baseline,
             output_dir=output,
+            render_media=render_media,
+            require_expectations=require_expectations,
             dry_run=dry_run,
         )
         outcome = run_test_session(path, config, run_cfg)
@@ -485,6 +503,111 @@ def test(
         typer.echo(outcome.root_cause_card)
     if outcome.exit_code != 0:
         raise typer.Exit(code=outcome.exit_code)
+
+
+@app.command("compare")
+def compare(
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+    base_ref: Annotated[
+        str | None, typer.Option("--base-ref", help="Baseline git ref.")
+    ] = None,
+    cand_ref: Annotated[
+        str | None, typer.Option("--cand-ref", help="Candidate git ref.")
+    ] = None,
+    base_config: Annotated[
+        Path | None, typer.Option("--base-config", help="Baseline config override path.")
+    ] = None,
+    cand_config: Annotated[
+        Path | None, typer.Option("--cand-config", help="Candidate config override path.")
+    ] = None,
+    base_dir: Annotated[
+        Path | None, typer.Option("--base-dir", help="Offline baseline artifact bundle dir.")
+    ] = None,
+    cand_dir: Annotated[
+        Path | None, typer.Option("--cand-dir", help="Offline candidate artifact bundle dir.")
+    ] = None,
+    rounds: Annotated[
+        int, typer.Option("--rounds", help="Interleaved A/B rounds (default 3 for Student-t CI).")
+    ] = 3,
+    suite: Annotated[str | None, typer.Option("--suite", help="Suite name filter.")] = None,
+    tier: Annotated[str | None, typer.Option("--tier", help="Tier filter (unit, 1, 2, 3, hil).")] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Output directory for comparison.json/.html/.mp4.")
+    ] = None,
+    allow_dual_diff: Annotated[
+        bool, typer.Option("--allow-dual-diff", help="Allow code and config axes to differ together.")
+    ] = False,
+    video: Annotated[
+        bool, typer.Option("--video/--no-video", help="Stitch comparison.mp4 when [media]/ffmpeg exist.")
+    ] = False,
+    no_slate: Annotated[
+        bool, typer.Option("--no-slate", help="Skip transition slate between candidate and baseline clips.")
+    ] = False,
+) -> None:
+    """Run interleaved statistical A/B comparison across git refs or saved artifact bundles."""
+    try:
+        if base_dir is not None or cand_dir is not None:
+            if base_dir is None or cand_dir is None:
+                raise ValueError("Offline compare requires both --base-dir and --cand-dir.")
+            report = compare_artifact_bundles(base_dir, cand_dir, output_dir=output)
+        else:
+            config = load_workspace_config(path / "marionette.yaml")
+            parsed_tier = _parse_cli_tier(tier)
+            report = run_ab_comparison(
+                path,
+                config,
+                base_ref=base_ref,
+                cand_ref=cand_ref,
+                base_config=base_config,
+                cand_config=cand_config,
+                rounds=rounds,
+                suite=suite,
+                tier=parsed_tier,
+                output_dir=output,
+                allow_dual_diff=allow_dual_diff,
+                render_video=video,
+                no_slate=no_slate,
+            )
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except (FileNotFoundError, RuntimeError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"A/B Compare [{report.verdict}] {report.suite}: "
+        f"{report.base_label} ({report.base_passes}/{report.completed_rounds}) vs "
+        f"{report.cand_label} ({report.cand_passes}/{report.completed_rounds})"
+    )
+    for reg in report.regressions:
+        typer.echo(f"  [REGRESSION] {reg}")
+    for imp in report.improvements:
+        typer.echo(f"  [IMPROVED]   {imp}")
+    if report.verdict == "REGRESSED":
+        raise typer.Exit(code=3)
+    if report.verdict == "UNVERIFIED":
+        raise typer.Exit(code=2)
+
+
+@app.command("render")
+def render(
+    bundle_dir: Annotated[
+        Path, typer.Argument(help="Artifact bundle directory containing raw_frames/frames_meta.json.")
+    ],
+    fmt: Annotated[
+        str, typer.Option("--format", help="Output format: png, mp4, or all.")
+    ] = "all",
+) -> None:
+    """Offline render evidence_sheet.png and/or evidence.mp4 from saved raw frames."""
+    formats = ("png", "mp4") if fmt == "all" else (fmt,)
+    status = render_bundle_media(bundle_dir, formats=formats)
+    typer.echo(
+        f"Render [{status['status']}]: outputs={status.get('outputs', [])} "
+        f"reason={status.get('reason', '')}"
+    )
 
 
 @app.command("coverage")
