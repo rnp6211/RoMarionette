@@ -11,6 +11,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from romarionette.core.expectations import _extract_log_sim_time
+from romarionette.core.visual_evidence import (
+    EvidenceRecorder,
+    render_evidence_sheet_svg,
+)
+
 _HASH_CHUNK_SIZE = 65536
 
 
@@ -43,17 +49,33 @@ def diagnose_run(
     sim_logs: str | None = None,
     budget_breaches: list[Any] | None = None,
     forensics: dict[str, object] | None = None,
+    expectations: dict[str, Any] | None = None,
+    bringup_grace_sim_s: float = 3.0,
 ) -> dict[str, object]:
     """Classify run health and correlate evidence for fast failure triage."""
     reason = summary.failure_reason or ""
-    warn_lines = [
-        line
-        for line in (sim_logs or "").splitlines()
-        if any(tag in line for tag in ("[WARN]", "[ERROR]", "[FATAL]"))
-    ]
+    bringup_warnings: list[str] = []
+    warn_lines: list[str] = []
+    for line in (sim_logs or "").splitlines():
+        if not any(tag in line for tag in ("[WARN]", "[ERROR]", "[FATAL]")):
+            continue
+        log_t = _extract_log_sim_time(line)
+        if log_t is not None and log_t < bringup_grace_sim_s and "[FATAL]" not in line:
+            bringup_warnings.append(line)
+        else:
+            warn_lines.append(line)
+
+    exp_items = list((expectations or {}).get("expectations", []))
+    inv_items = list((expectations or {}).get("invariants", []))
+    has_exp = (expectations or {}).get("has_expectations")
+
     categories: list[str] = []
     if not summary.passed:
         lower = reason.lower()
+        if any(not item.get("passed", True) for item in exp_items):
+            categories.append("EXPECTATION_FAILED")
+        if any(not item.get("passed", True) for item in inv_items):
+            categories.append("INVARIANT_VIOLATION")
         if "timed out waiting for topic" in lower:
             categories.append("TOPIC_MISSING")
         if "stalled" in lower:
@@ -70,12 +92,15 @@ def diagnose_run(
             categories.append("ASSERTION_FAILURE")
     else:
         categories.append("HEALTHY")
+        if expectations is not None and has_exp is False:
+            categories.append("ZERO_EXPECTATIONS")
 
     return {
         "status": "PASSED" if summary.passed else "FAILED",
         "categories": categories,
         "failure_reason": summary.failure_reason,
         "budget_breaches": [asdict(b) for b in (budget_breaches or [])],
+        "bringup_warnings": bringup_warnings[-25:],
         "ros_log_warnings_errors": warn_lines[-25:],
         "last_transitions": [str(e.get("message", "")) for e in timeline[-10:]],
         "tests_with_forensics": sorted((forensics or {}).keys()),
@@ -88,6 +113,8 @@ def _render_html_report(
     *,
     diagnosis: dict[str, object] | None = None,
     cases: list[dict[str, object]] | None = None,
+    expectations: dict[str, Any] | None = None,
+    has_evidence_svg: bool = False,
 ) -> str:
     """Render a self-contained HTML5 dashboard with all dynamic values escaped."""
     status = "PASSED" if summary.passed else "FAILED"
@@ -123,6 +150,30 @@ def _render_html_report(
             "  <table><thead><tr><th>Test</th><th>Status</th><th>Sim</th><th>Wall</th></tr></thead>\n"
             f"  <tbody>\n{body}\n  </tbody></table>\n"
         )
+    exp_html = ""
+    exp_items = list((expectations or {}).get("expectations", [])) + list(
+        (expectations or {}).get("invariants", [])
+    )
+    if exp_items:
+        exp_body = "\n".join(
+            f"      <tr><td>{html.escape(str(e.get('name', '')), quote=True)}</td>"
+            f"<td>{'PASS' if e.get('passed') else 'FAIL'}</td>"
+            f"<td>{html.escape(str(e.get('expected', '')), quote=True)}</td>"
+            f"<td>{html.escape(str(e.get('actual', '')), quote=True)}</td>"
+            f"<td>{float(e.get('sim_time_s', 0.0)):.2f}s</td></tr>"
+            for e in exp_items
+        )
+        exp_html = (
+            "  <h2>Expectations vs Reality</h2>\n"
+            "  <table><thead><tr><th>Check</th><th>Status</th><th>Expected</th><th>Actual</th><th>Sim Time</th></tr></thead>\n"
+            f"  <tbody>\n{exp_body}\n  </tbody></table>\n"
+        )
+    evidence_html = ""
+    if has_evidence_svg:
+        evidence_html = (
+            "  <h2>Visual Evidence Sheet</h2>\n"
+            '  <img src="evidence_sheet.svg" alt="Evidence sheet">\n'
+        )
     escaped_suite = html.escape(summary.suite, quote=True)
     return (
         "<!DOCTYPE html>\n"
@@ -144,6 +195,9 @@ def _render_html_report(
         f"  <p><strong>Diagnosis:</strong> {html.escape(diag_cats, quote=True)}</p>\n"
         "  <p><strong>Artifacts:</strong> "
         '<a href="diagnosis.json">diagnosis.json</a> | '
+        '<a href="expectations.json">expectations.json</a> | '
+        '<a href="steps.json">steps.json</a> | '
+        '<a href="evidence_sheet.svg">evidence_sheet.svg</a> | '
         '<a href="forensics.json">forensics.json</a> | '
         '<a href="metrics.json">metrics.json</a> | '
         '<a href="rosout.log">rosout.log</a> | '
@@ -156,7 +210,9 @@ def _render_html_report(
         f"{table_rows}\n"
         "    </tbody>\n"
         "  </table>\n"
+        f"{exp_html}"
         f"{cases_html}"
+        f"{evidence_html}"
         "  <h2>Profiling &amp; Flamegraphs</h2>\n"
         '  <img src="profiles/rss_cpu_timeline.svg" alt="RSS and RTF timeline">\n'
         '  <img src="profiles/cpu_flamegraph.svg" alt="CPU flamegraph">\n'
@@ -219,13 +275,21 @@ def write_artifact_bundle(
     cpu_profile_text: str | None = None,
     cpu_flamegraph_svg: str | None = None,
     rss_cpu_timeline_svg: str | None = None,
+    expectations: dict[str, Any] | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    evidence_frames: list[Any] | None = None,
+    map_shapes: list[Any] | None = None,
+    evidence_max_tiles: int = 16,
+    bringup_grace_sim_s: float = 3.0,
 ) -> dict[str, Path]:
-    """Write self-contained artifact bundle including logs, diagnosis, forensics, and profiles."""
+    """Write self-contained artifact bundle including logs, diagnosis, expectations, and evidence."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     summary_payload = asdict(summary)
     if budget_breaches is not None:
         summary_payload["budget_breaches"] = [asdict(b) for b in budget_breaches]
+    if expectations is not None:
+        summary_payload["expectations_summary"] = expectations.get("summary", {})
     summary_path = output_dir / "summary.json"
     summary_path.write_text(json.dumps(summary_payload, indent=2) + "\n", encoding="utf-8")
 
@@ -241,13 +305,23 @@ def write_artifact_bundle(
         sim_logs=sim_logs,
         budget_breaches=budget_breaches,
         forensics=forensics,
+        expectations=expectations,
+        bringup_grace_sim_s=bringup_grace_sim_s,
     )
     diagnosis_path = output_dir / "diagnosis.json"
     diagnosis_path.write_text(json.dumps(diagnosis, indent=2) + "\n", encoding="utf-8")
 
+    has_evidence_svg = bool(evidence_frames)
     report_path = output_dir / "report.html"
     report_path.write_text(
-        _render_html_report(summary, len(timeline), diagnosis=diagnosis, cases=cases),
+        _render_html_report(
+            summary,
+            len(timeline),
+            diagnosis=diagnosis,
+            cases=cases,
+            expectations=expectations,
+            has_evidence_svg=has_evidence_svg,
+        ),
         encoding="utf-8",
     )
 
@@ -257,6 +331,28 @@ def write_artifact_bundle(
         "diagnosis.json": diagnosis_path,
         "report.html": report_path,
     }
+    if expectations is not None:
+        exp_path = output_dir / "expectations.json"
+        exp_path.write_text(json.dumps(expectations, indent=2) + "\n", encoding="utf-8")
+        artifacts["expectations.json"] = exp_path
+    if steps is not None:
+        steps_path = output_dir / "steps.json"
+        steps_path.write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
+        artifacts["steps.json"] = steps_path
+    if evidence_frames:
+        svg_text = render_evidence_sheet_svg(
+            list(evidence_frames),
+            suite=summary.suite,
+            git_commit=summary.git_commit,
+            map_shapes=map_shapes,
+            max_tiles=evidence_max_tiles,
+        )
+        svg_path = output_dir / "evidence_sheet.svg"
+        svg_path.write_text(svg_text, encoding="utf-8")
+        artifacts["evidence_sheet.svg"] = svg_path
+        recorder = EvidenceRecorder(map_shapes=list(map_shapes) if map_shapes else None)
+        recorder.frames = list(evidence_frames)
+        artifacts["raw_frames/frames_meta.json"] = recorder.write_meta(output_dir)
     if sim_logs is not None:
         rosout_path = output_dir / "rosout.log"
         rosout_path.write_text(
@@ -305,7 +401,12 @@ def write_artifact_bundle(
     return artifacts
 
 
-def format_root_cause_card(summary: RunSummary, *, replay_path: str | None = None) -> str:
+def format_root_cause_card(
+    summary: RunSummary,
+    *,
+    replay_path: str | None = None,
+    failed_expectation: Any | None = None,
+) -> str:
     """Render a concise terminal Root-Cause Card for a verification run."""
     status = "PASSED" if summary.passed else "FAILED"
     reason = summary.failure_reason or "none"
@@ -317,8 +418,15 @@ def format_root_cause_card(summary: RunSummary, *, replay_path: str | None = Non
         f"Commit:      {summary.git_commit}",
         f"Sim Time:    {summary.sim_time_s:.3f}s",
         f"Reason:      {reason}",
-        f"Transitions: {transitions}",
     ]
+    if failed_expectation is not None:
+        lines.append(f"Check:       {failed_expectation.name} (step {failed_expectation.step_idx}: {failed_expectation.step_title})")
+        lines.append(f"EXPECTED:    {failed_expectation.expected}")
+        lines.append(f"ACTUAL:      {failed_expectation.actual}")
+        if getattr(failed_expectation, "delta", None) is not None:
+            unit = getattr(failed_expectation, "unit", "")
+            lines.append(f"DELTA:       {failed_expectation.delta:.4f}{unit}")
+    lines.append(f"Transitions: {transitions}")
     if replay_path is not None and replay_path.strip():
         lines.append(f"Replay:      romarionette replay {replay_path.strip()}")
     return "\n".join(lines)
@@ -371,6 +479,7 @@ def harvest_anomalies(artifact_dir: Path, dest_dir: Path) -> list[Path]:
 
 __all__ = [
     "RunSummary",
+    "diagnose_run",
     "format_root_cause_card",
     "harvest_anomalies",
     "write_artifact_bundle",
