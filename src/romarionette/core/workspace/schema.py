@@ -1,9 +1,10 @@
 """Manifest schemas and priority parsing for Marionette."""
 
+import math
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from ruamel.yaml import YAML
 
 PRIORITY_ALIASES: dict[str, int] = {"P0": 0, "P1": 10, "P2": 50, "P3": 100}
@@ -194,6 +195,292 @@ class TestingConfig(_StrictModel):
     invariants: TestingInvariantsConfig = Field(default_factory=TestingInvariantsConfig)
 
 
+class SimWindowConfig(_StrictModel):
+    """Sim-time fault window declared in ``marionette.yaml``."""
+
+    start_s: float
+    end_s: float
+    relative: bool = True
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> "SimWindowConfig":
+        if not math.isfinite(self.start_s) or not math.isfinite(self.end_s):
+            raise ValueError(
+                f"SimWindow bounds must be finite, got ({self.start_s!r}, {self.end_s!r})."
+            )
+        if self.end_s < self.start_s:
+            raise ValueError(
+                f"SimWindow end_s ({self.end_s!r}) must be >= start_s ({self.start_s!r})."
+            )
+        return self
+
+
+class NetworkChaosYamlConfig(_StrictModel):
+    """Network and ROS topic packet fault injection configuration."""
+
+    latency_ms: float = 0.0
+    jitter_ms: float = 0.0
+    spike_prob: float = 0.0
+    spike_ms: float = 0.0
+    drop_rate: float = 0.0
+    burst_enter_prob: float = 0.0
+    burst_exit_prob: float = 0.5
+    blackout_windows: list[SimWindowConfig] = Field(default_factory=list)
+    duplicate_rate: float = 0.0
+    freeze_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class AgentLinkChaosYamlConfig(_StrictModel):
+    """Robot-Agent <-> GCS WebSocket link chaos configuration."""
+
+    disconnect_windows: list[SimWindowConfig] = Field(default_factory=list)
+    drop_rate: float = 0.0
+    heartbeat_drop_rate: float = 0.0
+    delay_ms: float = 0.0
+    duplicate_rate: float = 0.0
+    seed: int = 42
+
+    @field_validator("disconnect_windows", mode="before")
+    @classmethod
+    def _coerce_null_windows(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+
+class ImageChaosYamlConfig(_StrictModel):
+    """Raw camera image fault injection configuration."""
+
+    occluder_count: int = 0
+    occluder_area_frac: float = 0.0
+    occluder_fill: Literal["black", "gray", "noise"] = "black"
+    bar_count: int = 0
+    bar_width_frac: float = 0.05
+    bar_orientation: Literal["vertical", "horizontal", "both"] = "vertical"
+    brightness_scale: float = 1.0
+    contrast_scale: float = 1.0
+    salt_pepper_rate: float = 0.0
+    gaussian_noise_std: float = 0.0
+    blur_radius: int = 0
+    freeze_windows: list[SimWindowConfig] = Field(default_factory=list)
+    active_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class DetectionChaosYamlConfig(_StrictModel):
+    """2D object detection and tracking fault injection configuration."""
+
+    bbox_jitter_px: float = 0.0
+    occlusion_split_rate: float = 0.0
+    occlusion_gap_frac: float = 0.2
+    false_negative_rate: float = 0.0
+    false_positive_rate: float = 0.0
+    fp_classes: list[str] = Field(default_factory=lambda: ["beacon"])
+    image_size: tuple[int, int] = (640, 480)
+    class_flip_rate: float = 0.0
+    id_reset_rate: float = 0.0
+    dropout_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class PerceptionChaosYamlConfig(_StrictModel):
+    """Perception-domain chaos configurations (raw image and 2D detections)."""
+
+    image: ImageChaosYamlConfig | None = None
+    detection: DetectionChaosYamlConfig | None = None
+
+
+class OdomSlipYamlConfig(_StrictModel):
+    """Wheel slip, skid offset, and random-walk odometry drift configuration."""
+
+    linear_scale: float = 1.0
+    angular_scale: float = 1.0
+    skid_offset_xy_yaw: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    drift_std_per_m: float = 0.0
+    slip_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class ImuChaosYamlConfig(_StrictModel):
+    """IMU gyro bias, Gaussian noise, and angular-rate spike configuration."""
+
+    wz_bias_rad_s: float = 0.0
+    wz_noise_std: float = 0.0
+    accel_noise_std: float = 0.0
+    spike_prob: float = 0.0
+    spike_rad_s: float = 0.0
+    active_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class LaserScanChaosYamlConfig(_StrictModel):
+    """2D LiDAR LaserScan occlusion, ray drop, phantom, and noise configuration."""
+
+    range_noise_std_m: float = 0.0
+    ray_drop_rate: float = 0.0
+    drop_value: float = float("inf")
+    phantom_spike_rate: float = 0.0
+    phantom_range_m: float = 0.35
+    occluded_sectors_rad: list[tuple[float, float]] = Field(default_factory=list)
+    active_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class PhysicsChaosYamlConfig(_StrictModel):
+    """Physics and sensor-domain chaos configurations."""
+
+    odom_slip: OdomSlipYamlConfig | None = None
+    imu: ImuChaosYamlConfig | None = None
+    laser_scan: LaserScanChaosYamlConfig | None = None
+
+
+class ActuationChaosYamlConfig(_StrictModel):
+    """Actuation and ``cmd_vel`` velocity command fault configuration."""
+
+    deadzone_vx: float = 0.0
+    deadzone_wz: float = 0.0
+    velocity_scale: float = 1.0
+    max_vx: float | None = None
+    max_wz: float | None = None
+    yaw_bias_per_vx: float = 0.0
+    dropout_windows: list[SimWindowConfig] = Field(default_factory=list)
+    hold_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class TimestampChaosYamlConfig(_StrictModel):
+    """Timestamp skew, jitter, and TF frame dropout configuration."""
+
+    stamp_offset_s: float = 0.0
+    stamp_jitter_s: float = 0.0
+    dropped_tf_frames: list[str] = Field(default_factory=list)
+    active_windows: list[SimWindowConfig] = Field(default_factory=list)
+    seed: int = 42
+
+
+class ProcessFaultYamlConfig(_StrictModel):
+    """Process freeze/terminate fault configuration targeting a named process."""
+
+    process_name: str
+    action: Literal["freeze", "terminate"] = "freeze"
+    window: SimWindowConfig
+
+
+class ComputeStressYamlConfig(_StrictModel):
+    """Bounded CPU duty-cycle and memory pressure stress configuration."""
+
+    cpu_workers: int = 0
+    cpu_duty_cycle: float = 0.5
+    memory_mb: int = 0
+    allow_high_memory: bool = False
+    window: SimWindowConfig = Field(default_factory=lambda: SimWindowConfig(start_s=1.0, end_s=2.0))
+
+
+class ProcessChaosYamlConfig(_StrictModel):
+    """Process, clock/TF timestamp, and compute-stress chaos configuration."""
+
+    timestamp: TimestampChaosYamlConfig | None = None
+    faults: list[ProcessFaultYamlConfig] = Field(default_factory=list)
+    compute_stress: ComputeStressYamlConfig | None = None
+
+
+class ObstacleChaosYamlConfig(_StrictModel):
+    """Gazebo box obstacle spawn/removal perturbation specification."""
+
+    name: str
+    pose: list[float]
+    size_xyz: list[float]
+    static: bool = True
+    window: SimWindowConfig
+
+    @field_validator("pose")
+    @classmethod
+    def _validate_pose_len(cls, value: list[float]) -> list[float]:
+        if len(value) not in (2, 3, 4):
+            raise ValueError(f"pose must have 2..4 floats [x, y, z?, yaw?], got {value!r}.")
+        return value
+
+    @field_validator("size_xyz")
+    @classmethod
+    def _validate_size_len(cls, value: list[float]) -> list[float]:
+        if len(value) != 3:
+            raise ValueError(f"size_xyz must have 3 floats [sx, sy, sz], got {value!r}.")
+        return value
+
+
+class WrenchChaosYamlConfig(_StrictModel):
+    """Gazebo entity wrench impulse specification."""
+
+    entity: str
+    force_xyz: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    torque_xyz: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    trigger_s: float = 1.0
+    relative: bool = True
+
+    @field_validator("force_xyz", "torque_xyz")
+    @classmethod
+    def _validate_vec3_len(cls, value: list[float]) -> list[float]:
+        if len(value) != 3:
+            raise ValueError(f"Expected 3 floats [x, y, z], got {value!r}.")
+        return value
+
+
+class SkidChaosYamlConfig(_StrictModel):
+    """Gazebo entity discrete pose skid specification."""
+
+    entity: str
+    dx: float = 0.0
+    dy: float = 0.0
+    dyaw: float = 0.0
+    trigger_s: float = 1.0
+    relative: bool = True
+
+
+class EnvironmentChaosYamlConfig(_StrictModel):
+    """Gazebo environment chaos configurations (obstacles, wrenches, skids)."""
+
+    obstacles: list[ObstacleChaosYamlConfig] = Field(default_factory=list)
+    wrenches: list[WrenchChaosYamlConfig] = Field(default_factory=list)
+    skids: list[SkidChaosYamlConfig] = Field(default_factory=list)
+
+
+class TopicRelayYamlConfig(_StrictModel):
+    """Declarative ROS 2 chaos topic relay specification."""
+
+    input_topic: str
+    output_topic: str
+    msg_type: str
+    network: NetworkChaosYamlConfig | None = None
+    mutator: Literal[
+        "none",
+        "image",
+        "odom_slip",
+        "imu",
+        "laser_scan",
+        "cmd_vel",
+        "timestamp",
+    ] = "none"
+
+
+class ChaosProfileConfig(_StrictModel):
+    """Named multi-domain chaos profile declared under ``chaos.profiles``."""
+
+    seed: int = 42
+    network: NetworkChaosYamlConfig | None = None
+    agent_link: AgentLinkChaosYamlConfig | None = None
+    perception: PerceptionChaosYamlConfig | None = None
+    physics: PhysicsChaosYamlConfig | None = None
+    actuation: ActuationChaosYamlConfig | None = None
+    process: ProcessChaosYamlConfig | None = None
+    environment: EnvironmentChaosYamlConfig | None = None
+    relays: list[TopicRelayYamlConfig] = Field(default_factory=list)
+
+
+class ChaosWorkspaceConfig(_StrictModel):
+    """Workspace-level chaos profile catalog under ``marionette.yaml`` ``chaos:``."""
+
+    profiles: dict[str, ChaosProfileConfig] = Field(default_factory=dict)
+
+
 class MarionetteConfig(_StrictModel):
     """Root schema for `marionette.yaml`."""
 
@@ -210,6 +497,7 @@ class MarionetteConfig(_StrictModel):
     audit: AuditConfig = Field(default_factory=AuditConfig)
     refs: RefsConfig = Field(default_factory=RefsConfig)
     testing: TestingConfig = Field(default_factory=TestingConfig)
+    chaos: ChaosWorkspaceConfig = Field(default_factory=ChaosWorkspaceConfig)
     robots: dict[str, RobotConfig] = Field(default_factory=dict)
 
     @field_validator("topics")
@@ -269,19 +557,38 @@ def load_client_config(path: Path) -> MarionetteClientConfig:
 __all__ = [
     "DEFAULT_PRIORITY",
     "PRIORITY_ALIASES",
+    "ActuationChaosYamlConfig",
+    "AgentLinkChaosYamlConfig",
     "AuditConfig",
+    "ChaosProfileConfig",
+    "ChaosWorkspaceConfig",
     "ClientEndpointsConfig",
+    "ComputeStressYamlConfig",
     "ContractSpec",
+    "DetectionChaosYamlConfig",
+    "EnvironmentChaosYamlConfig",
+    "ImageChaosYamlConfig",
+    "ImuChaosYamlConfig",
+    "LaserScanChaosYamlConfig",
     "MarionetteClientConfig",
     "MarionetteConfig",
     "ModelArtifactConfig",
+    "NetworkChaosYamlConfig",
     "NodeBudgetConfig",
+    "ObstacleChaosYamlConfig",
+    "OdomSlipYamlConfig",
+    "PerceptionChaosYamlConfig",
     "PerformanceBudgetsConfig",
+    "PhysicsChaosYamlConfig",
     "Priority",
+    "ProcessChaosYamlConfig",
+    "ProcessFaultYamlConfig",
     "ReadinessConfig",
     "RobotConfig",
     "RobotDeviceConfig",
+    "SimWindowConfig",
     "SimulationConfig",
+    "SkidChaosYamlConfig",
     "SubsystemConfig",
     "TargetConfig",
     "TargetProfileName",
@@ -289,6 +596,9 @@ __all__ = [
     "TestTier",
     "TestingConfig",
     "TestingInvariantsConfig",
+    "TimestampChaosYamlConfig",
+    "TopicRelayYamlConfig",
+    "WrenchChaosYamlConfig",
     "load_client_config",
     "load_workspace_config",
     "parse_priority",

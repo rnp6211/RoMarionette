@@ -108,6 +108,32 @@ class ChaosAgentTransport:
         return [resp]
 
 
+def _lookup_workspace_chaos_spec(workspace_config: Any, chaos: str) -> Any:
+    chaos_section = getattr(workspace_config, "chaos", None)
+    if isinstance(chaos_section, dict) and chaos in chaos_section:
+        return chaos_section[chaos]
+    nested_profiles = getattr(chaos_section, "profiles", None)
+    if isinstance(nested_profiles, dict) and chaos in nested_profiles:
+        return nested_profiles[chaos]
+    if chaos_section is not None and hasattr(chaos_section, chaos):
+        return getattr(chaos_section, chaos)
+    raise ValueError(f"Unknown chaos profile: {chaos!r}")
+
+
+def _coerce_windows(raw_windows: Any) -> tuple[SimWindow, ...]:
+    if raw_windows is None:
+        return ()
+    windows: list[SimWindow] = []
+    for item in raw_windows:
+        if isinstance(item, SimWindow):
+            windows.append(item)
+        elif isinstance(item, dict):
+            windows.append(SimWindow(**item))
+        else:
+            windows.append(SimWindow(*item))
+    return tuple(windows)
+
+
 def resolve_agent_chaos_config(
     chaos: str | None,
     *,
@@ -128,13 +154,7 @@ def resolve_agent_chaos_config(
         if not isinstance(raw_spec, dict):
             raise ValueError("--chaos JSON must decode to an object.")
     else:
-        profiles = getattr(workspace_config, "chaos", None)
-        if isinstance(profiles, dict) and chaos in profiles:
-            raw_spec = profiles[chaos]
-        elif profiles is not None and hasattr(profiles, chaos):
-            raw_spec = getattr(profiles, chaos)
-        else:
-            raise ValueError(f"Unknown chaos profile: {chaos!r}")
+        raw_spec = _lookup_workspace_chaos_spec(workspace_config, chaos)
 
     if isinstance(raw_spec, AgentLinkChaosConfig):
         if seed is None:
@@ -148,20 +168,26 @@ def resolve_agent_chaos_config(
             seed=seed,
         )
 
+    profile_seed: int | None = None
+    explicit_sub_seed = True
+    if hasattr(raw_spec, "agent_link") and hasattr(raw_spec, "model_dump"):
+        if raw_spec.agent_link is None:
+            return None
+        profile_seed = int(getattr(raw_spec, "seed", 42))
+        sub_model = raw_spec.agent_link
+        explicit_sub_seed = "seed" in getattr(sub_model, "model_fields_set", set())
+        raw_spec = sub_model.model_dump()
+    elif hasattr(raw_spec, "model_dump"):
+        raw_spec = raw_spec.model_dump()
+
     if not isinstance(raw_spec, dict):
         raise TypeError(f"Chaos profile {chaos!r} must be a mapping.")
 
     data = dict(raw_spec)
-    if "disconnect_windows" in data and data["disconnect_windows"] is not None:
-        windows: list[SimWindow] = []
-        for item in data["disconnect_windows"]:
-            if isinstance(item, SimWindow):
-                windows.append(item)
-            elif isinstance(item, dict):
-                windows.append(SimWindow(**item))
-            else:
-                windows.append(SimWindow(*item))
-        data["disconnect_windows"] = tuple(windows)
+    if "disconnect_windows" in data:
+        data["disconnect_windows"] = _coerce_windows(data["disconnect_windows"])
     if seed is not None:
         data["seed"] = seed
+    elif profile_seed is not None and not explicit_sub_seed:
+        data["seed"] = profile_seed
     return AgentLinkChaosConfig(**data)

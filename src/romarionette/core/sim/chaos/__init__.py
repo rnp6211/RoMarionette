@@ -51,6 +51,10 @@ from romarionette.core.sim.chaos.process import (
     TimestampChaosConfig,
     TimestampChaosMutator,
 )
+from romarionette.core.sim.chaos.profiles import (
+    ChaosProfile,
+    hydrate_chaos_profile,
+)
 from romarionette.core.sim.chaos.ros_relay import (
     Ros2ChaosRelay,
     Ros2ChaosRelayManager,
@@ -64,6 +68,7 @@ __all__ = [
     "ChaosAgentTransport",
     "ChaosEngine",
     "ChaosEvent",
+    "ChaosProfile",
     "ChaosRelayQueue",
     "ChaosStats",
     "CmdVelChaosMutator",
@@ -95,6 +100,7 @@ __all__ = [
     "TopicRelaySpec",
     "WrenchChaosSpec",
     "child_rng",
+    "hydrate_chaos_profile",
     "resolve_agent_chaos_config",
     "resolve_ros_msg_type",
     "should_drop_ws_frame",
