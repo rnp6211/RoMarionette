@@ -11,7 +11,10 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 from romarionette.core.sim.chaos.engine import ChaosEngine, SimWindow
 from romarionette.core.sim.chaos.network import (
@@ -193,7 +196,7 @@ class ProcessChaosController:
         """Return the parent ``ChaosEngine`` coordinating this controller."""
         return self._engine
 
-    def __enter__(self) -> ProcessChaosController:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -373,7 +376,7 @@ class ComputeStressController:
         """Return number of bytes currently held in the stress buffer."""
         return len(self._memory_buf) if self._memory_buf is not None else 0
 
-    def __enter__(self) -> ComputeStressController:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(

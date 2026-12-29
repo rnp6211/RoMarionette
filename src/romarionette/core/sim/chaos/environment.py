@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 from romarionette.core.artifacts.evidence.models import MapShape
 from romarionette.core.sim.bridge import Pose
@@ -117,7 +120,7 @@ class EnvironmentChaosController:
         """Return the parent ``ChaosEngine`` coordinating this controller."""
         return self._engine
 
-    def __enter__(self) -> EnvironmentChaosController:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
