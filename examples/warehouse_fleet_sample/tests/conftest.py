@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.sim.bridge import Pose
+from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))

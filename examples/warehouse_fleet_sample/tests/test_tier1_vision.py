@@ -5,10 +5,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from romarionette.core.artifacts.recorder import load_recorded_events
 from romarionette.core.sim.chaos import ChaosConfig, ChaosProxy
 from romarionette.core.sim.harness import MarionetteBagHelper
 from romarionette.core.testing.perception_eval import BoundingBox
-from romarionette.core.artifacts.recorder import load_recorded_events
 from romarionette.pytest_plugin.markers import covers
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
