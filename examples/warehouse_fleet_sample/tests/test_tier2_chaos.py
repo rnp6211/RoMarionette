@@ -17,41 +17,38 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
 ) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)
-    with (
-        marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}),
-        marionette_sim.chaos("floor_slip") as session,
-    ):
-        with marionette_sim.step("inject floor slip and wrench"):
-            marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
-            marionette_sim.wait_until(
-                lambda: (
-                    (p := marionette_sim._backend.pose("rover_beta")) is not None
-                    and abs(p.x) <= 0.15
-                ),
-                sim_timeout_s=5.0,
-                description="rover_beta reset near (0,0)",
-            )
-            marionette_sim.wait_until(
-                lambda: (
-                    session.stats.counts.get("environment_skids_applied", 0) >= 1
-                    and session.stats.counts.get("environment_wrenches_applied", 0) >= 1
-                ),
-                sim_timeout_s=3.0,
-                description="floor_slip skid and wrench fired",
-            )
-            marionette_expect.chaos_applied(session, min_events=2)
-        with marionette_sim.step("recover to dock zone"):
-            marionette_sim.wait_until(
-                lambda: (
-                    (p := marionette_sim._backend.pose("rover_beta")) is not None
-                    and abs(p.x - 1.0) <= 0.03
-                ),
-                sim_timeout_s=12.0,
-                description="rover_beta recovered to dock zone after skid/wrench",
-                fail_log="FATAL",
-            )
-            marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
-            marionette_expect.log_absent("FATAL")
+    with marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}):
+        marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+        marionette_sim.wait_until(
+            lambda: (
+                (p := marionette_sim._backend.pose("rover_beta")) is not None and abs(p.x) <= 0.15
+            ),
+            sim_timeout_s=5.0,
+            description="rover_beta reset near (0,0)",
+        )
+        with marionette_sim.chaos("floor_slip") as session:
+            with marionette_sim.step("inject floor slip and wrench"):
+                marionette_sim.wait_until(
+                    lambda: (
+                        session.stats.counts.get("environment_skids_applied", 0) >= 1
+                        and session.stats.counts.get("environment_wrenches_applied", 0) >= 1
+                    ),
+                    sim_timeout_s=3.0,
+                    description="floor_slip skid and wrench fired",
+                )
+                marionette_expect.chaos_applied(session, min_events=2)
+            with marionette_sim.step("recover to dock zone"):
+                marionette_sim.wait_until(
+                    lambda: (
+                        (p := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(p.x - 1.0) <= 0.03
+                    ),
+                    sim_timeout_s=12.0,
+                    description="rover_beta recovered to dock zone after skid/wrench",
+                    fail_log="FATAL",
+                )
+                marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+                marionette_expect.log_absent("FATAL")
 
 
 @pytest.mark.chaos
