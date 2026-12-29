@@ -147,7 +147,7 @@ services:
       - TERM=xterm-256color
     tty: true
     stdin_open: true
-    command: ["sh", "-c", "uv sync --extra tui && uv run romarionette --path examples/warehouse_fleet_sample"]
+    command: ["sh", "-c", "uv sync --extra tui --extra media && uv run romarionette --path examples/warehouse_fleet_sample"]
 
   tui-client-py:
     profiles: ["tui"]
