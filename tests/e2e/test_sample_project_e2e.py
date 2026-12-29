@@ -67,7 +67,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
     res_audit = runner.invoke(app, ["audit", "--path", str(fleet_dir)])
     assert res_audit.exit_code == 0, res_audit.stdout
 
-    # 3. Contract coverage passes (4 contracts covered at or below required_tier).
+    # 3. Contract coverage passes (contracts covered at or below required_tier).
     res_cov = runner.invoke(app, ["coverage", "--path", str(fleet_dir)])
     assert res_cov.exit_code == 0, res_cov.stdout
 
@@ -80,7 +80,7 @@ def test_sample_project_full_marionette_readiness(tmp_path: Path) -> None:
         check=False,
     )
     assert proc_all.returncode == 0, proc_all.stdout + proc_all.stderr
-    assert "8 passed" in proc_all.stdout
+    assert "17 passed" in proc_all.stdout
 
     proc_t1 = subprocess.run(
         [
