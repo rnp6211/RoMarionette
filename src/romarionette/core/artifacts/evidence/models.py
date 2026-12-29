@@ -579,3 +579,153 @@ def _robot_polygon_points(
     hw, hh = rw * 0.5, rh * 0.5
     corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
     return [(cx + dx * cos_y - dy * sin_y, cy + dx * sin_y + dy * cos_y) for dx, dy in corners]
+
+
+Rect = tuple[float, float, float, float]
+
+
+def rects_overlap(a: Rect, b: Rect, pad: float = 2.0) -> bool:
+    """Return True when two axis-aligned rectangles intersect (expanded by ``pad``)."""
+    return not (
+        a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1]
+    )
+
+
+def _overlap_area(a: Rect, b: Rect) -> float:
+    w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    return w * h
+
+
+def _clamp_rect(rect: Rect, viewport: Rect) -> Rect:
+    x0, y0, x1, y1 = rect
+    vx0, vy0, vx1, vy1 = viewport
+    w = x1 - x0
+    h = y1 - y0
+    nx0 = max(vx0 + 2.0, min(vx1 - 2.0 - w, x0))
+    ny0 = max(vy0 + 2.0, min(vy1 - 2.0 - h, y0))
+    return (nx0, ny0, nx0 + w, ny0 + h)
+
+
+def place_label_box(
+    anchor_x: float,
+    anchor_y: float,
+    box_w: float,
+    box_h: float,
+    occupied: list[Rect],
+    viewport: Rect,
+    *,
+    anchor_half_w: float = 0.0,
+    anchor_half_h: float = 0.0,
+) -> Rect:
+    """Place a label box near ``(anchor_x, anchor_y)`` avoiding ``occupied`` rects."""
+    gap = 5.0
+    hw = box_w * 0.5
+    hh = box_h * 0.5
+    candidates: list[Rect] = [
+        # top
+        (
+            anchor_x - hw,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x + hw,
+            anchor_y - anchor_half_h - gap,
+        ),
+        # bottom
+        (
+            anchor_x - hw,
+            anchor_y + anchor_half_h + gap,
+            anchor_x + hw,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+        # right
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y - hh,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y + hh,
+        ),
+        # left
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y - hh,
+            anchor_x - anchor_half_w - gap,
+            anchor_y + hh,
+        ),
+        # top-far / bottom-far
+        (
+            anchor_x - hw,
+            anchor_y - anchor_half_h - gap * 4 - box_h,
+            anchor_x + hw,
+            anchor_y - anchor_half_h - gap * 4,
+        ),
+        (
+            anchor_x - hw,
+            anchor_y + anchor_half_h + gap * 4,
+            anchor_x + hw,
+            anchor_y + anchor_half_h + gap * 4 + box_h,
+        ),
+        # diagonals
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y - anchor_half_h - gap,
+        ),
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y + anchor_half_h + gap,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x - anchor_half_w - gap,
+            anchor_y - anchor_half_h - gap,
+        ),
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y + anchor_half_h + gap,
+            anchor_x - anchor_half_w - gap,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+    ]
+    best_rect: Rect | None = None
+    best_penalty = float("inf")
+    for raw in candidates:
+        rect = _clamp_rect(raw, viewport)
+        if not any(rects_overlap(rect, occ, pad=2.0) for occ in occupied):
+            occupied.append(rect)
+            return rect
+        penalty = sum(_overlap_area(rect, occ) for occ in occupied)
+        if penalty < best_penalty:
+            best_penalty = penalty
+            best_rect = rect
+    chosen = best_rect if best_rect is not None else _clamp_rect(candidates[0], viewport)
+    occupied.append(chosen)
+    return chosen
+
+
+def _arrowhead_points(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    *,
+    length: float = 9.0,
+    width: float = 6.0,
+) -> list[tuple[float, float]]:
+    """Return 3 triangle vertices for a filled arrowhead pointing from ``(x1,y1)`` to ``(x2,y2)``."""
+    dx = x2 - x1
+    dy = y2 - y1
+    mag = math.hypot(dx, dy)
+    if mag < 1e-6:
+        return [(x2, y2), (x2, y2), (x2, y2)]
+    ux, uy = dx / mag, dy / mag
+    px, py = -uy, ux
+    bx, by = x2 - ux * length, y2 - uy * length
+    return [
+        (x2, y2),
+        (bx + px * width * 0.5, by + py * width * 0.5),
+        (bx - px * width * 0.5, by - py * width * 0.5),
+    ]

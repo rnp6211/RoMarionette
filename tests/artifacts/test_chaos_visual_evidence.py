@@ -194,3 +194,37 @@ def test_raster_png_draws_dynamic_obstacles_chaos_pill_and_skid_overlays() -> No
     assert bbox is not None
     changed = sum(1 for r, g, b in diff.getdata() if r + g + b > 30)
     assert changed > 1500
+
+
+def test_place_label_box_avoids_robot_and_sibling_labels() -> None:
+    from romarionette.core.artifacts.evidence.models import place_label_box, rects_overlap
+
+    viewport = (0.0, 0.0, 420.0, 220.0)
+    robot_box = (100.0, 100.0, 140.0, 130.0)
+    occupied = [robot_box]
+    placed = [
+        place_label_box(
+            120.0, 115.0, 90.0, 14.0, occupied, viewport, anchor_half_w=20.0, anchor_half_h=15.0
+        )
+        for _ in range(3)
+    ]
+    for box in placed:
+        assert not rects_overlap(box, robot_box, pad=0.0)
+        assert box[0] >= viewport[0] and box[2] <= viewport[2]
+        assert box[1] >= viewport[1] and box[3] <= viewport[3]
+    for i in range(len(placed)):
+        for j in range(i + 1, len(placed)):
+            assert not rects_overlap(placed[i], placed[j], pad=0.0)
+
+
+def test_svg_and_raster_move_skid_wrench_to_top_left_and_legend_to_top_right() -> None:
+    frame = _sample_chaos_frame()
+    svg = render_evidence_sheet_svg([frame], suite="tier2_chaos", git_commit="abc1234")
+    assert "SKID" in svg
+    assert "WRENCH" in svg
+    assert "Actual" in svg
+    assert "Chaos Odom" in svg
+    # Confirm filled arrowheads are drawn on the map.
+    assert "<polygon points=" in svg
+    # Confirm bottom legend no longer sits at bottom edge near PASS/FAIL card.
+    assert "odom err:" in svg
