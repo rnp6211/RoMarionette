@@ -334,3 +334,27 @@ def test_continuous_motion_sampling_and_rich_perception_svg() -> None:
     assert "TP" in svg
     assert "INSPECTOR" in svg
     assert "Raw frag" in svg
+
+
+def test_step_ribbon_overlay_preserves_center_arena_when_pillow_present() -> None:
+    import pytest
+
+    PIL = pytest.importorskip("PIL")
+    from PIL import Image
+
+    from romarionette.core.visual_evidence import _draw_step_ribbon_overlay
+
+    _ = PIL
+    base = Image.new("RGBA", (960, 600), (11, 17, 32, 255))
+    # Paint a bright marker at the center of the arena
+    base.putpixel((480, 300), (56, 189, 248, 255))
+    out = _draw_step_ribbon_overlay(
+        base,
+        step_idx=2,
+        step_total=3,
+        step_title="verify odom",
+        prev_status="PASS",
+        y_offset=8,
+        alpha=0.95,
+    )
+    assert out.getpixel((480, 300)) == (56, 189, 248, 255)

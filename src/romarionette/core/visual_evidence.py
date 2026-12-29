@@ -1250,16 +1250,40 @@ def _draw_frame_pillow(
         else ((22, 163, 74, 255) if kind == "pass" else (30, 41, 59, 255))
     )
 
-    # Header bar + step progress dots
+    # Header bar + compact step progress pills
     draw.rectangle([0, 0, w, hdr_h], fill=(21, 24, 32, 255))
     step_total = max(1, frame.hud.step_total)
     draw.text(
         (12, hdr_h // 2),
-        f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title[:42]}",
+        f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title[:34]}",
         fill=(248, 250, 252, 255),
         font=f_bold,
         anchor="lm",
     )
+    if 2 <= step_total <= 6:
+        pill_w = 22
+        pill_gap = 4
+        strip_w = step_total * pill_w + (step_total - 1) * pill_gap
+        sx_p = w - 86 - strip_w
+        for s_num in range(1, step_total + 1):
+            px0 = sx_p + (s_num - 1) * (pill_w + pill_gap)
+            if s_num < frame.hud.step_idx:
+                p_col = (22, 163, 74, 255)
+                p_txt = f"{s_num}"
+            elif s_num == frame.hud.step_idx:
+                p_col = (2, 132, 199, 255)
+                p_txt = f"{s_num}"
+            else:
+                p_col = (51, 65, 85, 255)
+                p_txt = f"{s_num}"
+            draw.rounded_rectangle([px0, 9, px0 + pill_w, hdr_h - 9], radius=4, fill=p_col)
+            draw.text(
+                (px0 + pill_w // 2, hdr_h // 2),
+                p_txt,
+                fill=(255, 255, 255, 255),
+                font=f_sm,
+                anchor="mm",
+            )
     badge_bg = (
         (239, 68, 68, 255)
         if has_fail
@@ -1443,6 +1467,59 @@ def _draw_frame_pillow(
     return img
 
 
+def _draw_step_ribbon_overlay(
+    base_img: Any,
+    *,
+    step_idx: int,
+    step_total: int,
+    step_title: str,
+    prev_status: str | None,
+    y_offset: int,
+    alpha: float,
+) -> Any:
+    """Composite a non-blocking semi-transparent step transition ribbon over the live scene."""
+    from PIL import Image, ImageDraw
+
+    w, h = base_img.size
+    hdr_h = max(32, h // 12)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    f_bold = _load_font(max(13, h // 32), bold=True)
+    f_sm = _load_font(max(11, h // 40), bold=False)
+
+    # Subtle cyan header accent sweep so the step change catches the eye without blocking the map.
+    sweep_a = max(0, min(255, int(230 * alpha)))
+    od.rectangle([0, hdr_h - 3, w, hdr_h], fill=(56, 189, 248, sweep_a))
+
+    prev_txt = f"  [PREV: {prev_status}]" if prev_status else ""
+    label = f"STEP {step_idx}/{max(1, step_total)}  {step_title[:42]}{prev_txt}"
+    rx0 = 14
+    ry0 = hdr_h + y_offset
+    rw = min(w - 240, max(300, len(label) * 9 + 34))
+    rh = 36
+    bg_a = max(0, min(230, int(218 * alpha)))
+    bd_a = max(0, min(255, int(255 * alpha)))
+    tx_a = max(0, min(255, int(255 * alpha)))
+    od.rounded_rectangle(
+        [rx0, ry0, rx0 + rw, ry0 + rh],
+        radius=6,
+        fill=(15, 23, 42, bg_a),
+        outline=(56, 189, 248, bd_a),
+        width=2,
+    )
+    od.rectangle([rx0 + 2, ry0 + 6, rx0 + 6, ry0 + rh - 6], fill=(56, 189, 248, bd_a))
+    od.text((rx0 + 16, ry0 + rh // 2), label, fill=(248, 250, 252, tx_a), font=f_bold, anchor="lm")
+    if prev_status == "PASS":
+        od.text(
+            (rx0 + rw - 12, ry0 + rh // 2), "OK", fill=(74, 222, 128, tx_a), font=f_sm, anchor="rm"
+        )
+    elif prev_status == "FAIL":
+        od.text(
+            (rx0 + rw - 12, ry0 + rh // 2), "!", fill=(248, 113, 113, tx_a), font=f_sm, anchor="rm"
+        )
+    return Image.alpha_composite(base_img.convert("RGBA"), overlay)
+
+
 def render_bundle_media(
     bundle_dir: Path,
     *,
@@ -1519,25 +1596,35 @@ def render_bundle_media(
 
             for idx, frame in enumerate(frames):
                 cur_step = (frame.hud.step_idx, frame.hud.step_title)
+                img = _draw_frame_pillow(frame, size=(960, 600), bounds=bounds, map_shapes=shapes)
                 if (
                     frame.perception_boxes is None
                     and prev_step != cur_step
                     and frame.hud.step_idx > 0
                 ):
-                    slate = _draw_transition_slate_pillow(
-                        size=(960, 600),
-                        step_idx=frame.hud.step_idx,
-                        step_total=frame.hud.step_total,
-                        step_title=frame.hud.step_title,
-                        prev_status=prev_status,
-                        sim_time_s=frame.sim_time_s,
+                    # Smooth 5-frame non-blocking ribbon transition over the LIVE arena (~0.65s total).
+                    ribbon_steps = (
+                        (-10, 0.45, 0.08),
+                        (4, 0.90, 0.08),
+                        (8, 0.95, 0.35),
+                        (8, 0.50, 0.07),
+                        (8, 0.15, 0.07),
                     )
-                    s_name = f"frame_{len(frame_files) + 1:05d}.png"
-                    slate.save(tmp_dir / s_name, format="PNG")
-                    frame_files.append(s_name)
-                    out_durs.append(SLATE_DUR_S)
+                    for y_off, alpha, dur in ribbon_steps:
+                        r_img = _draw_step_ribbon_overlay(
+                            img,
+                            step_idx=frame.hud.step_idx,
+                            step_total=frame.hud.step_total,
+                            step_title=frame.hud.step_title,
+                            prev_status=prev_status,
+                            y_offset=y_off,
+                            alpha=alpha,
+                        )
+                        r_name = f"frame_{len(frame_files) + 1:05d}.png"
+                        r_img.save(tmp_dir / r_name, format="PNG")
+                        frame_files.append(r_name)
+                        out_durs.append(dur)
 
-                img = _draw_frame_pillow(frame, size=(960, 600), bounds=bounds, map_shapes=shapes)
                 name = f"frame_{len(frame_files) + 1:05d}.png"
                 img.save(tmp_dir / name, format="PNG")
                 frame_files.append(name)
