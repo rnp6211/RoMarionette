@@ -9,12 +9,15 @@ from typing import Any
 from romarionette.core.artifacts.evidence.models import (
     EvidenceFrame,
     MapShape,
+    Rect,
+    _arrowhead_points,
     _compute_world_bounds,
     _robot_polygon_points,
     _scale_len,
     _status_badge_info,
     _world_to_screen,
     build_frame_trails,
+    place_label_box,
     sample_evidence_frames,
 )
 
@@ -303,7 +306,26 @@ def _render_tile_svg(
                 f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
             )
 
-    # Dynamic chaos-injected shapes (hatched hazard highlight + role pill)
+    # Shared 2D collision-avoidance occupancy registry (HUD, cards, obstacles, robots)
+    viewport: Rect = (float(x), float(vp_y), float(x + tile_w), float(vp_y + vp_h))
+    occupied: list[Rect] = []
+    has_bottom_card = frame.callout is not None or (
+        bool(frame.checks) and frame.step_event == "step_end"
+    )
+    if frame.callout is not None:
+        occupied.append((x + 8, vp_y + vp_h - 46, x + tile_w - 8, vp_y + vp_h - 6))
+    elif has_bottom_card:
+        occupied.append((x + 8, vp_y + vp_h - 32, x + tile_w - 8, vp_y + vp_h - 8))
+
+    # Reserve top-right HUD stack (RTF, [CHAOS:...], legend)
+    occupied.append((x + tile_w - 166, vp_y + 6, x + tile_w - 8, vp_y + 24))
+    if frame.hud.active_chaos:
+        occupied.append((x + tile_w - 180, vp_y + 28, x + tile_w - 8, vp_y + 46))
+    if frame.hud.active_chaos or frame.estimated_poses:
+        occupied.append((x + tile_w - 150, vp_y + 50, x + tile_w - 8, vp_y + 66))
+
+    # Dynamic chaos-injected shapes (hatched hazard highlight; labels placed after occupancy seed)
+    deferred_shape_labels: list[tuple[float, float, float, float, str, str]] = []
     for shape in frame.dynamic_shapes:
         sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, x, vp_y, tile_w, vp_h)
         is_occ = "occluder" in shape.name.lower()
@@ -318,30 +340,36 @@ def _render_tile_svg(
                 f'fill="url(#chaos-hatch)" stroke="{stroke_c}" stroke-width="2.2" stroke-dasharray="5,3" '
                 f'transform="rotate({deg:.1f} {sx_s:.1f} {sy_s:.1f})"/>'
             )
-            lbl_y = sy_s - bh * 0.5 - 6
+            occupied.append((sx_s - bw * 0.5, sy_s - bh * 0.5, sx_s + bw * 0.5, sy_s + bh * 0.5))
+            deferred_shape_labels.append((sx_s, sy_s, bw * 0.5, bh * 0.5, stroke_c, role_lbl))
         else:
             rad = max(8.0, _scale_len(shape.radius, bounds, tile_w, vp_h))
             parts.append(
                 f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" '
                 f'fill="url(#chaos-hatch)" stroke="{stroke_c}" stroke-width="2.2" stroke-dasharray="5,3"/>'
             )
-            lbl_y = sy_s - rad - 6
-        pill_w = min(tile_w - 20, max(72, len(role_lbl) * 5.6 + 10))
-        parts.append(
-            f'<rect x="{sx_s - pill_w * 0.5:.1f}" y="{lbl_y - 10:.1f}" width="{pill_w:.1f}" height="13" '
-            f'fill="#1c1917" fill-opacity="0.92" stroke="{stroke_c}" stroke-width="0.9" rx="2"/>'
-        )
-        parts.append(
-            f'<text x="{sx_s:.1f}" y="{lbl_y:.1f}" fill="#fde68a" font-family="monospace" '
-            f'font-size="8" font-weight="bold" text-anchor="middle">{html.escape(role_lbl, quote=True)}</text>'
-        )
+            occupied.append((sx_s - rad, sy_s - rad, sx_s + rad, sy_s + rad))
+            deferred_shape_labels.append((sx_s, sy_s, rad, rad, stroke_c, role_lbl))
 
-    # Tactical chaos overlays: sightlines, LiDAR blind sectors, skid & wrench vectors
+    # Tactical chaos overlays: sightlines, LiDAR blind sectors, crisp arrowheads (labels go top-left)
     banners: list[dict[str, Any]] = []
+    seen_banner_labels: set[str] = set()
+
+    def _add_banner(domain: str, label: str, severity: str = "warn") -> None:
+        if label not in seen_banner_labels:
+            seen_banner_labels.add(label)
+            banners.append(
+                {"kind": "banner", "domain": domain, "label": label, "severity": severity}
+            )
+
     for ov in frame.chaos_overlays:
         ov_kind = str(ov.get("kind", ""))
         if ov_kind == "banner":
-            banners.append(ov)
+            _add_banner(
+                str(ov.get("domain", "")),
+                str(ov.get("label", "CHAOS")),
+                str(ov.get("severity", "warn")),
+            )
         elif ov_kind == "sightline":
             x1s, y1s = _world_to_screen(
                 float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, x, vp_y, tile_w, vp_h
@@ -390,11 +418,11 @@ def _render_tile_svg(
                 f'<line x1="{fx_s:.1f}" y1="{fy_s:.1f}" x2="{tx_s:.1f}" y2="{ty_s:.1f}" '
                 f'stroke="#f43f5e" stroke-width="2.4" stroke-dasharray="5,3"/>'
             )
-            lbl = html.escape(str(ov.get("label") or "SKID"), quote=True)
-            parts.append(
-                f'<text x="{(fx_s + tx_s) * 0.5:.1f}" y="{min(fy_s, ty_s) - 10:.1f}" fill="#fda4af" '
-                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{lbl}</text>'
+            ah = " ".join(
+                f"{px:.1f},{py:.1f}" for px, py in _arrowhead_points(fx_s, fy_s, tx_s, ty_s)
             )
+            parts.append(f'<polygon points="{ah}" fill="#f43f5e"/>')
+            _add_banner("environment", str(ov.get("label") or "SKID"), "alert")
         elif ov_kind == "wrench":
             wx_s, wy_s = _world_to_screen(
                 float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
@@ -402,18 +430,18 @@ def _render_tile_svg(
             fx_n = float(ov.get("fx", 0.0))
             fy_n = float(ov.get("fy", 0.0))
             mag = max(1e-6, math.hypot(fx_n, fy_n))
-            vec_px = max(22.0, min(48.0, mag * 6.0))
+            vec_px = max(24.0, min(48.0, mag * 6.0))
             ex_s = wx_s + (fx_n / mag) * vec_px
             ey_s = wy_s - (fy_n / mag) * vec_px
             parts.append(
                 f'<line x1="{wx_s:.1f}" y1="{wy_s:.1f}" x2="{ex_s:.1f}" y2="{ey_s:.1f}" '
                 f'stroke="#fb923c" stroke-width="3"/>'
             )
-            lbl = html.escape(str(ov.get("label") or "WRENCH"), quote=True)
-            parts.append(
-                f'<text x="{ex_s:.1f}" y="{ey_s - 6:.1f}" fill="#fdba74" '
-                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{lbl}</text>'
+            ah = " ".join(
+                f"{px:.1f},{py:.1f}" for px, py in _arrowhead_points(wx_s, wy_s, ex_s, ey_s)
             )
+            parts.append(f'<polygon points="{ah}" fill="#fb923c"/>')
+            _add_banner("environment", str(ov.get("label") or "WRENCH"), "warn")
 
     # Trajectory trails
     trails_to_draw: list[list[tuple[float, float]]] = []
@@ -479,7 +507,17 @@ def _render_tile_svg(
             f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2.5"/>'
         )
 
-    # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector + error readout
+    # Pre-register top-left banner stack in occupied so map labels dodge it
+    if banners:
+        by_r = vp_y + 6
+        for b in banners[:3]:
+            b_lbl = str(b.get("label", "CHAOS"))[:34]
+            bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
+            occupied.append((x + 8, by_r, x + 8 + bw_b, by_r + 17))
+            by_r += 20
+
+    # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector
+    deferred_odom_labels: list[tuple[float, float, float, float, str]] = []
     for entity, est_pose in sorted(frame.estimated_poses.items()):
         erx, ery = _world_to_screen(est_pose.x, est_pose.y, bounds, x, vp_y, tile_w, vp_h)
         fp = footprint_map.get(entity)
@@ -491,6 +529,7 @@ def _render_tile_svg(
             f'<polygon points="{poly_str}" fill="rgba(232,121,249,0.16)" stroke="#e879f9" '
             f'stroke-width="1.8" stroke-dasharray="4,2"/>'
         )
+        occupied.append((erx - rw * 0.5, ery - rh * 0.5, erx + rw * 0.5, ery + rh * 0.5))
         act = frame.poses.get(entity)
         if act is not None:
             arx, ary = _world_to_screen(act.x, act.y, bounds, x, vp_y, tile_w, vp_h)
@@ -499,14 +538,11 @@ def _render_tile_svg(
                 f'<line x1="{arx:.1f}" y1="{ary:.1f}" x2="{erx:.1f}" y2="{ery:.1f}" '
                 f'stroke="#e879f9" stroke-width="1.5" stroke-dasharray="3,2"/>'
             )
-            parts.append(
-                f'<text x="{erx:.1f}" y="{ery + rh * 0.7 + 22:.1f}" fill="#f0abfc" '
-                f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">'
-                f"odom err: {err_m:.2f}m</text>"
-            )
+            deferred_odom_labels.append((erx, ery, rw * 0.5, rh * 0.5, f"odom err: {err_m:.2f}m"))
 
-    # Oriented robot footprints + heading nose + staggered labels (Actual / Ground Truth)
-    for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
+    # Oriented robot footprints + heading nose (Actual / Ground Truth)
+    deferred_robot_labels: list[tuple[float, float, float, float, str]] = []
+    for entity, pose in sorted(frame.poses.items()):
         rx, ry = _world_to_screen(pose.x, pose.y, bounds, x, vp_y, tile_w, vp_h)
         fp = footprint_map.get(entity)
         rw = max(14.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, tile_w, vp_h))
@@ -522,38 +558,52 @@ def _render_tile_svg(
         parts.append(
             f'<line x1="{rx:.1f}" y1="{ry:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#f8fafc" stroke-width="2"/>'
         )
-        lbl_y = ry - rh * 0.7 - 5 if idx_e % 2 == 0 else ry + rh * 0.7 + 12
+        occupied.append((rx - rw * 0.5, ry - rh * 0.5, rx + rw * 0.5, ry + rh * 0.5))
+        deferred_robot_labels.append((rx, ry, rw * 0.5, rh * 0.5, entity))
+
+    # Collision-free placement of all robot, obstacle/occluder, and odom error labels
+    for rx, ry, hw_a, hh_a, entity in deferred_robot_labels:
+        bw_l = max(46.0, len(entity) * 5.8 + 6.0)
+        lb = place_label_box(
+            rx, ry, bw_l, 12.0, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
         parts.append(
-            f'<text x="{rx:.1f}" y="{lbl_y:.1f}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
+            f'<text x="{(lb[0] + lb[2]) * 0.5:.1f}" y="{lb[3] - 2:.1f}" fill="#e2e8f0" '
+            f'font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
+        )
+    for sx_s, sy_s, hw_a, hh_a, stroke_c, role_lbl in deferred_shape_labels:
+        pw = min(tile_w - 20, max(72.0, len(role_lbl) * 5.6 + 10.0))
+        lb = place_label_box(
+            sx_s, sy_s, pw, 13.0, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
+        parts.append(
+            f'<rect x="{lb[0]:.1f}" y="{lb[1]:.1f}" width="{lb[2] - lb[0]:.1f}" height="{lb[3] - lb[1]:.1f}" '
+            f'fill="#1c1917" fill-opacity="0.92" stroke="{stroke_c}" stroke-width="0.9" rx="2"/>'
+        )
+        parts.append(
+            f'<text x="{(lb[0] + lb[2]) * 0.5:.1f}" y="{lb[3] - 3:.1f}" fill="#fde68a" '
+            f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{html.escape(role_lbl, quote=True)}</text>'
+        )
+    for erx, ery, hw_a, hh_a, err_txt in deferred_odom_labels:
+        pw = max(78.0, len(err_txt) * 5.2 + 8.0)
+        lb = place_label_box(
+            erx, ery, pw, 12.0, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
+        parts.append(
+            f'<text x="{(lb[0] + lb[2]) * 0.5:.1f}" y="{lb[3] - 2:.1f}" fill="#f0abfc" '
+            f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{html.escape(err_txt, quote=True)}</text>'
         )
 
-    # Compact pose legend bottom-right when chaos or estimated_poses is present
-    if frame.hud.active_chaos or frame.estimated_poses:
-        leg_txt = (
-            "■ Actual  □ Chaos Odom" if frame.estimated_poses else "■ Actual Pose (Ground Truth)"
-        )
-        leg_w = max(112, len(leg_txt) * 5.8 + 12)
-        leg_x = x + tile_w - 8 - leg_w
-        leg_y = vp_y + vp_h - 22
-        parts.append(
-            f'<rect x="{leg_x:.1f}" y="{leg_y:.1f}" width="{leg_w:.1f}" height="15" '
-            f'fill="#020617" fill-opacity="0.88" stroke="#334155" stroke-width="1" rx="2"/>'
-        )
-        parts.append(
-            f'<text x="{leg_x + 6:.1f}" y="{leg_y + 10.5:.1f}" fill="#cbd5e1" '
-            f'font-family="monospace" font-size="8">{leg_txt}</text>'
-        )
-
-    # Top-left chaos event banners (blackout, brownout, compute stress, spawn/remove)
+    # Top-left chaos event banners (blackout, brownout, compute stress, skid, wrench, spawn/remove)
     if banners:
         by_b = vp_y + 6
-        for b in banners[:2]:
+        for b in banners[:3]:
             sev = str(b.get("severity", "warn"))
             b_bg = "#450a0a" if sev == "alert" else "#451a03"
             b_bd = "#ef4444" if sev == "alert" else "#f59e0b"
             b_tx = "#fca5a5" if sev == "alert" else "#fde68a"
             b_lbl = str(b.get("label", "CHAOS"))[:34]
-            bw_b = min(tile_w - 180, max(96, len(b_lbl) * 6 + 14))
+            bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
             parts.append(
                 f'<rect x="{x + 8}" y="{by_b}" width="{bw_b:.1f}" height="17" '
                 f'fill="{b_bg}" fill-opacity="0.94" stroke="{b_bd}" stroke-width="1.2" rx="3"/>'
@@ -564,22 +614,24 @@ def _render_tile_svg(
             )
             by_b += 20
 
-    # 1m scale bar bottom-left
+    # 1m scale bar bottom-left (shifted above PASS/FAIL card when present)
     bar_px = _scale_len(1.0, bounds, tile_w, vp_h)
+    scale_y = vp_y + vp_h - (56 if frame.callout is not None else (40 if has_bottom_card else 10))
     parts.append(
-        f'<line x1="{x + 12}" y1="{vp_y + vp_h - 10}" x2="{x + 12 + bar_px:.1f}" y2="{vp_y + vp_h - 10}" stroke="#94a3b8" stroke-width="2"/>'
+        f'<line x1="{x + 12}" y1="{scale_y}" x2="{x + 12 + bar_px:.1f}" y2="{scale_y}" stroke="#94a3b8" stroke-width="2"/>'
     )
     parts.append(
-        f'<text x="{x + 14 + bar_px:.1f}" y="{vp_y + vp_h - 7}" fill="#94a3b8" font-family="monospace" font-size="8">1m</text>'
+        f'<text x="{x + 14 + bar_px:.1f}" y="{scale_y + 3}" fill="#94a3b8" font-family="monospace" font-size="8">1m</text>'
     )
 
-    # Floating top-right HUD pill
+    # Floating top-right HUD stack (RTF, [CHAOS:...], Actual | Chaos Odom legend)
     parts.append(
         f'<rect x="{x + tile_w - 166}" y="{vp_y + 6}" width="158" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
     )
     parts.append(
         f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_pill}</text>'
     )
+    next_hud_y = vp_y + 28
     if frame.hud.active_chaos:
         chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"
         if len(chaos_raw) > 54:
@@ -587,12 +639,27 @@ def _render_tile_svg(
         pill_w = min(tile_w - 16, max(120, len(chaos_raw) * 6 + 14))
         pill_x = x + tile_w - 8 - pill_w
         parts.append(
-            f'<rect x="{pill_x}" y="{vp_y + 28}" width="{pill_w}" height="18" '
+            f'<rect x="{pill_x}" y="{next_hud_y}" width="{pill_w}" height="18" '
             f'fill="#451a03" fill-opacity="0.92" stroke="#f59e0b" stroke-width="1.2" rx="3"/>'
         )
         parts.append(
-            f'<text x="{pill_x + 7}" y="{vp_y + 40}" fill="#fbbf24" font-family="monospace" '
+            f'<text x="{pill_x + 7}" y="{next_hud_y + 12}" fill="#fbbf24" font-family="monospace" '
             f'font-size="9" font-weight="bold">{html.escape(chaos_raw, quote=True)}</text>'
+        )
+        next_hud_y += 22
+    if frame.hud.active_chaos or frame.estimated_poses:
+        leg_txt = (
+            "■ Actual  □ Chaos Odom" if frame.estimated_poses else "■ Actual Pose (Ground Truth)"
+        )
+        leg_w = max(112, len(leg_txt) * 5.8 + 12)
+        leg_x = x + tile_w - 8 - leg_w
+        parts.append(
+            f'<rect x="{leg_x:.1f}" y="{next_hud_y:.1f}" width="{leg_w:.1f}" height="15" '
+            f'fill="#020617" fill-opacity="0.88" stroke="#334155" stroke-width="1" rx="2"/>'
+        )
+        parts.append(
+            f'<text x="{leg_x + 6:.1f}" y="{next_hud_y + 10.5:.1f}" fill="#cbd5e1" '
+            f'font-family="monospace" font-size="8">{leg_txt}</text>'
         )
 
     # Failure or Pass diagnostic card

@@ -11,10 +11,13 @@ from typing import Any
 from romarionette.core.artifacts.evidence.models import (
     EvidenceFrame,
     MapShape,
+    Rect,
+    _arrowhead_points,
     _robot_polygon_points,
     _scale_len,
     _status_badge_info,
     _world_to_screen,
+    place_label_box,
 )
 
 
@@ -434,7 +437,28 @@ def _draw_frame_pillow(
                 width=2,
             )
 
-    # Dynamic chaos-injected shapes (hatched hazard boxes + role pills)
+    # Shared 2D collision-avoidance occupancy registry (HUD, cards, obstacles, robots)
+    viewport: Rect = (0.0, float(hdr_h), float(w), float(hdr_h + vp_h))
+    occupied: list[Rect] = []
+    has_bottom_card = frame.callout is not None or (
+        bool(frame.checks) and frame.step_event == "step_end"
+    )
+    if frame.callout is not None:
+        occupied.append((14.0, float(hdr_h + vp_h - 70), float(w - 14), float(hdr_h + vp_h - 14)))
+    elif has_bottom_card:
+        occupied.append((14.0, float(hdr_h + vp_h - 46), float(w - 14), float(hdr_h + vp_h - 14)))
+
+    # Reserve top-right HUD stack (RTF, [CHAOS:...], legend)
+    occupied.append((float(w - 220), float(hdr_h + 8), float(w - 10), float(hdr_h + 32)))
+    if frame.hud.active_chaos:
+        occupied.append((float(w - 260), float(hdr_h + 36), float(w - 10), float(hdr_h + 58)))
+    if frame.hud.active_chaos or frame.estimated_poses:
+        occupied.append((float(w - 260), float(hdr_h + 62), float(w - 10), float(hdr_h + 84)))
+
+    # Dynamic chaos-injected shapes (hatched hazard boxes; labels placed via place_label_box)
+    deferred_shape_labels: list[
+        tuple[float, float, float, float, tuple[int, int, int, int], str]
+    ] = []
     for shape in frame.dynamic_shapes:
         sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, 0, hdr_h, w, vp_h)
         is_occ = "occluder" in shape.name.lower()
@@ -447,7 +471,6 @@ def _draw_frame_pillow(
             bh = max(18.0, _scale_len(shape.depth, bounds, w, vp_h))
             x0, y0, x1, y1 = sx_s - bw * 0.5, sy_s - bh * 0.5, sx_s + bw * 0.5, sy_s + bh * 0.5
             draw.rectangle([x0, y0, x1, y1], fill=fill_col, outline=stroke_col, width=3)
-            # Diagonal hazard hatching inside box
             for off in range(-int(bh), int(bw) + int(bh), 10):
                 lx0 = max(x0, x0 + off)
                 ly0 = y0 if off >= 0 else y0 - off
@@ -455,7 +478,8 @@ def _draw_frame_pillow(
                 ly1 = y1 if x0 + off + bh <= x1 else y0 + (x1 - (x0 + off))
                 if lx0 < lx1 and ly0 < ly1:
                     draw.line([(lx0, ly0), (lx1, ly1)], fill=stripe_col, width=2)
-            lbl_y = y0 - 12
+            occupied.append((x0, y0, x1, y1))
+            deferred_shape_labels.append((sx_s, sy_s, bw * 0.5, bh * 0.5, stroke_col, role_lbl))
         else:
             rad = max(12.0, _scale_len(shape.radius, bounds, w, vp_h))
             draw.ellipse(
@@ -464,24 +488,28 @@ def _draw_frame_pillow(
                 outline=stroke_col,
                 width=3,
             )
-            lbl_y = sy_s - rad - 12
-        lb = draw.textbbox((0, 0), role_lbl, font=f_sm)
-        pw = max(70, (lb[2] - lb[0]) + 14)
-        draw.rounded_rectangle(
-            [sx_s - pw * 0.5, lbl_y - 9, sx_s + pw * 0.5, lbl_y + 9],
-            radius=3,
-            fill=(28, 25, 23, 235),
-            outline=stroke_col,
-            width=1,
-        )
-        draw.text((sx_s, lbl_y), role_lbl, fill=(253, 230, 138, 255), font=f_sm, anchor="mm")
+            occupied.append((sx_s - rad, sy_s - rad, sx_s + rad, sy_s + rad))
+            deferred_shape_labels.append((sx_s, sy_s, rad, rad, stroke_col, role_lbl))
 
-    # Tactical chaos overlays (sightline, LiDAR blind sector, skid & wrench vectors)
+    # Tactical chaos overlays (sightline, LiDAR blind sector, crisp arrowheads; labels go top-left)
     banners: list[dict[str, Any]] = []
+    seen_banner_labels: set[str] = set()
+
+    def _add_banner(domain: str, label: str, severity: str = "warn") -> None:
+        if label not in seen_banner_labels:
+            seen_banner_labels.add(label)
+            banners.append(
+                {"kind": "banner", "domain": domain, "label": label, "severity": severity}
+            )
+
     for ov in frame.chaos_overlays:
         ov_kind = str(ov.get("kind", ""))
         if ov_kind == "banner":
-            banners.append(ov)
+            _add_banner(
+                str(ov.get("domain", "")),
+                str(ov.get("label", "CHAOS")),
+                str(ov.get("severity", "warn")),
+            )
         elif ov_kind == "sightline":
             x1s, y1s = _world_to_screen(
                 float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, 0, hdr_h, w, vp_h
@@ -525,13 +553,11 @@ def _draw_frame_pillow(
                 [fx_s - 8, fy_s - 8, fx_s + 8, fy_s + 8], outline=(244, 63, 94, 255), width=2
             )
             draw.line([(fx_s, fy_s), (tx_s, ty_s)], fill=(244, 63, 94, 255), width=4)
-            draw.text(
-                ((fx_s + tx_s) * 0.5, min(fy_s, ty_s) - 16),
-                str(ov.get("label") or "SKID"),
-                fill=(253, 164, 175, 255),
-                font=f_sm,
-                anchor="mm",
+            draw.polygon(
+                _arrowhead_points(fx_s, fy_s, tx_s, ty_s, length=12.0, width=8.0),
+                fill=(244, 63, 94, 255),
             )
+            _add_banner("environment", str(ov.get("label") or "SKID"), "alert")
         elif ov_kind == "wrench":
             wx_s, wy_s = _world_to_screen(
                 float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
@@ -542,13 +568,21 @@ def _draw_frame_pillow(
             ex_s = wx_s + (fx_n / mag) * vec_px
             ey_s = wy_s - (fy_n / mag) * vec_px
             draw.line([(wx_s, wy_s), (ex_s, ey_s)], fill=(251, 146, 60, 255), width=4)
-            draw.text(
-                (ex_s, ey_s - 12),
-                str(ov.get("label") or "WRENCH"),
-                fill=(253, 186, 116, 255),
-                font=f_sm,
-                anchor="mm",
+            draw.polygon(
+                _arrowhead_points(wx_s, wy_s, ex_s, ey_s, length=12.0, width=8.0),
+                fill=(251, 146, 60, 255),
             )
+            _add_banner("environment", str(ov.get("label") or "WRENCH"), "warn")
+
+    # Reserve top-left event stack in occupied
+    if banners:
+        by_r = hdr_h + 8
+        for b in banners[:3]:
+            b_lbl = str(b.get("label", "CHAOS"))[:38]
+            bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
+            bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))
+            occupied.append((10.0, float(by_r), float(10 + bw_b), float(by_r + 22)))
+            by_r += 26
 
     # Trajectory trails
     trails_to_draw: list[list[tuple[float, float]]] = []
@@ -595,10 +629,12 @@ def _draw_frame_pillow(
                 anchor="lm",
             )
 
-    # Oriented robot footprints + heading nose + staggered labels
+    # Oriented robot footprints + heading nose + collision-free labels
     footprint_map = {s.name: s for s in map_shapes if not s.is_static and not s.is_floor}
+    deferred_odom_labels: list[tuple[float, float, float, float, str]] = []
+    deferred_robot_labels: list[tuple[float, float, float, float, str]] = []
     if override_callout_mode != "expected":
-        # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector + error readout
+        # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector
         for entity, est_pose in sorted(frame.estimated_poses.items()):
             erx, ery = _world_to_screen(est_pose.x, est_pose.y, bounds, 0, hdr_h, w, vp_h)
             fp = footprint_map.get(entity)
@@ -606,19 +642,16 @@ def _draw_frame_pillow(
             rh = max(18.0, _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, w, vp_h))
             poly = _robot_polygon_points(erx, ery, rw, rh, est_pose.yaw)
             draw.polygon(poly, outline=(232, 121, 249, 255), width=2)
+            occupied.append((erx - rw * 0.5, ery - rh * 0.5, erx + rw * 0.5, ery + rh * 0.5))
             act = frame.poses.get(entity)
             if act is not None:
                 arx, ary = _world_to_screen(act.x, act.y, bounds, 0, hdr_h, w, vp_h)
                 err_m = math.hypot(est_pose.x - act.x, est_pose.y - act.y)
                 draw.line([(arx, ary), (erx, ery)], fill=(232, 121, 249, 220), width=2)
-                draw.text(
-                    (erx, ery + rh * 0.7 + 26),
-                    f"odom err: {err_m:.2f}m",
-                    fill=(240, 171, 252, 255),
-                    font=f_sm,
-                    anchor="mm",
+                deferred_odom_labels.append(
+                    (erx, ery, rw * 0.5, rh * 0.5, f"odom err: {err_m:.2f}m")
                 )
-        for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
+        for entity, pose in sorted(frame.poses.items()):
             rx, ry = _world_to_screen(pose.x, pose.y, bounds, 0, hdr_h, w, vp_h)
             fp = footprint_map.get(entity)
             rw = max(24.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, w, vp_h))
@@ -633,21 +666,65 @@ def _draw_frame_pillow(
             ax = rx + math.cos(pose.yaw) * max(16.0, rw * 0.72)
             ay = ry - math.sin(pose.yaw) * max(16.0, rw * 0.72)
             draw.line([(rx, ry), (ax, ay)], fill=(248, 250, 252, 255), width=3)
-            lbl_y = ry - rh * 0.7 - 10 if idx_e % 2 == 0 else ry + rh * 0.7 + 12
-            draw.text((rx, lbl_y), entity, fill=(226, 232, 240, 255), font=f_mono, anchor="mm")
+            occupied.append((rx - rw * 0.5, ry - rh * 0.5, rx + rw * 0.5, ry + rh * 0.5))
+            deferred_robot_labels.append((rx, ry, rw * 0.5, rh * 0.5, entity))
 
-    # 1m scale bar bottom-left
+    # Collision-free placement of all robot, obstacle/occluder, and odom error labels
+    for rx, ry, hw_a, hh_a, entity in deferred_robot_labels:
+        eb = draw.textbbox((0, 0), entity, font=f_mono)
+        ew = max(44.0, float(eb[2] - eb[0]) + 8.0)
+        eh = max(16.0, float(eb[3] - eb[1]) + 4.0)
+        box = place_label_box(
+            rx, ry, ew, eh, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
+        draw.text(
+            ((box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5),
+            entity,
+            fill=(226, 232, 240, 255),
+            font=f_mono,
+            anchor="mm",
+        )
+    for sx_s, sy_s, hw_a, hh_a, stroke_col, role_lbl in deferred_shape_labels:
+        lb = draw.textbbox((0, 0), role_lbl, font=f_sm)
+        pw = max(72.0, float(lb[2] - lb[0]) + 14.0)
+        ph = max(18.0, float(lb[3] - lb[1]) + 6.0)
+        box = place_label_box(
+            sx_s, sy_s, pw, ph, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
+        draw.rounded_rectangle(box, radius=3, fill=(28, 25, 23, 235), outline=stroke_col, width=1)
+        draw.text(
+            ((box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5),
+            role_lbl,
+            fill=(253, 230, 138, 255),
+            font=f_sm,
+            anchor="mm",
+        )
+    for erx, ery, hw_a, hh_a, err_txt in deferred_odom_labels:
+        lb = draw.textbbox((0, 0), err_txt, font=f_sm)
+        pw = max(76.0, float(lb[2] - lb[0]) + 10.0)
+        ph = max(16.0, float(lb[3] - lb[1]) + 4.0)
+        box = place_label_box(
+            erx, ery, pw, ph, occupied, viewport, anchor_half_w=hw_a, anchor_half_h=hh_a
+        )
+        draw.text(
+            ((box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5),
+            err_txt,
+            fill=(240, 171, 252, 255),
+            font=f_sm,
+            anchor="mm",
+        )
+
+    # 1m scale bar bottom-left (auto-shifted above bottom PASS/FAIL card)
     bar_px = _scale_len(1.0, bounds, w, vp_h)
+    scale_y = hdr_h + vp_h - (84 if frame.callout is not None else (58 if has_bottom_card else 14))
     draw.line(
-        [(16, hdr_h + vp_h - 14), (16 + bar_px, hdr_h + vp_h - 14)],
+        [(16, scale_y), (16 + bar_px, scale_y)],
         fill=(148, 163, 184, 255),
         width=2,
     )
-    draw.text(
-        (22 + bar_px, hdr_h + vp_h - 14), "1.0m", fill=(148, 163, 184, 255), font=f_sm, anchor="lm"
-    )
+    draw.text((22 + bar_px, scale_y), "1.0m", fill=(148, 163, 184, 255), font=f_sm, anchor="lm")
 
-    # Top-right HUD pill (measured dynamically)
+    # Top-right HUD stack (RTF, [CHAOS:...], Actual | Chaos Odom legend)
     rtf_str = f"{frame.hud.rtf:.2f}" if frame.hud.rtf is not None else "-"
     hud_txt = f"RTF {rtf_str} | P:{frame.hud.expectations_passed} F:{frame.hud.expectations_failed}"
     hud_bbox = draw.textbbox((0, 0), hud_txt, font=f_sm)
@@ -656,6 +733,52 @@ def _draw_frame_pillow(
         [w - 10 - hud_w, hdr_h + 8, w - 10, hdr_h + 32], radius=4, fill=(0, 0, 0, 200)
     )
     draw.text((w - 20, hdr_h + 20), hud_txt, fill=(226, 232, 240, 255), font=f_sm, anchor="rm")
+    next_hud_y = hdr_h + 36
+    if frame.hud.active_chaos:
+        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"[:54]
+        cb = draw.textbbox((0, 0), chaos_raw, font=f_sm)
+        cw = min(w - 20, max(120, (cb[2] - cb[0]) + 18))
+        draw.rounded_rectangle(
+            [w - 10 - cw, next_hud_y, w - 10, next_hud_y + 22],
+            radius=4,
+            fill=(69, 26, 3, 235),
+            outline=(245, 158, 11, 255),
+            width=1,
+        )
+        draw.text(
+            (w - 18, next_hud_y + 11), chaos_raw, fill=(251, 191, 36, 255), font=f_sm, anchor="rm"
+        )
+        next_hud_y += 26
+    if frame.hud.active_chaos or frame.estimated_poses:
+        leg_txt = "Actual (solid) | Chaos Odom (dashed)" if frame.estimated_poses else "Actual Pose"
+        lb = draw.textbbox((0, 0), leg_txt, font=f_sm)
+        lw = (lb[2] - lb[0]) + 18
+        draw.rounded_rectangle(
+            [w - 10 - lw, next_hud_y, w - 10, next_hud_y + 20],
+            radius=3,
+            fill=(2, 6, 23, 220),
+            outline=(51, 65, 85, 255),
+            width=1,
+        )
+        draw.text(
+            (w - 18, next_hud_y + 10), leg_txt, fill=(203, 213, 225, 255), font=f_sm, anchor="rm"
+        )
+    # Top-left event stack (up to 3 pills)
+    if banners:
+        by_b = hdr_h + 8
+        for b in banners[:3]:
+            sev = str(b.get("severity", "warn"))
+            b_bg = (69, 10, 10, 238) if sev == "alert" else (69, 26, 3, 238)
+            b_bd = (239, 68, 68, 255) if sev == "alert" else (245, 158, 11, 255)
+            b_tx = (252, 165, 165, 255) if sev == "alert" else (253, 230, 138, 255)
+            b_lbl = str(b.get("label", "CHAOS"))[:38]
+            bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
+            bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))
+            draw.rounded_rectangle(
+                [10, by_b, 10 + bw_b, by_b + 22], radius=4, fill=b_bg, outline=b_bd, width=1
+            )
+            draw.text((18, by_b + 11), b_lbl, fill=b_tx, font=f_sm, anchor="lm")
+            by_b += 26
     if frame.hud.active_chaos:
         chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"[:54]
         cb = draw.textbbox((0, 0), chaos_raw, font=f_sm)
