@@ -510,12 +510,8 @@ def compare(
     path: Annotated[
         Path, typer.Option("--path", help="Workspace root directory.")
     ] = _DEFAULT_WORKSPACE,
-    base_ref: Annotated[
-        str | None, typer.Option("--base-ref", help="Baseline git ref.")
-    ] = None,
-    cand_ref: Annotated[
-        str | None, typer.Option("--cand-ref", help="Candidate git ref.")
-    ] = None,
+    base_ref: Annotated[str | None, typer.Option("--base-ref", help="Baseline git ref.")] = None,
+    cand_ref: Annotated[str | None, typer.Option("--cand-ref", help="Candidate git ref.")] = None,
     base_config: Annotated[
         Path | None, typer.Option("--base-config", help="Baseline config override path.")
     ] = None,
@@ -532,18 +528,26 @@ def compare(
         int, typer.Option("--rounds", help="Interleaved A/B rounds (default 3 for Student-t CI).")
     ] = 3,
     suite: Annotated[str | None, typer.Option("--suite", help="Suite name filter.")] = None,
-    tier: Annotated[str | None, typer.Option("--tier", help="Tier filter (unit, 1, 2, 3, hil).")] = None,
+    tier: Annotated[
+        str | None, typer.Option("--tier", help="Tier filter (unit, 1, 2, 3, hil).")
+    ] = None,
     output: Annotated[
-        Path | None, typer.Option("--output", help="Output directory for comparison.json/.html/.mp4.")
+        Path | None,
+        typer.Option("--output", help="Output directory for comparison.json/.html/.mp4."),
     ] = None,
     allow_dual_diff: Annotated[
-        bool, typer.Option("--allow-dual-diff", help="Allow code and config axes to differ together.")
+        bool,
+        typer.Option("--allow-dual-diff", help="Allow code and config axes to differ together."),
     ] = False,
     video: Annotated[
-        bool, typer.Option("--video/--no-video", help="Stitch comparison.mp4 when [media]/ffmpeg exist.")
+        bool,
+        typer.Option("--video/--no-video", help="Stitch comparison.mp4 when [media]/ffmpeg exist."),
     ] = False,
     no_slate: Annotated[
-        bool, typer.Option("--no-slate", help="Skip transition slate between candidate and baseline clips.")
+        bool,
+        typer.Option(
+            "--no-slate", help="Skip transition slate between candidate and baseline clips."
+        ),
     ] = False,
 ) -> None:
     """Run interleaved statistical A/B comparison across git refs or saved artifact bundles."""
@@ -595,11 +599,10 @@ def compare(
 @app.command("render")
 def render(
     bundle_dir: Annotated[
-        Path, typer.Argument(help="Artifact bundle directory containing raw_frames/frames_meta.json.")
+        Path,
+        typer.Argument(help="Artifact bundle directory containing raw_frames/frames_meta.json."),
     ],
-    fmt: Annotated[
-        str, typer.Option("--format", help="Output format: png, mp4, or all.")
-    ] = "all",
+    fmt: Annotated[str, typer.Option("--format", help="Output format: png, mp4, or all.")] = "all",
 ) -> None:
     """Offline render evidence_sheet.png and/or evidence.mp4 from saved raw frames."""
     formats = ("png", "mp4") if fmt == "all" else (fmt,)

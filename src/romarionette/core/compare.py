@@ -148,7 +148,9 @@ def validate_compare_axes(
 ) -> None:
     """Enforce single-axis bisection unless ``allow_dual_diff`` is explicitly True."""
     code_differs = (base_code_ref or "") != (cand_code_ref or "")
-    cfg_differs = (str(base_config) if base_config else "") != (str(cand_config) if cand_config else "")
+    cfg_differs = (str(base_config) if base_config else "") != (
+        str(cand_config) if cand_config else ""
+    )
     if code_differs and cfg_differs and not allow_dual_diff:
         raise ValueError(
             f"dual-axis diff rejected (code {base_code_ref!r} vs {cand_code_ref!r} AND "
@@ -351,7 +353,9 @@ def build_comparison_report(
             )
 
     if cand_passes < base_passes:
-        regressions.append(f"pass_rate: {base_passes}/{len(base_runs)} -> {cand_passes}/{len(cand_runs)}")
+        regressions.append(
+            f"pass_rate: {base_passes}/{len(base_runs)} -> {cand_passes}/{len(cand_runs)}"
+        )
 
     if completed < rounds:
         verdict = "UNVERIFIED"
@@ -465,9 +469,13 @@ def run_ab_comparison(
     """Execute interleaved baseline vs candidate rounds and write comparison artifacts."""
     if rounds < 1:
         raise ValueError(f"rounds must be >= 1, got {rounds!r}")
-    validate_compare_axes(base_ref, cand_ref, base_config, cand_config, allow_dual_diff=allow_dual_diff)
+    validate_compare_axes(
+        base_ref, cand_ref, base_config, cand_config, allow_dual_diff=allow_dual_diff
+    )
 
-    out_root = (output_dir or (workspace_root / ".marionette" / "artifacts" / f"compare_{config.project}")).resolve()
+    out_root = (
+        output_dir or (workspace_root / ".marionette" / "artifacts" / f"compare_{config.project}")
+    ).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     base_runs: list[dict[str, Any]] = []
     cand_runs: list[dict[str, Any]] = []
@@ -556,7 +564,11 @@ def write_comparison_artifacts(output_dir: Path, report: ComparisonReport) -> di
     json_path = output_dir / "comparison.json"
     json_path.write_text(json.dumps(asdict(report), indent=2) + "\n", encoding="utf-8")
 
-    badge_col = "#16a34a" if report.verdict in {"PASSED", "IMPROVED"} else ("#dc2626" if report.verdict == "REGRESSED" else "#d97706")
+    badge_col = (
+        "#16a34a"
+        if report.verdict in {"PASSED", "IMPROVED"}
+        else ("#dc2626" if report.verdict == "REGRESSED" else "#d97706")
+    )
     metric_rows = "\n".join(
         f"      <tr><td>{html.escape(m.name)}</td><td>{m.base_mean:.3g}{html.escape(m.unit)}</td>"
         f"<td>{m.cand_mean:.3g}{html.escape(m.unit)}</td>"
@@ -572,14 +584,14 @@ def write_comparison_artifacts(output_dir: Path, report: ComparisonReport) -> di
         for s in report.steps
     )
     html_text = (
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         f"<title>Marionette A/B Comparison — {html.escape(report.suite)}</title>"
         "<style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;margin:24px}"
         "table{border-collapse:collapse;width:100%;margin:12px 0}"
         "th,td{border:1px solid #334155;padding:8px;text-align:left}th{background:#1e293b}"
         f".badge{{background:{badge_col};color:#fff;padding:3px 10px;border-radius:4px}}</style></head>"
         f"<body><h1>A/B Comparison: {html.escape(report.suite)} "
-        f"<span class=\"badge\">{html.escape(report.verdict)}</span></h1>"
+        f'<span class="badge">{html.escape(report.verdict)}</span></h1>'
         f"<p><strong>Baseline:</strong> {html.escape(report.base_label)} ({report.base_passes}/{report.completed_rounds} pass) | "
         f"<strong>Candidate:</strong> {html.escape(report.cand_label)} ({report.cand_passes}/{report.completed_rounds} pass) | "
         f"<strong>Rounds:</strong> {report.completed_rounds}/{report.rounds}</p>"

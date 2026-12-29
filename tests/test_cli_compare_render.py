@@ -39,7 +39,15 @@ def test_cli_compare_offline_bundles_pass_and_regressed(tmp_path: Path) -> None:
     out_ok = tmp_path / "out_ok"
     res_ok = runner.invoke(
         app,
-        ["compare", "--base-dir", str(base_dir), "--cand-dir", str(cand_ok), "--output", str(out_ok)],
+        [
+            "compare",
+            "--base-dir",
+            str(base_dir),
+            "--cand-dir",
+            str(cand_ok),
+            "--output",
+            str(out_ok),
+        ],
     )
     assert res_ok.exit_code == 0
     assert (out_ok / "comparison.json").is_file()
@@ -48,7 +56,15 @@ def test_cli_compare_offline_bundles_pass_and_regressed(tmp_path: Path) -> None:
     out_bad = tmp_path / "out_bad"
     res_bad = runner.invoke(
         app,
-        ["compare", "--base-dir", str(base_dir), "--cand-dir", str(cand_bad), "--output", str(out_bad)],
+        [
+            "compare",
+            "--base-dir",
+            str(base_dir),
+            "--cand-dir",
+            str(cand_bad),
+            "--output",
+            str(out_bad),
+        ],
     )
     assert res_bad.exit_code == 3
     assert "REGRESSED" in res_bad.output
@@ -64,11 +80,16 @@ def test_cli_compare_rejects_dual_axis(tmp_path: Path) -> None:
         app,
         [
             "compare",
-            "--path", str(tmp_path),
-            "--base-ref", "main",
-            "--cand-ref", "HEAD",
-            "--base-config", str(tmp_path / "a.yaml"),
-            "--cand-config", str(tmp_path / "b.yaml"),
+            "--path",
+            str(tmp_path),
+            "--base-ref",
+            "main",
+            "--cand-ref",
+            "HEAD",
+            "--base-config",
+            str(tmp_path / "a.yaml"),
+            "--cand-config",
+            str(tmp_path / "b.yaml"),
         ],
     )
     assert res.exit_code == 2

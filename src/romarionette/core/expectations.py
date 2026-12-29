@@ -51,7 +51,9 @@ class ExpectationResult:
     def format_block(self) -> str:
         """Format a human-readable EXPECTED / ACTUAL / DELTA / CONTEXT diagnostic block."""
         status = "PASS" if self.passed else "FAIL"
-        lines = [f"[{status}] {self.name} (step {self.step_idx}: {self.step_title}, t={self.sim_time_s:.2f}s)"]
+        lines = [
+            f"[{status}] {self.name} (step {self.step_idx}: {self.step_title}, t={self.sim_time_s:.2f}s)"
+        ]
         lines.append(f"  EXPECTED: {self.expected}")
         lines.append(f"  ACTUAL:   {self.actual}")
         if self.delta is not None:

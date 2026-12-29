@@ -37,7 +37,9 @@ testing:
     return manifest
 
 
-def _run_pytest_case(ws: Path, test_code: str, *, artifact_dir: Path) -> subprocess.CompletedProcess[str]:
+def _run_pytest_case(
+    ws: Path, test_code: str, *, artifact_dir: Path
+) -> subprocess.CompletedProcess[str]:
     test_file = ws / "test_dogfood_case.py"
     test_file.write_text(test_code, encoding="utf-8")
     return subprocess.run(
@@ -176,7 +178,9 @@ def test_dogfood_ab_regression_detected_across_3_rounds(tmp_path: Path) -> None:
         ),
     )
 
-    def fake_run(ws: Path, _cfg: MarionetteConfig, run_cfg: object, **_kwargs: object) -> TestRunOutcome:
+    def fake_run(
+        ws: Path, _cfg: MarionetteConfig, run_cfg: object, **_kwargs: object
+    ) -> TestRunOutcome:
         out_dir = Path(run_cfg.output_dir)  # type: ignore[attr-defined]
         out_dir.mkdir(parents=True, exist_ok=True)
         is_base = "baseline" in str(out_dir)

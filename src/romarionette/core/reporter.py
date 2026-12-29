@@ -420,7 +420,9 @@ def format_root_cause_card(
         f"Reason:      {reason}",
     ]
     if failed_expectation is not None:
-        lines.append(f"Check:       {failed_expectation.name} (step {failed_expectation.step_idx}: {failed_expectation.step_title})")
+        lines.append(
+            f"Check:       {failed_expectation.name} (step {failed_expectation.step_idx}: {failed_expectation.step_title})"
+        )
         lines.append(f"EXPECTED:    {failed_expectation.expected}")
         lines.append(f"ACTUAL:      {failed_expectation.actual}")
         if getattr(failed_expectation, "delta", None) is not None:

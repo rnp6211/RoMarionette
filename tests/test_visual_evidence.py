@@ -80,7 +80,9 @@ def test_load_sdf_map_geometry_parses_static_and_robot_footprints() -> None:
 
 
 def test_sample_evidence_frames_preserves_first_last_transitions_and_failures() -> None:
-    frames = [_sample_frame(i, float(i) * 0.1, step_idx=1 if i < 20 else 2, x=i * 0.02) for i in range(40)]
+    frames = [
+        _sample_frame(i, float(i) * 0.1, step_idx=1 if i < 20 else 2, x=i * 0.02) for i in range(40)
+    ]
     frames[12] = _sample_frame(
         12,
         1.2,
@@ -112,9 +114,22 @@ def test_render_evidence_sheet_svg_is_valid_xml_with_failure_callout() -> None:
         _sample_frame(1, 2.0, 2, 2, keyframe=True, callout=callout, x=0.91),
     ]
     shapes = [
-        MapShape(name="floor", kind="box", x=0.0, y=0.0, yaw=0.0, width=6.0, depth=6.0, is_floor=True),
-        MapShape(name="pillar", kind="cylinder", x=2.0, y=0.0, yaw=0.0, radius=0.15, is_static=True),
-        MapShape(name="rover_beta", kind="box", x=0.0, y=0.0, yaw=0.0, width=0.4, depth=0.3, is_static=False),
+        MapShape(
+            name="floor", kind="box", x=0.0, y=0.0, yaw=0.0, width=6.0, depth=6.0, is_floor=True
+        ),
+        MapShape(
+            name="pillar", kind="cylinder", x=2.0, y=0.0, yaw=0.0, radius=0.15, is_static=True
+        ),
+        MapShape(
+            name="rover_beta",
+            kind="box",
+            x=0.0,
+            y=0.0,
+            yaw=0.0,
+            width=0.4,
+            depth=0.3,
+            is_static=False,
+        ),
     ]
     svg = render_evidence_sheet_svg(frames, suite="tier2", git_commit="abc1234", map_shapes=shapes)
     root = ET.fromstring(svg)

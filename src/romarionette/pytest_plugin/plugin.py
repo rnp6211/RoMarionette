@@ -433,7 +433,9 @@ def _resolve_git_commit() -> str:
     return "unknown"
 
 
-def _find_manifest_world_shapes(manifest: MarionetteConfig | None, manifest_path: Path | None) -> list[Any]:
+def _find_manifest_world_shapes(
+    manifest: MarionetteConfig | None, manifest_path: Path | None
+) -> list[Any]:
     if manifest is None or manifest_path is None:
         return []
     root = manifest_path.parent
@@ -455,7 +457,11 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     cases: list[CaseReport] = getattr(session.config, _CASES_KEY, [])
     manifest = _load_optional_manifest(session.config)
     raw_manifest_path = session.config.getoption("--marionette-manifest", default=None)
-    manifest_path = Path(raw_manifest_path) if raw_manifest_path else Path(session.config.rootpath) / "marionette.yaml"
+    manifest_path = (
+        Path(raw_manifest_path)
+        if raw_manifest_path
+        else Path(session.config.rootpath) / "marionette.yaml"
+    )
     prof: SessionProfiler | None = getattr(session.config, _PROFILER_KEY, None)
     cpu_text: str | None = None
     cpu_svg: str | None = None
@@ -533,11 +539,12 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         "invariants": merged_invariants,
     }
 
-    req_policy = (
-        session.config.getoption("--marionette-require-expectations", default=None)
-        or (manifest.testing.require_expectations if manifest is not None else "warn")
+    req_policy = session.config.getoption("--marionette-require-expectations", default=None) or (
+        manifest.testing.require_expectations if manifest is not None else "warn"
     )
-    hollow_fail = req_policy == "error" and bool(helpers) and not expectations_payload["has_expectations"]
+    hollow_fail = (
+        req_policy == "error" and bool(helpers) and not expectations_payload["has_expectations"]
+    )
 
     breaches = (
         evaluate_budgets(all_telemetry, manifest.performance_budgets)
@@ -579,7 +586,9 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         evidence_frames=all_frames or None,
         map_shapes=map_shapes or None,
         evidence_max_tiles=manifest.testing.evidence_max_tiles if manifest is not None else 16,
-        bringup_grace_sim_s=manifest.testing.invariants.bringup_grace_sim_s if manifest is not None else 3.0,
+        bringup_grace_sim_s=manifest.testing.invariants.bringup_grace_sim_s
+        if manifest is not None
+        else 3.0,
     )
     (artifact_dir / "junit.xml").write_text(
         render_junit_xml(summary.suite, cases), encoding="utf-8"
@@ -645,7 +654,11 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
     progress_fn = make_pytest_progress_fn(request.config)
     manifest = _load_optional_manifest(request.config)
     raw_manifest_path = request.config.getoption("--marionette-manifest", default=None)
-    manifest_path = Path(raw_manifest_path) if raw_manifest_path else Path(request.config.rootpath) / "marionette.yaml"
+    manifest_path = (
+        Path(raw_manifest_path)
+        if raw_manifest_path
+        else Path(request.config.rootpath) / "marionette.yaml"
+    )
     inv_cfg = manifest.testing.invariants if manifest is not None else None
     map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
     if backend_name == "ros2":

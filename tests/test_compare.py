@@ -35,7 +35,12 @@ def _run_dict(
         "steps": steps
         if steps is not None
         else [
-            {"step_idx": 1, "title": "approach", "sim_duration_s": sim_time_s * 0.6, "passed": passed},
+            {
+                "step_idx": 1,
+                "title": "approach",
+                "sim_duration_s": sim_time_s * 0.6,
+                "passed": passed,
+            },
             {"step_idx": 2, "title": "hold", "sim_duration_s": sim_time_s * 0.4, "passed": passed},
         ],
     }
@@ -120,7 +125,9 @@ def test_run_ab_comparison_interleaves_rounds_and_writes_artifacts(tmp_path: Pat
     )
     call_order: list[str] = []
 
-    def fake_run(ws: Path, _cfg: MarionetteConfig, run_cfg: object, **_kwargs: object) -> TestRunOutcome:
+    def fake_run(
+        ws: Path, _cfg: MarionetteConfig, run_cfg: object, **_kwargs: object
+    ) -> TestRunOutcome:
         out_dir = run_cfg.output_dir  # type: ignore[attr-defined]
         label = "base" if "baseline" in str(out_dir) else "cand"
         call_order.append(label)
@@ -160,10 +167,18 @@ def test_compare_artifact_bundles_and_write_artifacts(tmp_path: Path) -> None:
     cand_dir = tmp_path / "cand"
     base_dir.mkdir()
     cand_dir.mkdir()
-    (base_dir / "summary.json").write_text(json.dumps({"suite": "s", "passed": True, "sim_time_s": 4.0}), encoding="utf-8")
-    (cand_dir / "summary.json").write_text(json.dumps({"suite": "s", "passed": True, "sim_time_s": 6.0}), encoding="utf-8")
-    (base_dir / "expectations.json").write_text(json.dumps({"summary": {"failed": 0}}), encoding="utf-8")
-    (cand_dir / "expectations.json").write_text(json.dumps({"summary": {"failed": 2}}), encoding="utf-8")
+    (base_dir / "summary.json").write_text(
+        json.dumps({"suite": "s", "passed": True, "sim_time_s": 4.0}), encoding="utf-8"
+    )
+    (cand_dir / "summary.json").write_text(
+        json.dumps({"suite": "s", "passed": True, "sim_time_s": 6.0}), encoding="utf-8"
+    )
+    (base_dir / "expectations.json").write_text(
+        json.dumps({"summary": {"failed": 0}}), encoding="utf-8"
+    )
+    (cand_dir / "expectations.json").write_text(
+        json.dumps({"summary": {"failed": 2}}), encoding="utf-8"
+    )
 
     out_dir = tmp_path / "out"
     report = compare_artifact_bundles(base_dir, cand_dir, output_dir=out_dir)

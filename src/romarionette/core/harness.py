@@ -253,8 +253,7 @@ class MarionetteSimHelper:
         """Record a lightweight telemetry-backed evidence frame into ``evidence_recorder``."""
         summary = self.expectation_ledger.summary()
         hz_map = {
-            str(k): float(v)
-            for k, v in (getattr(self._backend, "topic_hz", {}) or {}).items()
+            str(k): float(v) for k, v in (getattr(self._backend, "topic_hz", {}) or {}).items()
         }
         history_fn = getattr(self._backend, "pose_history", None)
         pose_hist = history_fn() if callable(history_fn) else {}
@@ -319,7 +318,9 @@ class MarionetteSimHelper:
             title,
             sim_start_s=start_sim_s,
         )
-        self._emit_status(f"STEP {step_idx} START: {title}", event_type="step_start", step_idx=step_idx)
+        self._emit_status(
+            f"STEP {step_idx} START: {title}", event_type="step_start", step_idx=step_idx
+        )
         step_error: str | None = None
         try:
             yield step_idx
@@ -495,7 +496,9 @@ class MarionetteSimHelper:
         start_log_idx = self._log_count()
         last_val = stuck_fn() if callable(stuck_fn) else None
         last_change_t = start_t
-        stuck_limit = _validate_non_negative_finite(stuck_s, "stuck_s") if stuck_s is not None else None
+        stuck_limit = (
+            _validate_non_negative_finite(stuck_s, "stuck_s") if stuck_s is not None else None
+        )
 
         def _check() -> bool:
             nonlocal last_val, last_change_t

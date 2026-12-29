@@ -134,9 +134,7 @@ class EvidenceFrame:
                 target_pose=callout_raw.get("target_pose"),
                 actual_pose=callout_raw.get("actual_pose"),
                 tol_m=(
-                    float(callout_raw["tol_m"])
-                    if callout_raw.get("tol_m") is not None
-                    else None
+                    float(callout_raw["tol_m"]) if callout_raw.get("tol_m") is not None else None
                 ),
             )
             if isinstance(callout_raw, dict)
@@ -308,7 +306,13 @@ def sample_evidence_frames(
     for idx, frame in enumerate(frames):
         is_edge = idx == 0 or idx == len(frames) - 1
         is_transition = idx > 0 and frame.hud.step_idx != frames[idx - 1].hud.step_idx
-        if is_edge or is_transition or frame.keyframe or frame.callout is not None or frame.hold_s > 0:
+        if (
+            is_edge
+            or is_transition
+            or frame.keyframe
+            or frame.callout is not None
+            or frame.hold_s > 0
+        ):
             priority.append(idx)
 
     if len(priority) >= max_tiles:
@@ -418,13 +422,19 @@ def _render_tile_svg(
     has_err = frame.hud.ros_errors > 0 or frame.hud.expectations_failed > 0
     border_col = "#ef4444" if (has_fail or has_err) else "#1e293b"
     border_w = 3 if (has_fail or has_err) else 1
-    status_tag = "FAIL" if has_fail else (f"ERR:{frame.hud.ros_errors + frame.hud.expectations_failed}" if has_err else "OK")
+    status_tag = (
+        "FAIL"
+        if has_fail
+        else (f"ERR:{frame.hud.ros_errors + frame.hud.expectations_failed}" if has_err else "OK")
+    )
     status_col = "#ef4444" if (has_fail or has_err) else "#f4e082"
 
     vp_y = y + hdr_h
     vp_h = tile_h - hdr_h - cap_h
     step_total = max(1, frame.hud.step_total)
-    left_lbl = html.escape(f"{frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}", quote=True)
+    left_lbl = html.escape(
+        f"{frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}", quote=True
+    )
     caption_raw = frame.callout.label if frame.callout else (frame.caption or frame.hud.step_title)
     caption = html.escape(caption_raw[:68], quote=True)
     rtf_str = f"{frame.hud.rtf:.2f}" if frame.hud.rtf is not None else "-"
@@ -448,10 +458,14 @@ def _render_tile_svg(
     gy_end = math.ceil(bounds[3])
     for gx in range(gx_start, gx_end + 1):
         sx, _ = _world_to_svg(float(gx), 0.0, bounds, x, vp_y, tile_w, vp_h)
-        parts.append(f'<line x1="{sx:.1f}" y1="{vp_y}" x2="{sx:.1f}" y2="{vp_y + vp_h}" stroke="#1e293b" stroke-width="1"/>')
+        parts.append(
+            f'<line x1="{sx:.1f}" y1="{vp_y}" x2="{sx:.1f}" y2="{vp_y + vp_h}" stroke="#1e293b" stroke-width="1"/>'
+        )
     for gy in range(gy_start, gy_end + 1):
         _, sy = _world_to_svg(0.0, float(gy), bounds, x, vp_y, tile_w, vp_h)
-        parts.append(f'<line x1="{x}" y1="{sy:.1f}" x2="{x + tile_w}" y2="{sy:.1f}" stroke="#1e293b" stroke-width="1"/>')
+        parts.append(
+            f'<line x1="{x}" y1="{sy:.1f}" x2="{x + tile_w}" y2="{sy:.1f}" stroke="#1e293b" stroke-width="1"/>'
+        )
 
     # Static SDF map shapes
     for shape in map_shapes:
@@ -461,15 +475,21 @@ def _render_tile_svg(
         if shape.is_floor and shape.kind == "box":
             fw = _scale_len(shape.width, bounds, tile_w, vp_h)
             fh = _scale_len(shape.depth, bounds, tile_w, vp_h)
-            parts.append(f'<rect x="{sx - fw * 0.5:.1f}" y="{sy - fh * 0.5:.1f}" width="{fw:.1f}" height="{fh:.1f}" fill="#111827" stroke="#334155" stroke-width="1"/>')
+            parts.append(
+                f'<rect x="{sx - fw * 0.5:.1f}" y="{sy - fh * 0.5:.1f}" width="{fw:.1f}" height="{fh:.1f}" fill="#111827" stroke="#334155" stroke-width="1"/>'
+            )
         elif shape.kind == "box":
             bw = _scale_len(shape.width, bounds, tile_w, vp_h)
             bh = _scale_len(shape.depth, bounds, tile_w, vp_h)
             deg = -math.degrees(shape.yaw)
-            parts.append(f'<rect x="{sx - bw * 0.5:.1f}" y="{sy - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="#334155" stroke="#64748b" stroke-width="1" transform="rotate({deg:.1f} {sx:.1f} {sy:.1f})"/>')
+            parts.append(
+                f'<rect x="{sx - bw * 0.5:.1f}" y="{sy - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="#334155" stroke="#64748b" stroke-width="1" transform="rotate({deg:.1f} {sx:.1f} {sy:.1f})"/>'
+            )
         else:
             rad = _scale_len(shape.radius, bounds, tile_w, vp_h)
-            parts.append(f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>')
+            parts.append(
+                f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
+            )
 
     # Trajectory trails
     for entity, trail in frame.pose_history.items():
@@ -480,7 +500,9 @@ def _render_tile_svg(
             f"{_world_to_svg(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[1]:.1f}"
             for p in trail
         )
-        parts.append(f'<polyline points="{pts}" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,2" opacity="0.75"/>')
+        parts.append(
+            f'<polyline points="{pts}" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,2" opacity="0.75"/>'
+        )
 
     # Expected target tolerance circle + error vector on callout
     if frame.callout and frame.callout.target_pose:
@@ -496,7 +518,9 @@ def _render_tile_svg(
             ax = float(frame.callout.actual_pose.get("x", 0.0))
             ay = float(frame.callout.actual_pose.get("y", 0.0))
             asx, asy = _world_to_svg(ax, ay, bounds, x, vp_y, tile_w, vp_h)
-            parts.append(f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2"/>')
+            parts.append(
+                f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2"/>'
+            )
 
     # Robot footprints + heading arrows
     for entity, pose in frame.poses.items():
@@ -513,26 +537,46 @@ def _render_tile_svg(
         )
         ax = rx + math.cos(pose.yaw) * max(10.0, rw * 0.8)
         ay = ry - math.sin(pose.yaw) * max(10.0, rw * 0.8)
-        parts.append(f'<line x1="{rx:.1f}" y1="{ry:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#f8fafc" stroke-width="1.5"/>')
-        parts.append(f'<text x="{rx:.1f}" y="{ry - rh * 0.5 - 4:.1f}" fill="#cbd5e1" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>')
+        parts.append(
+            f'<line x1="{rx:.1f}" y1="{ry:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#f8fafc" stroke-width="1.5"/>'
+        )
+        parts.append(
+            f'<text x="{rx:.1f}" y="{ry - rh * 0.5 - 4:.1f}" fill="#cbd5e1" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
+        )
 
     # Floating top-right HUD pill
-    parts.append(f'<rect x="{x + tile_w - 224}" y="{vp_y + 6}" width="216" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>')
-    parts.append(f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_pill}</text>')
+    parts.append(
+        f'<rect x="{x + tile_w - 224}" y="{vp_y + 6}" width="216" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
+    )
+    parts.append(
+        f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_pill}</text>'
+    )
 
     # Failure diagnostic card
     if frame.callout is not None:
         card_y = vp_y + vp_h - 46
         exp_t = html.escape(f"EXPECTED: {frame.callout.expected}", quote=True)
-        act_t = html.escape(f"ACTUAL:   {frame.callout.actual}" + (f" (Δ={frame.callout.delta})" if frame.callout.delta else ""), quote=True)
-        parts.append(f'<rect x="{x + 8}" y="{card_y}" width="{tile_w - 16}" height="40" fill="#1f0a0a" fill-opacity="0.92" stroke="#ef4444" stroke-width="1" rx="3"/>')
-        parts.append(f'<text x="{x + 14}" y="{card_y + 15}" fill="#fca5a5" font-family="monospace" font-size="9">{exp_t}</text>')
-        parts.append(f'<text x="{x + 14}" y="{card_y + 30}" fill="#fecaca" font-family="monospace" font-size="9">{act_t}</text>')
+        act_t = html.escape(
+            f"ACTUAL:   {frame.callout.actual}"
+            + (f" (Δ={frame.callout.delta})" if frame.callout.delta else ""),
+            quote=True,
+        )
+        parts.append(
+            f'<rect x="{x + 8}" y="{card_y}" width="{tile_w - 16}" height="40" fill="#1f0a0a" fill-opacity="0.92" stroke="#ef4444" stroke-width="1" rx="3"/>'
+        )
+        parts.append(
+            f'<text x="{x + 14}" y="{card_y + 15}" fill="#fca5a5" font-family="monospace" font-size="9">{exp_t}</text>'
+        )
+        parts.append(
+            f'<text x="{x + 14}" y="{card_y + 30}" fill="#fecaca" font-family="monospace" font-size="9">{act_t}</text>'
+        )
 
     # Bottom caption bar
     cap_y = vp_y + vp_h
     parts.append(f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#000000"/>')
-    parts.append(f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>')
+    parts.append(
+        f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>'
+    )
     parts.append("</g>")
     return "\n".join(parts)
 
@@ -665,8 +709,16 @@ def _draw_frame_pillow(
     draw.rectangle([0, 0, w - 1, h - 1], outline=border, width=3 if has_fail else 1)
 
     step_total = max(1, frame.hud.step_total)
-    draw.text((12, 10), f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title}", fill=(248, 250, 252, 255))
-    draw.text((w - 60, 10), "FAIL" if has_fail else "OK", fill=(239, 68, 68, 255) if has_fail else (244, 224, 130, 255))
+    draw.text(
+        (12, 10),
+        f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title}",
+        fill=(248, 250, 252, 255),
+    )
+    draw.text(
+        (w - 60, 10),
+        "FAIL" if has_fail else "OK",
+        fill=(239, 68, 68, 255) if has_fail else (244, 224, 130, 255),
+    )
 
     # Draw static map shapes
     for shape in map_shapes:
@@ -676,14 +728,26 @@ def _draw_frame_pillow(
         if shape.is_floor and shape.kind == "box":
             fw = _scale_len(shape.width, bounds, w, vp_h)
             fh = _scale_len(shape.depth, bounds, w, vp_h)
-            draw.rectangle([sx - fw * 0.5, sy - fh * 0.5, sx + fw * 0.5, sy + fh * 0.5], fill=(17, 24, 39, 255), outline=(51, 65, 85, 255))
+            draw.rectangle(
+                [sx - fw * 0.5, sy - fh * 0.5, sx + fw * 0.5, sy + fh * 0.5],
+                fill=(17, 24, 39, 255),
+                outline=(51, 65, 85, 255),
+            )
         elif shape.kind == "box":
             bw = _scale_len(shape.width, bounds, w, vp_h)
             bh = _scale_len(shape.depth, bounds, w, vp_h)
-            draw.rectangle([sx - bw * 0.5, sy - bh * 0.5, sx + bw * 0.5, sy + bh * 0.5], fill=(51, 65, 85, 255), outline=(100, 116, 139, 255))
+            draw.rectangle(
+                [sx - bw * 0.5, sy - bh * 0.5, sx + bw * 0.5, sy + bh * 0.5],
+                fill=(51, 65, 85, 255),
+                outline=(100, 116, 139, 255),
+            )
         else:
             rad = _scale_len(shape.radius, bounds, w, vp_h)
-            draw.ellipse([sx - rad, sy - rad, sx + rad, sy + rad], fill=(71, 85, 105, 255), outline=(148, 163, 184, 255))
+            draw.ellipse(
+                [sx - rad, sy - rad, sx + rad, sy + rad],
+                fill=(71, 85, 105, 255),
+                outline=(148, 163, 184, 255),
+            )
 
     # Target tolerance ring for expected view or failure
     if frame.callout and frame.callout.target_pose:
@@ -691,7 +755,11 @@ def _draw_frame_pillow(
         ty = float(frame.callout.target_pose.get("y", 0.0))
         tsx, tsy = _world_to_svg(tx, ty, bounds, 0, hdr_h, w, vp_h)
         tol_r = max(8.0, _scale_len(frame.callout.tol_m or 0.05, bounds, w, vp_h))
-        draw.ellipse([tsx - tol_r, tsy - tol_r, tsx + tol_r, tsy + tol_r], outline=(34, 197, 94, 255), width=2)
+        draw.ellipse(
+            [tsx - tol_r, tsy - tol_r, tsx + tol_r, tsy + tol_r],
+            outline=(34, 197, 94, 255),
+            width=2,
+        )
         if override_callout_mode == "expected":
             draw.text((tsx + tol_r + 6, tsy - 6), "EXPECTED", fill=(34, 197, 94, 255))
 
@@ -699,8 +767,14 @@ def _draw_frame_pillow(
     if override_callout_mode != "expected":
         for entity, pose in frame.poses.items():
             rx, ry = _world_to_svg(pose.x, pose.y, bounds, 0, hdr_h, w, vp_h)
-            col = (239, 68, 68, 255) if (frame.callout and frame.callout.entity == entity) else (56, 189, 248, 255)
-            draw.rectangle([rx - 10, ry - 8, rx + 10, ry + 8], fill=col, outline=(248, 250, 252, 255))
+            col = (
+                (239, 68, 68, 255)
+                if (frame.callout and frame.callout.entity == entity)
+                else (56, 189, 248, 255)
+            )
+            draw.rectangle(
+                [rx - 10, ry - 8, rx + 10, ry + 8], fill=col, outline=(248, 250, 252, 255)
+            )
             draw.text((rx - 18, ry - 22), entity, fill=(203, 213, 225, 255))
 
     cap_text = frame.caption or frame.hud.step_title
@@ -725,7 +799,11 @@ def render_bundle_media(
     status_path = bundle_dir / "media_status.json"
     meta_path = bundle_dir / "raw_frames" / "frames_meta.json"
     if not meta_path.is_file():
-        status = {"status": "skipped", "reason": "raw_frames/frames_meta.json not found", "outputs": []}
+        status = {
+            "status": "skipped",
+            "reason": "raw_frames/frames_meta.json not found",
+            "outputs": [],
+        }
         status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
         return status
 
@@ -761,9 +839,15 @@ def render_bundle_media(
         cols = min(4, len(selected))
         rows = (len(selected) + 3) // 4
         tile_w, tile_h, gap = 480, 320, 12
-        sheet = Image.new("RGBA", (cols * tile_w + (cols + 1) * gap, rows * tile_h + (rows + 1) * gap), (11, 13, 18, 255))
+        sheet = Image.new(
+            "RGBA",
+            (cols * tile_w + (cols + 1) * gap, rows * tile_h + (rows + 1) * gap),
+            (11, 13, 18, 255),
+        )
         for idx, frame in enumerate(selected):
-            tile = _draw_frame_pillow(frame, size=(tile_w, tile_h), bounds=bounds, map_shapes=shapes)
+            tile = _draw_frame_pillow(
+                frame, size=(tile_w, tile_h), bounds=bounds, map_shapes=shapes
+            )
             sheet.paste(tile, (gap + (idx % 4) * (tile_w + gap), gap + (idx // 4) * (tile_h + gap)))
         png_path = bundle_dir / "evidence_sheet.png"
         sheet.save(png_path, format="PNG")
@@ -784,7 +868,11 @@ def render_bundle_media(
 
             last = frames[-1]
             if last.callout is not None and last.callout.target_pose is not None:
-                for mode, hold in (("actual", FAILURE_HOLD_S), ("expected", EXPECTED_HOLD_S), ("summary", SUMMARY_HOLD_S)):
+                for mode, hold in (
+                    ("actual", FAILURE_HOLD_S),
+                    ("expected", EXPECTED_HOLD_S),
+                    ("summary", SUMMARY_HOLD_S),
+                ):
                     img = _draw_frame_pillow(
                         last,
                         size=(960, 600),
@@ -874,8 +962,21 @@ def stitch_comparison_video(
             slate_mp4 = tmp_dir / "slate.mp4"
             sp = subprocess.run(
                 [
-                    ffmpeg_bin, "-y", "-loop", "1", "-i", str(slate_png), "-t", "1.5",
-                    "-vf", "fps=30", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(slate_mp4),
+                    ffmpeg_bin,
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-i",
+                    str(slate_png),
+                    "-t",
+                    "1.5",
+                    "-vf",
+                    "fps=30",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                    "libx264",
+                    str(slate_mp4),
                 ],
                 check=False,
                 capture_output=True,
@@ -888,8 +989,17 @@ def stitch_comparison_video(
         concat_file.write_text("\n".join(clips) + "\n", encoding="utf-8")
         proc = subprocess.run(
             [
-                ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
-                "-c", "copy", str(out_mp4.resolve()),
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_file),
+                "-c",
+                "copy",
+                str(out_mp4.resolve()),
             ],
             check=False,
             capture_output=True,

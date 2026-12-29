@@ -900,7 +900,9 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 self._request_tab_load("dev_refs", force=True)
             elif bid == "btn-artifact-render":
                 if not self._runs:
-                    self.query_one("#artifact-preview", Static).update("No recorded runs to render.")
+                    self.query_one("#artifact-preview", Static).update(
+                        "No recorded runs to render."
+                    )
                 else:
                     from romarionette.core.visual_evidence import render_bundle_media
 

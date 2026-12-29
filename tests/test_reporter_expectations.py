@@ -18,7 +18,13 @@ from romarionette.core.visual_evidence import EvidenceFrame, FailureCallout, Hud
 
 def test_write_artifact_bundle_persists_expectations_steps_and_evidence_svg(tmp_path: Path) -> None:
     expectations = {
-        "summary": {"total": 2, "passed": 1, "failed": 1, "invariants_total": 1, "invariants_failed": 0},
+        "summary": {
+            "total": 2,
+            "passed": 1,
+            "failed": 1,
+            "invariants_total": 1,
+            "invariants_failed": 0,
+        },
         "has_expectations": True,
         "expectations": [
             {
@@ -52,7 +58,9 @@ def test_write_artifact_bundle_persists_expectations_steps_and_evidence_svg(tmp_
         EvidenceFrame(
             frame_idx=0,
             sim_time_s=4.2,
-            hud=HudSnapshot(sim_time_s=4.2, step_idx=1, step_total=1, step_title="dock", expectations_failed=1),
+            hud=HudSnapshot(
+                sim_time_s=4.2, step_idx=1, step_total=1, step_title="dock", expectations_failed=1
+            ),
             poses={"rover": Pose(0.91, 0.02, 0.0, 0.0)},
             callout=FailureCallout(
                 label="pose(rover)",
@@ -134,7 +142,9 @@ def test_root_cause_card_includes_expected_vs_actual() -> None:
         step_title="hold dock",
         sim_time_s=4.5,
     )
-    summary = RunSummary(suite="warehouse", passed=False, git_commit="abc", failure_reason="pose miss")
+    summary = RunSummary(
+        suite="warehouse", passed=False, git_commit="abc", failure_reason="pose miss"
+    )
     card = format_root_cause_card(summary, failed_expectation=failed)
     assert "EXPECTED:" in card
     assert "ACTUAL:" in card
