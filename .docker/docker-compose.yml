@@ -91,7 +91,7 @@ services:
       [
         "bash",
         "-c",
-        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e '.[media,agent,profiler]'; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ART_DIR=examples/warehouse_fleet_sample/.marionette/artifacts/ros-chaos-e2e_$$(date -u +%Y%m%d_%H%M%S); mkdir -p $$ART_DIR; ros2 launch warehouse_sim warehouse_sim.launch.py chaos_relay:=true > $$ART_DIR/sim.log 2>&1 & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; romarionette test --path examples/warehouse_fleet_sample --suite tier2_chaos --attach --backend ros2 --progress on --render-media --output $$ART_DIR",
+        "set -e; source /opt/ros/$${ROS_DISTRO:-humble}/setup.bash; uv pip install --system -e '.[media,agent,profiler]'; (cd examples/warehouse_fleet_sample && colcon build --symlink-install); source examples/warehouse_fleet_sample/install/setup.bash; ART_DIR=examples/warehouse_fleet_sample/.marionette/artifacts/ros-chaos-e2e_$$(date -u +%Y%m%d_%H%M%S); mkdir -p $$ART_DIR; ros2 launch warehouse_sim warehouse_sim.launch.py chaos_relay:=true > $$ART_DIR/sim.log 2>&1 & SIM_PID=$$!; trap 'kill $$SIM_PID 2>/dev/null || true' EXIT; sleep 4; romarionette test --path examples/warehouse_fleet_sample --chaos ${CHAOS_PROFILE:-floor_slip} --attach --backend ros2 --progress on --render-media --output $$ART_DIR",
       ]
 
   ros-compare-chaos:
