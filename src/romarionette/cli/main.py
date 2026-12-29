@@ -32,6 +32,7 @@ from romarionette.core import (
 from romarionette.core.artifacts.evidence import render_bundle_media
 from romarionette.core.artifacts.recorder import load_mcap_events
 from romarionette.core.artifacts.reporter import harvest_anomalies
+from romarionette.core.sim.chaos import resolve_agent_chaos_config
 from romarionette.core.testing.compare import compare_artifact_bundles, run_ab_comparison
 from romarionette.core.testing.orchestrator import (
     TestRunConfig,
@@ -690,6 +691,14 @@ def agent(
         Path | None,
         typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
     ] = None,
+    chaos: Annotated[
+        str | None,
+        typer.Option("--chaos", help="Chaos profile name or JSON AgentLinkChaosConfig."),
+    ] = None,
+    chaos_seed: Annotated[
+        int | None,
+        typer.Option("--chaos-seed", help="Override deterministic seed for agent link chaos."),
+    ] = None,
 ) -> None:
     """Run the Marionette target/companion agent."""
     try:
@@ -697,6 +706,15 @@ def agent(
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+
+    try:
+        chaos_config = resolve_agent_chaos_config(
+            chaos,
+            seed=chaos_seed,
+            workspace_config=config,
+        )
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="--chaos") from exc
 
     typer.echo(format_agent_qr(f"http://localhost:{port}"))
     if dry_run:
@@ -706,6 +724,8 @@ def agent(
         agent_kwargs: dict[str, object] = {"profile": profile}
         if client_dist is not None:
             agent_kwargs["client_dist_dir"] = client_dist
+        if chaos_config is not None:
+            agent_kwargs["chaos_config"] = chaos_config
         asgi_app = create_agent_app(path, **agent_kwargs)
         typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
         serve_agent(asgi_app, host=host, port=port)
