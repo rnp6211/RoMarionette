@@ -404,7 +404,7 @@ def write_artifact_bundle(
 def format_root_cause_card(
     summary: RunSummary,
     *,
-    replay_path: str | None = None,
+    replay_path: str | Path | None = None,
     failed_expectation: Any | None = None,
 ) -> str:
     """Render a concise terminal Root-Cause Card for a verification run."""
@@ -427,8 +427,8 @@ def format_root_cause_card(
             unit = getattr(failed_expectation, "unit", "")
             lines.append(f"DELTA:       {failed_expectation.delta:.4f}{unit}")
     lines.append(f"Transitions: {transitions}")
-    if replay_path is not None and replay_path.strip():
-        lines.append(f"Replay:      romarionette replay {replay_path.strip()}")
+    if replay_path is not None and str(replay_path).strip():
+        lines.append(f"Replay:      romarionette replay {str(replay_path).strip()}")
     return "\n".join(lines)
 
 

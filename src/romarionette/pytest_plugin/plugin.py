@@ -604,7 +604,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         ring.flush_jsonl(clip_path)
         card = format_root_cause_card(
             summary,
-            replay_path=clip_path,
+            replay_path=str(clip_path),
             failed_expectation=first_failed_exp,
         )
         (artifact_dir / "root_cause_card.txt").write_text(card + "\n", encoding="utf-8")

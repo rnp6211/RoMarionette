@@ -103,6 +103,15 @@ audit:
   forbid_wall_timers: true
   require_gated_debug_pubs: true
 
+testing:
+  require_expectations: error
+  evidence_max_tiles: 16
+  invariants:
+    enabled: true
+    clock_advancing: true
+    no_fatal_ros_logs: true
+    bringup_grace_sim_s: 3.0
+
 refs:
   sources:
     - name: ros2_common_interfaces
