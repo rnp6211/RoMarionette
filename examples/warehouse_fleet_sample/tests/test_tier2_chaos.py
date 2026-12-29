@@ -38,6 +38,7 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
                 )
                 marionette_expect.chaos_applied(session, min_events=2)
             with marionette_sim.step("recover to dock zone"):
+                marionette_sim.wait_sim(0.5)
                 marionette_sim.wait_until(
                     lambda: (
                         (p := marionette_sim._backend.pose("rover_beta")) is not None
