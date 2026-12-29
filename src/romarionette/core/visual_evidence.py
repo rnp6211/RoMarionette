@@ -1098,8 +1098,17 @@ def _draw_perception_pillow(
         font=f_bold,
         anchor="lm",
     )
-    draw.rounded_rectangle([w - 78, 6, w - 10, hdr_h - 6], radius=4, fill=border)
-    draw.text((w - 44, hdr_h // 2), status_tag, fill=(255, 255, 255, 255), font=f_bold, anchor="mm")
+    st_bbox = draw.textbbox((0, 0), status_tag, font=f_bold)
+    badge_w = max(68, (st_bbox[2] - st_bbox[0]) + 24)
+    badge_x0 = w - 10 - badge_w
+    draw.rounded_rectangle([badge_x0, 6, w - 10, hdr_h - 6], radius=4, fill=border)
+    draw.text(
+        (badge_x0 + badge_w // 2, hdr_h // 2),
+        status_tag,
+        fill=(255, 255, 255, 255),
+        font=f_bold,
+        anchor="mm",
+    )
 
     # Sensor grid
     for i in range(1, 4):
@@ -1250,7 +1259,7 @@ def _draw_frame_pillow(
         else ((22, 163, 74, 255) if kind == "pass" else (30, 41, 59, 255))
     )
 
-    # Header bar + compact step progress pills
+    # Header bar + compact step progress pills (measured dynamically)
     draw.rectangle([0, 0, w, hdr_h], fill=(21, 24, 32, 255))
     step_total = max(1, frame.hud.step_total)
     draw.text(
@@ -1260,26 +1269,26 @@ def _draw_frame_pillow(
         font=f_bold,
         anchor="lm",
     )
+    st_bbox = draw.textbbox((0, 0), status_tag, font=f_bold)
+    badge_w = max(72, (st_bbox[2] - st_bbox[0]) + 24)
+    badge_x0 = w - 10 - badge_w
     if 2 <= step_total <= 6:
-        pill_w = 22
+        pill_w = 24
         pill_gap = 4
         strip_w = step_total * pill_w + (step_total - 1) * pill_gap
-        sx_p = w - 86 - strip_w
+        sx_p = badge_x0 - 10 - strip_w
         for s_num in range(1, step_total + 1):
             px0 = sx_p + (s_num - 1) * (pill_w + pill_gap)
             if s_num < frame.hud.step_idx:
                 p_col = (22, 163, 74, 255)
-                p_txt = f"{s_num}"
             elif s_num == frame.hud.step_idx:
                 p_col = (2, 132, 199, 255)
-                p_txt = f"{s_num}"
             else:
                 p_col = (51, 65, 85, 255)
-                p_txt = f"{s_num}"
             draw.rounded_rectangle([px0, 9, px0 + pill_w, hdr_h - 9], radius=4, fill=p_col)
             draw.text(
                 (px0 + pill_w // 2, hdr_h // 2),
-                p_txt,
+                f"{s_num}",
                 fill=(255, 255, 255, 255),
                 font=f_sm,
                 anchor="mm",
@@ -1289,8 +1298,14 @@ def _draw_frame_pillow(
         if has_fail
         else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
     )
-    draw.rounded_rectangle([w - 76, 6, w - 10, hdr_h - 6], radius=4, fill=badge_bg)
-    draw.text((w - 43, hdr_h // 2), status_tag, fill=(255, 255, 255, 255), font=f_bold, anchor="mm")
+    draw.rounded_rectangle([badge_x0, 6, w - 10, hdr_h - 6], radius=4, fill=badge_bg)
+    draw.text(
+        (badge_x0 + badge_w // 2, hdr_h // 2),
+        status_tag,
+        fill=(255, 255, 255, 255),
+        font=f_bold,
+        anchor="mm",
+    )
 
     # 1m coordinate grid
     for gx in range(math.floor(bounds[0]), math.ceil(bounds[1]) + 1):
@@ -1397,11 +1412,15 @@ def _draw_frame_pillow(
         (22 + bar_px, hdr_h + vp_h - 14), "1.0m", fill=(148, 163, 184, 255), font=f_sm, anchor="lm"
     )
 
-    # Top-right HUD pill
+    # Top-right HUD pill (measured dynamically)
     rtf_str = f"{frame.hud.rtf:.2f}" if frame.hud.rtf is not None else "-"
     hud_txt = f"RTF {rtf_str} | P:{frame.hud.expectations_passed} F:{frame.hud.expectations_failed}"
-    draw.rounded_rectangle([w - 210, hdr_h + 8, w - 10, hdr_h + 30], radius=4, fill=(0, 0, 0, 200))
-    draw.text((w - 18, hdr_h + 19), hud_txt, fill=(226, 232, 240, 255), font=f_sm, anchor="rm")
+    hud_bbox = draw.textbbox((0, 0), hud_txt, font=f_sm)
+    hud_w = max(140, (hud_bbox[2] - hud_bbox[0]) + 20)
+    draw.rounded_rectangle(
+        [w - 10 - hud_w, hdr_h + 8, w - 10, hdr_h + 32], radius=4, fill=(0, 0, 0, 200)
+    )
+    draw.text((w - 20, hdr_h + 20), hud_txt, fill=(226, 232, 240, 255), font=f_sm, anchor="rm")
 
     # PASS or FAIL card
     if frame.callout is not None:
@@ -1491,12 +1510,23 @@ def _draw_step_ribbon_overlay(
     sweep_a = max(0, min(255, int(230 * alpha)))
     od.rectangle([0, hdr_h - 3, w, hdr_h], fill=(56, 189, 248, sweep_a))
 
-    prev_txt = f"  [PREV: {prev_status}]" if prev_status else ""
-    label = f"STEP {step_idx}/{max(1, step_total)}  {step_title[:42]}{prev_txt}"
+    main_text = f"STEP {step_idx}/{max(1, step_total)}  {step_title[:42]}"
+    main_bbox = od.textbbox((0, 0), main_text, font=f_bold)
+    main_w = main_bbox[2] - main_bbox[0]
+
+    pill_text = f"PREV: {prev_status}" if prev_status else ""
+    pill_w = 0
+    if pill_text:
+        p_bbox = od.textbbox((0, 0), pill_text, font=f_sm)
+        pill_w = (p_bbox[2] - p_bbox[0]) + 18
+
     rx0 = 14
     ry0 = hdr_h + y_offset
-    rw = min(w - 240, max(300, len(label) * 9 + 34))
-    rh = 36
+    pad_left = 18
+    gap_pill = 14 if pill_w else 0
+    pad_right = 14
+    rw = min(w - 240, pad_left + main_w + gap_pill + pill_w + pad_right)
+    rh = 38
     bg_a = max(0, min(230, int(218 * alpha)))
     bd_a = max(0, min(255, int(255 * alpha)))
     tx_a = max(0, min(255, int(255 * alpha)))
@@ -1508,14 +1538,24 @@ def _draw_step_ribbon_overlay(
         width=2,
     )
     od.rectangle([rx0 + 2, ry0 + 6, rx0 + 6, ry0 + rh - 6], fill=(56, 189, 248, bd_a))
-    od.text((rx0 + 16, ry0 + rh // 2), label, fill=(248, 250, 252, tx_a), font=f_bold, anchor="lm")
-    if prev_status == "PASS":
+    od.text(
+        (rx0 + pad_left, ry0 + rh // 2),
+        main_text,
+        fill=(248, 250, 252, tx_a),
+        font=f_bold,
+        anchor="lm",
+    )
+    if pill_text:
+        p_col = (22, 163, 74, tx_a) if prev_status == "PASS" else (239, 68, 68, tx_a)
+        px1 = rx0 + rw - pad_right
+        px0 = px1 - pill_w
+        od.rounded_rectangle([px0, ry0 + 8, px1, ry0 + rh - 8], radius=4, fill=p_col)
         od.text(
-            (rx0 + rw - 12, ry0 + rh // 2), "OK", fill=(74, 222, 128, tx_a), font=f_sm, anchor="rm"
-        )
-    elif prev_status == "FAIL":
-        od.text(
-            (rx0 + rw - 12, ry0 + rh // 2), "!", fill=(248, 113, 113, tx_a), font=f_sm, anchor="rm"
+            (px0 + pill_w // 2, ry0 + rh // 2),
+            pill_text,
+            fill=(255, 255, 255, tx_a),
+            font=f_sm,
+            anchor="mm",
         )
     return Image.alpha_composite(base_img.convert("RGBA"), overlay)
 
