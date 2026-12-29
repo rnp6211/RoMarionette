@@ -37,6 +37,14 @@ from romarionette.core.sim.chaos.physics import (
     OdomSlipMutator,
     OdomState,
 )
+from romarionette.core.sim.chaos.process import (
+    ComputeStressConfig,
+    ComputeStressController,
+    ProcessChaosController,
+    ProcessFaultSpec,
+    TimestampChaosConfig,
+    TimestampChaosMutator,
+)
 
 __all__ = [
     "ActuationChaosConfig",
@@ -47,6 +55,8 @@ __all__ = [
     "ChaosRelayQueue",
     "ChaosStats",
     "CmdVelChaosMutator",
+    "ComputeStressConfig",
+    "ComputeStressController",
     "DetectionChaosConfig",
     "DetectionChaosMutator",
     "ImageChaosConfig",
@@ -60,7 +70,11 @@ __all__ = [
     "OdomSlipConfig",
     "OdomSlipMutator",
     "OdomState",
+    "ProcessChaosController",
+    "ProcessFaultSpec",
     "SimWindow",
+    "TimestampChaosConfig",
+    "TimestampChaosMutator",
     "child_rng",
     "resolve_agent_chaos_config",
     "should_drop_ws_frame",
