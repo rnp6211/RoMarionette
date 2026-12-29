@@ -163,6 +163,30 @@ def _draw_perception_pillow(
         draw.line([(gx, hdr_h), (gx, hdr_h + vp_h)], fill=(23, 32, 51, 255), width=1)
         draw.line([(0, gy), (cam_w, gy)], fill=(23, 32, 51, 255), width=1)
 
+    # Chaos occlusion masks (cutouts/bars) drawn directly on Pillow camera viewport
+    for mask in pb.get("chaos_masks", []):
+        mx1, my1 = float(mask.get("x1", 0.0)) * sx, hdr_h + float(mask.get("y1", 0.0)) * sy
+        mx2, my2 = float(mask.get("x2", 0.0)) * sx, hdr_h + float(mask.get("y2", 0.0)) * sy
+        draw.rectangle(
+            [mx1, my1, mx2, my2], fill=(69, 26, 3, 185), outline=(245, 158, 11, 255), width=2
+        )
+        step_px = 10
+        x_cur = mx1
+        while x_cur < mx2:
+            draw.line(
+                [(x_cur, my1), (min(mx2, x_cur + (my2 - my1)), min(my2, my1 + (mx2 - x_cur)))],
+                fill=(245, 158, 11, 140),
+                width=1,
+            )
+            x_cur += step_px
+        draw.text(
+            ((mx1 + mx2) * 0.5, (my1 + my2) * 0.5),
+            str(mask.get("kind", "OCCLUSION")).upper(),
+            fill=(253, 230, 138, 255),
+            font=f_sm,
+            anchor="mm",
+        )
+
     # Raw pre-merge fragments (amber)
     for raw in pb.get("raw_boxes", []):
         bx1, by1 = float(raw.get("x1", 0.0)) * sx, hdr_h + float(raw.get("y1", 0.0)) * sy
@@ -258,6 +282,25 @@ def _draw_perception_pillow(
         py += 18
         draw.text((px + 12, py), f"ID Switches: {ids}", fill=(148, 163, 184, 255), font=f_sm)
         py += 22
+    if pb.get("chaos_summary"):
+        draw.text(
+            (px + 12, py),
+            str(pb["chaos_summary"])[:28],
+            fill=(251, 191, 36, 255),
+            font=f_sm,
+        )
+    if frame.hud.active_chaos:
+        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"[:40]
+        c_bbox = draw.textbbox((0, 0), chaos_raw, font=f_sm)
+        cw = min(cam_w - 16, max(110, (c_bbox[2] - c_bbox[0]) + 18))
+        draw.rounded_rectangle(
+            [10, hdr_h + 8, 10 + cw, hdr_h + 30],
+            radius=4,
+            fill=(69, 26, 3, 235),
+            outline=(245, 158, 11, 255),
+            width=1,
+        )
+        draw.text((18, hdr_h + 19), chaos_raw, fill=(251, 191, 36, 255), font=f_sm, anchor="lm")
 
     # Bottom caption bar + border
     draw.rectangle([0, hdr_h + vp_h, w, h], fill=(2, 6, 23, 255))
@@ -343,7 +386,11 @@ def _draw_frame_pillow(
     badge_bg = (
         (239, 68, 68, 255)
         if has_fail
-        else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
+        else (
+            (217, 119, 6, 255)
+            if kind == "chaos"
+            else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
+        )
     )
     draw.rounded_rectangle([badge_x0, 6, w - 10, hdr_h - 6], radius=4, fill=badge_bg)
     draw.text(
@@ -385,6 +432,122 @@ def _draw_frame_pillow(
                 fill=(71, 85, 105, 255),
                 outline=(148, 163, 184, 255),
                 width=2,
+            )
+
+    # Dynamic chaos-injected shapes (hatched hazard boxes + role pills)
+    for shape in frame.dynamic_shapes:
+        sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, 0, hdr_h, w, vp_h)
+        is_occ = "occluder" in shape.name.lower()
+        stroke_col = (192, 132, 252, 255) if is_occ else (245, 158, 11, 255)
+        fill_col = (88, 28, 135, 135) if is_occ else (120, 53, 15, 150)
+        stripe_col = (192, 132, 252, 165) if is_occ else (245, 158, 11, 175)
+        role_lbl = f"{'OCCLUDER' if is_occ else 'OBSTACLE'}: {shape.name}"
+        if shape.kind == "box":
+            bw = max(18.0, _scale_len(shape.width, bounds, w, vp_h))
+            bh = max(18.0, _scale_len(shape.depth, bounds, w, vp_h))
+            x0, y0, x1, y1 = sx_s - bw * 0.5, sy_s - bh * 0.5, sx_s + bw * 0.5, sy_s + bh * 0.5
+            draw.rectangle([x0, y0, x1, y1], fill=fill_col, outline=stroke_col, width=3)
+            # Diagonal hazard hatching inside box
+            for off in range(-int(bh), int(bw) + int(bh), 10):
+                lx0 = max(x0, x0 + off)
+                ly0 = y0 if off >= 0 else y0 - off
+                lx1 = min(x1, x0 + off + bh)
+                ly1 = y1 if x0 + off + bh <= x1 else y0 + (x1 - (x0 + off))
+                if lx0 < lx1 and ly0 < ly1:
+                    draw.line([(lx0, ly0), (lx1, ly1)], fill=stripe_col, width=2)
+            lbl_y = y0 - 12
+        else:
+            rad = max(12.0, _scale_len(shape.radius, bounds, w, vp_h))
+            draw.ellipse(
+                [sx_s - rad, sy_s - rad, sx_s + rad, sy_s + rad],
+                fill=fill_col,
+                outline=stroke_col,
+                width=3,
+            )
+            lbl_y = sy_s - rad - 12
+        lb = draw.textbbox((0, 0), role_lbl, font=f_sm)
+        pw = max(70, (lb[2] - lb[0]) + 14)
+        draw.rounded_rectangle(
+            [sx_s - pw * 0.5, lbl_y - 9, sx_s + pw * 0.5, lbl_y + 9],
+            radius=3,
+            fill=(28, 25, 23, 235),
+            outline=stroke_col,
+            width=1,
+        )
+        draw.text((sx_s, lbl_y), role_lbl, fill=(253, 230, 138, 255), font=f_sm, anchor="mm")
+
+    # Tactical chaos overlays (sightline, LiDAR blind sector, skid & wrench vectors)
+    banners: list[dict[str, Any]] = []
+    for ov in frame.chaos_overlays:
+        ov_kind = str(ov.get("kind", ""))
+        if ov_kind == "banner":
+            banners.append(ov)
+        elif ov_kind == "sightline":
+            x1s, y1s = _world_to_screen(
+                float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            x2s, y2s = _world_to_screen(
+                float(ov.get("x2", 0.0)), float(ov.get("y2", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            draw.line([(x1s, y1s), (x2s, y2s)], fill=(192, 132, 252, 230), width=2)
+            mx, my = (x1s + x2s) * 0.5, (y1s + y2s) * 0.5
+            draw.text((mx, my), "X", fill=(244, 63, 94, 255), font=f_bold, anchor="mm")
+        elif ov_kind == "lidar_blind":
+            cx_l, cy_l = _world_to_screen(
+                float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            yaw_l = float(ov.get("yaw", 0.0))
+            a0 = -math.degrees(yaw_l + float(ov.get("end_rad", 0.5)))
+            a1 = -math.degrees(yaw_l + float(ov.get("start_rad", -0.5)))
+            r_px = max(30.0, _scale_len(float(ov.get("radius_m", 0.9)), bounds, w, vp_h))
+            wedge = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            wd = ImageDraw.Draw(wedge)
+            wd.pieslice(
+                [cx_l - r_px, cy_l - r_px, cx_l + r_px, cy_l + r_px],
+                start=a0,
+                end=a1,
+                fill=(239, 68, 68, 62),
+                outline=(239, 68, 68, 220),
+                width=2,
+            )
+            img = Image.alpha_composite(img, wedge)
+            draw = ImageDraw.Draw(img)
+        elif ov_kind == "skid":
+            fr = ov.get("from") or {}
+            to = ov.get("to") or {}
+            fx_s, fy_s = _world_to_screen(
+                float(fr.get("x", 0.0)), float(fr.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            tx_s, ty_s = _world_to_screen(
+                float(to.get("x", 0.0)), float(to.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            draw.ellipse(
+                [fx_s - 8, fy_s - 8, fx_s + 8, fy_s + 8], outline=(244, 63, 94, 255), width=2
+            )
+            draw.line([(fx_s, fy_s), (tx_s, ty_s)], fill=(244, 63, 94, 255), width=4)
+            draw.text(
+                ((fx_s + tx_s) * 0.5, min(fy_s, ty_s) - 16),
+                str(ov.get("label") or "SKID"),
+                fill=(253, 164, 175, 255),
+                font=f_sm,
+                anchor="mm",
+            )
+        elif ov_kind == "wrench":
+            wx_s, wy_s = _world_to_screen(
+                float(ov.get("x", 0.0)), float(ov.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            fx_n, fy_n = float(ov.get("fx", 0.0)), float(ov.get("fy", 0.0))
+            mag = max(1e-6, math.hypot(fx_n, fy_n))
+            vec_px = max(28.0, min(64.0, mag * 8.0))
+            ex_s = wx_s + (fx_n / mag) * vec_px
+            ey_s = wy_s - (fy_n / mag) * vec_px
+            draw.line([(wx_s, wy_s), (ex_s, ey_s)], fill=(251, 146, 60, 255), width=4)
+            draw.text(
+                (ex_s, ey_s - 12),
+                str(ov.get("label") or "WRENCH"),
+                fill=(253, 186, 116, 255),
+                font=f_sm,
+                anchor="mm",
             )
 
     # Trajectory trails
@@ -435,6 +598,26 @@ def _draw_frame_pillow(
     # Oriented robot footprints + heading nose + staggered labels
     footprint_map = {s.name: s for s in map_shapes if not s.is_static and not s.is_floor}
     if override_callout_mode != "expected":
+        # Dual Pose Layer: Chaos'd / Estimated Odom ghost robot + connector + error readout
+        for entity, est_pose in sorted(frame.estimated_poses.items()):
+            erx, ery = _world_to_screen(est_pose.x, est_pose.y, bounds, 0, hdr_h, w, vp_h)
+            fp = footprint_map.get(entity)
+            rw = max(24.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, w, vp_h))
+            rh = max(18.0, _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, w, vp_h))
+            poly = _robot_polygon_points(erx, ery, rw, rh, est_pose.yaw)
+            draw.polygon(poly, outline=(232, 121, 249, 255), width=2)
+            act = frame.poses.get(entity)
+            if act is not None:
+                arx, ary = _world_to_screen(act.x, act.y, bounds, 0, hdr_h, w, vp_h)
+                err_m = math.hypot(est_pose.x - act.x, est_pose.y - act.y)
+                draw.line([(arx, ary), (erx, ery)], fill=(232, 121, 249, 220), width=2)
+                draw.text(
+                    (erx, ery + rh * 0.7 + 26),
+                    f"odom err: {err_m:.2f}m",
+                    fill=(240, 171, 252, 255),
+                    font=f_sm,
+                    anchor="mm",
+                )
         for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
             rx, ry = _world_to_screen(pose.x, pose.y, bounds, 0, hdr_h, w, vp_h)
             fp = footprint_map.get(entity)
@@ -473,6 +656,47 @@ def _draw_frame_pillow(
         [w - 10 - hud_w, hdr_h + 8, w - 10, hdr_h + 32], radius=4, fill=(0, 0, 0, 200)
     )
     draw.text((w - 20, hdr_h + 20), hud_txt, fill=(226, 232, 240, 255), font=f_sm, anchor="rm")
+    if frame.hud.active_chaos:
+        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"[:54]
+        cb = draw.textbbox((0, 0), chaos_raw, font=f_sm)
+        cw = min(w - 20, max(120, (cb[2] - cb[0]) + 18))
+        draw.rounded_rectangle(
+            [w - 10 - cw, hdr_h + 36, w - 10, hdr_h + 58],
+            radius=4,
+            fill=(69, 26, 3, 235),
+            outline=(245, 158, 11, 255),
+            width=1,
+        )
+        draw.text((w - 18, hdr_h + 47), chaos_raw, fill=(251, 191, 36, 255), font=f_sm, anchor="rm")
+    if banners:
+        by_b = hdr_h + 8
+        for b in banners[:2]:
+            sev = str(b.get("severity", "warn"))
+            b_bg = (69, 10, 10, 238) if sev == "alert" else (69, 26, 3, 238)
+            b_bd = (239, 68, 68, 255) if sev == "alert" else (245, 158, 11, 255)
+            b_tx = (252, 165, 165, 255) if sev == "alert" else (253, 230, 138, 255)
+            b_lbl = str(b.get("label", "CHAOS"))[:38]
+            bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
+            bw_b = min(w - 220, max(100, (bb[2] - bb[0]) + 18))
+            draw.rounded_rectangle(
+                [10, by_b, 10 + bw_b, by_b + 22], radius=4, fill=b_bg, outline=b_bd, width=1
+            )
+            draw.text((18, by_b + 11), b_lbl, fill=b_tx, font=f_sm, anchor="lm")
+            by_b += 26
+    if frame.hud.active_chaos or frame.estimated_poses:
+        leg_txt = "Actual (solid) | Chaos Odom (dashed)" if frame.estimated_poses else "Actual Pose"
+        lb = draw.textbbox((0, 0), leg_txt, font=f_sm)
+        lw = (lb[2] - lb[0]) + 18
+        draw.rounded_rectangle(
+            [w - 10 - lw, hdr_h + vp_h - 26, w - 10, hdr_h + vp_h - 6],
+            radius=3,
+            fill=(2, 6, 23, 220),
+            outline=(51, 65, 85, 255),
+            width=1,
+        )
+        draw.text(
+            (w - 18, hdr_h + vp_h - 16), leg_txt, fill=(203, 213, 225, 255), font=f_sm, anchor="rm"
+        )
 
     # PASS or FAIL card
     if frame.callout is not None:
