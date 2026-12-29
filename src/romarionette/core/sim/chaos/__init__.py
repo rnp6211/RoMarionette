@@ -17,6 +17,12 @@ from romarionette.core.sim.chaos.engine import (
     SimWindow,
     child_rng,
 )
+from romarionette.core.sim.chaos.environment import (
+    EnvironmentChaosController,
+    ObstacleChaosSpec,
+    SkidChaosSpec,
+    WrenchChaosSpec,
+)
 from romarionette.core.sim.chaos.network import (
     ChaosRelayQueue,
     NetworkFaultConfig,
@@ -59,6 +65,7 @@ __all__ = [
     "ComputeStressController",
     "DetectionChaosConfig",
     "DetectionChaosMutator",
+    "EnvironmentChaosController",
     "ImageChaosConfig",
     "ImageChaosMutator",
     "ImuChaosConfig",
@@ -67,14 +74,17 @@ __all__ = [
     "LaserScanChaosMutator",
     "NetworkFaultConfig",
     "NetworkFaultEngine",
+    "ObstacleChaosSpec",
     "OdomSlipConfig",
     "OdomSlipMutator",
     "OdomState",
     "ProcessChaosController",
     "ProcessFaultSpec",
     "SimWindow",
+    "SkidChaosSpec",
     "TimestampChaosConfig",
     "TimestampChaosMutator",
+    "WrenchChaosSpec",
     "child_rng",
     "resolve_agent_chaos_config",
     "should_drop_ws_frame",

@@ -1,11 +1,15 @@
 """Gazebo transport bridge command builder and simulation control client."""
 
+import html
+import logging
 import math
 import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _SERVICE_TIMEOUT_MS = 5000
 _FALSE_REPLY_RE = re.compile(r"\bdata\s*:\s*false\b", re.IGNORECASE)
@@ -173,35 +177,119 @@ class SimBridgeClient:
             f"position: {{x: {pose.x}, y: {pose.y}, z: {pose.z}}}, "
             f"orientation: {{x: {qx}, y: {qy}, z: {qz}, w: {qw}}}"
         )
-        return self._call_service("set_pose", "Pose", "Boolean", payload)
+        ok = self._call_service("set_pose", "Pose", "Boolean", payload)
+        if not ok:
+            logger.warning(
+                "Failed to set pose for %r via /world/%s/set_pose; "
+                "ensure the world SDF loads ignition-gazebo-user-commands-system "
+                "or gz-sim-user-commands-system.",
+                entity,
+                self.world_name,
+            )
+        return ok
 
     def spawn_box_obstacle(
         self,
         name: str,
         pose: Pose,
-        size: tuple[float, float, float] = (0.5, 0.5, 1.0),
+        size_xyz: tuple[float, float, float] = (0.5, 0.5, 1.0),
         *,
         static: bool = True,
+        color_rgba: tuple[float, float, float, float] = (0.85, 0.25, 0.15, 1.0),
     ) -> bool:
         """Spawn a box obstacle SDF model via ``/world/<world_name>/create``."""
         entity = _require_non_empty(name, "name")
-        sx, sy, sz = size
+        sx, sy, sz = size_xyz
+        r, g, b, a = color_rgba
         static_str = "true" if static else "false"
+        xml_name = html.escape(entity, quote=True)
         sdf = (
-            f'<sdf version="1.8"><model name="{entity}">'
+            f'<sdf version="1.8"><model name="{xml_name}">'
             f"<static>{static_str}</static>"
             f"<pose>{pose.x} {pose.y} {pose.z} 0 0 {pose.yaw}</pose>"
-            '<link name="link"><collision name="col"><geometry>'
+            '<link name="link">'
+            '<collision name="col"><geometry>'
             f"<box><size>{sx} {sy} {sz}</size></box>"
-            "</geometry></collision></link></model></sdf>"
+            "</geometry></collision>"
+            '<visual name="vis"><geometry>'
+            f"<box><size>{sx} {sy} {sz}</size></box>"
+            "</geometry><material>"
+            f"<ambient>{r} {g} {b} {a}</ambient>"
+            f"<diffuse>{r} {g} {b} {a}</diffuse>"
+            "</material></visual>"
+            "</link></model></sdf>"
         )
         escaped_sdf = _escape_proto_string(sdf)
         payload = f'sdf: "{escaped_sdf}"'
-        return self._call_service("create", "EntityFactory", "Boolean", payload)
+        ok = self._call_service("create", "EntityFactory", "Boolean", payload)
+        if not ok:
+            logger.warning(
+                "Failed to spawn box obstacle %r via /world/%s/create; "
+                "ensure the world SDF loads ignition-gazebo-user-commands-system "
+                "or gz-sim-user-commands-system.",
+                entity,
+                self.world_name,
+            )
+        return ok
 
     def remove_entity(self, name: str) -> bool:
         """Remove a model entity from the world via ``/world/<world_name>/remove``."""
         entity = _require_non_empty(name, "name")
         escaped_name = _escape_proto_string(entity)
         payload = f'name: "{escaped_name}", type: MODEL'
-        return self._call_service("remove", "Entity", "Boolean", payload)
+        ok = self._call_service("remove", "Entity", "Boolean", payload)
+        if not ok:
+            logger.warning(
+                "Failed to remove entity %r via /world/%s/remove; "
+                "ensure the world SDF loads ignition-gazebo-user-commands-system "
+                "or gz-sim-user-commands-system.",
+                entity,
+                self.world_name,
+            )
+        return ok
+
+    def apply_wrench(
+        self,
+        entity: str,
+        *,
+        force_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        torque_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> bool:
+        """Apply a discrete one-shot wrench impulse via ``/world/<world_name>/wrench``."""
+        target = _require_non_empty(entity, "entity")
+        escaped_name = _escape_proto_string(target)
+        fx, fy, fz = force_xyz
+        tx, ty, tz = torque_xyz
+        payload = (
+            f'entity: {{name: "{escaped_name}", type: MODEL}}, '
+            f"wrench: {{force: {{x: {fx}, y: {fy}, z: {fz}}}, "
+            f"torque: {{x: {tx}, y: {ty}, z: {tz}}}}}"
+        )
+        ok = self._call_service("wrench", "EntityWrench", "Boolean", payload)
+        if not ok:
+            logger.warning(
+                "Failed to apply wrench to %r via /world/%s/wrench; "
+                "ensure the world SDF loads ignition-gazebo-apply-link-wrench-system "
+                "or gz-sim-apply-link-wrench-system.",
+                target,
+                self.world_name,
+            )
+        return ok
+
+    def skid_entity(
+        self,
+        entity: str,
+        current_pose: Pose,
+        *,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        dyaw: float = 0.0,
+    ) -> bool:
+        """Displace an entity by ``(dx, dy, dyaw)`` via ``set_entity_pose``."""
+        new_pose = Pose(
+            current_pose.x + dx,
+            current_pose.y + dy,
+            current_pose.z,
+            current_pose.yaw + dyaw,
+        )
+        return self.set_entity_pose(entity, new_pose)
