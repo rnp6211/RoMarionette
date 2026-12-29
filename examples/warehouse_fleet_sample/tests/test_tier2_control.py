@@ -24,6 +24,7 @@ def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
             )
             marionette_sim.expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.03)
         with marionette_sim.step("verify odom rate and latency"):
+            marionette_sim.wait_sim(0.1)
             marionette_sim.wait_until(
                 lambda: marionette_sim._backend.topic_hz.get(odom_topic, 0.0) >= 10.0,
                 sim_timeout_s=5.0,

@@ -174,6 +174,8 @@ class RefsConfig(_StrictModel):
 class TestingInvariantsConfig(_StrictModel):
     """Post-step invariant checks run automatically after each scenario step."""
 
+    __test__ = False
+
     enabled: bool = True
     clock_advancing: bool = True
     no_fatal_ros_logs: bool = True
@@ -184,6 +186,8 @@ class TestingInvariantsConfig(_StrictModel):
 
 class TestingConfig(_StrictModel):
     """Expectation-driven testing, invariant, and evidence sheet configuration."""
+
+    __test__ = False
 
     require_expectations: Literal["off", "warn", "error"] = "warn"
     evidence_max_tiles: int = Field(default=16, ge=1)
