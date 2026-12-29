@@ -430,18 +430,28 @@ def build_comparison_report(
     )
 
 
-def _load_bundle_run_dict(bundle_dir: Path) -> dict[str, Any]:
-    summary_path = bundle_dir / "summary.json"
+def _resolve_suite_bundle_dir(bundle_dir: Path, suite: str | None) -> Path:
+    """Return ``bundle_dir / suite`` when present so orchestrator wrappers resolve real artifacts."""
+    if suite:
+        candidate = bundle_dir / suite
+        if candidate.is_dir():
+            return candidate
+    return bundle_dir
+
+
+def _load_bundle_run_dict(bundle_dir: Path, *, suite: str | None = None) -> dict[str, Any]:
+    target_dir = _resolve_suite_bundle_dir(bundle_dir, suite)
+    summary_path = target_dir / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
-    exp_path = bundle_dir / "expectations.json"
+    exp_path = target_dir / "expectations.json"
     exp = json.loads(exp_path.read_text(encoding="utf-8")) if exp_path.is_file() else {}
-    steps_path = bundle_dir / "steps.json"
+    steps_path = target_dir / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8")) if steps_path.is_file() else []
-    prof_path = bundle_dir / "profiles" / "summary.json"
+    prof_path = target_dir / "profiles" / "summary.json"
     prof = json.loads(prof_path.read_text(encoding="utf-8")) if prof_path.is_file() else {}
     exp_summary = exp.get("summary") or {}
     return {
-        "suite": summary.get("suite", bundle_dir.name),
+        "suite": summary.get("suite", target_dir.name),
         "passed": bool(summary.get("passed", False)),
         "sim_time_s": float(summary.get("sim_time_s", 0.0)),
         "rtf_mean": prof.get("rtf_mean"),
@@ -523,6 +533,8 @@ def run_ab_comparison(
     rounds: int = 3,
     suite: str | None = None,
     tier: int | str | None = None,
+    attach: bool = False,
+    backend: str | None = None,
     output_dir: Path | None = None,
     allow_dual_diff: bool = False,
     render_video: bool = False,
@@ -581,6 +593,8 @@ def run_ab_comparison(
                     TestRunConfig(
                         suite=suite,
                         tier=tier,
+                        attach=attach,
+                        backend=backend,
                         output_dir=b_dir,
                         git_commit=base_ref or "local",
                         render_media=render_video and r == rounds,
@@ -589,7 +603,7 @@ def run_ab_comparison(
                     ),
                     runner=runner,
                 )
-                base_runs.append(_load_bundle_run_dict(b_dir))
+                base_runs.append(_load_bundle_run_dict(b_dir, suite=suite))
                 last_base_dir = b_dir
 
                 run_test_session(
@@ -598,6 +612,8 @@ def run_ab_comparison(
                     TestRunConfig(
                         suite=suite,
                         tier=tier,
+                        attach=attach,
+                        backend=backend,
                         output_dir=c_dir,
                         git_commit=cand_ref or "local",
                         render_media=render_video and r == rounds,
@@ -606,7 +622,7 @@ def run_ab_comparison(
                     ),
                     runner=runner,
                 )
-                cand_runs.append(_load_bundle_run_dict(c_dir))
+                cand_runs.append(_load_bundle_run_dict(c_dir, suite=suite))
                 last_cand_dir = c_dir
         finally:
             for wt in created_wts:
@@ -622,9 +638,11 @@ def run_ab_comparison(
 
     video_status: dict[str, Any] | None = None
     if render_video and last_base_dir and last_cand_dir:
+        base_vid_dir = _resolve_suite_bundle_dir(last_base_dir, suite)
+        cand_vid_dir = _resolve_suite_bundle_dir(last_cand_dir, suite)
         video_status = stitch_comparison_video(
-            last_cand_dir / "evidence.mp4",
-            last_base_dir / "evidence.mp4",
+            cand_vid_dir / "evidence.mp4",
+            base_vid_dir / "evidence.mp4",
             slate_title=f"BASELINE ({base_label if chaos_active else (base_ref or 'local')})",
             out_mp4=out_root / "comparison.mp4",
             no_slate=no_slate,

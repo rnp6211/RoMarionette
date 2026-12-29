@@ -115,7 +115,7 @@ def _lookup_workspace_chaos_spec(workspace_config: Any, chaos: str) -> Any:
     nested_profiles = getattr(chaos_section, "profiles", None)
     if isinstance(nested_profiles, dict) and chaos in nested_profiles:
         return nested_profiles[chaos]
-    if chaos_section is not None and hasattr(chaos_section, chaos):
+    if nested_profiles is None and chaos_section is not None and hasattr(chaos_section, chaos):
         return getattr(chaos_section, chaos)
     raise ValueError(f"Unknown chaos profile: {chaos!r}")
 

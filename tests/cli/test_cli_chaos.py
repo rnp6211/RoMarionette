@@ -255,3 +255,156 @@ def test_compare_rejects_multi_axis_chaos_plus_profile(tmp_path: Path) -> None:
             chaos_a="none",
             chaos_b="brownout",
         )
+
+
+def test_compare_forwards_attach_and_backend_to_test_session(tmp_path: Path) -> None:
+    _write_chaos_manifest(tmp_path, include_profiles=True)
+    captured_cfgs: list[TestRunConfig] = []
+
+    def fake_session(
+        _ws: Path, _cfg: object, run_cfg: TestRunConfig, **_kwargs: object
+    ) -> TestRunOutcome:
+        captured_cfgs.append(run_cfg)
+        return TestRunOutcome(
+            exit_code=0,
+            domain_id=50,
+            cases=[],
+            regressions=[],
+            budget_breaches=[],
+            artifact_dir=run_cfg.output_dir,
+            root_cause_card=None,
+        )
+
+    with patch("romarionette.core.testing.compare.run_test_session", side_effect=fake_session):
+        res = runner.invoke(
+            app,
+            [
+                "compare",
+                "--path",
+                str(tmp_path),
+                "--suite",
+                "unit",
+                "--chaos-a",
+                "none",
+                "--chaos-b",
+                "brownout",
+                "--rounds",
+                "1",
+                "--attach",
+                "--backend",
+                "ros2",
+                "--output",
+                str(tmp_path / "cmp_attach"),
+            ],
+        )
+
+    assert res.exit_code == 0, res.output
+    assert len(captured_cfgs) == 2
+    for run_cfg in captured_cfgs:
+        assert run_cfg.attach is True
+        assert run_cfg.backend == "ros2"
+
+
+def test_compare_loads_suite_subdir_metrics_and_video_paths(tmp_path: Path) -> None:
+    _write_chaos_manifest(tmp_path, include_profiles=True)
+    stitched: list[tuple[Path, Path]] = []
+
+    def fake_session(
+        _ws: Path, _cfg: object, run_cfg: TestRunConfig, **_kwargs: object
+    ) -> TestRunOutcome:
+        assert run_cfg.output_dir is not None
+        out = run_cfg.output_dir
+        out.mkdir(parents=True, exist_ok=True)
+        # Outer orchestrator summary has sim_time_s=0.0 and no evidence.mp4.
+        (out / "summary.json").write_text(
+            json.dumps({"suite": "unit", "passed": True, "sim_time_s": 0.0}),
+            encoding="utf-8",
+        )
+        suite_dir = out / "unit"
+        suite_dir.mkdir(parents=True, exist_ok=True)
+        is_cand = run_cfg.chaos_profile is not None
+        (suite_dir / "summary.json").write_text(
+            json.dumps({"suite": "unit", "passed": True, "sim_time_s": 12.0 if is_cand else 10.0}),
+            encoding="utf-8",
+        )
+        (suite_dir / "expectations.json").write_text(
+            json.dumps({"summary": {"failed": 0, "invariants_failed": 0}}),
+            encoding="utf-8",
+        )
+        (suite_dir / "steps.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "step_idx": 1,
+                        "title": "dock",
+                        "sim_duration_s": 12.0 if is_cand else 10.0,
+                        "passed": True,
+                        "expectations_failed": 0,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (suite_dir / "evidence.mp4").write_bytes(b"fake-mp4")
+        return TestRunOutcome(
+            exit_code=0,
+            domain_id=50,
+            cases=[],
+            regressions=[],
+            budget_breaches=[],
+            artifact_dir=out,
+            root_cause_card=None,
+        )
+
+    def fake_stitch(cand_mp4: Path, base_mp4: Path, **_kwargs: object) -> dict[str, object]:
+        stitched.append((cand_mp4, base_mp4))
+        return {"status": "ok"}
+
+    with (
+        patch("romarionette.core.testing.compare.run_test_session", side_effect=fake_session),
+        patch("romarionette.core.testing.compare.stitch_comparison_video", side_effect=fake_stitch),
+    ):
+        res = runner.invoke(
+            app,
+            [
+                "compare",
+                "--path",
+                str(tmp_path),
+                "--suite",
+                "unit",
+                "--chaos-a",
+                "none",
+                "--chaos-b",
+                "brownout",
+                "--rounds",
+                "1",
+                "--video",
+                "--output",
+                str(tmp_path / "cmp_subdir"),
+            ],
+        )
+
+    assert res.exit_code == 3, res.output
+    cmp_json = json.loads((tmp_path / "cmp_subdir" / "comparison.json").read_text(encoding="utf-8"))
+    assert cmp_json["verdict"] == "REGRESSED"
+    sim_metric = next(m for m in cmp_json["metrics"] if m["name"] == "sim_time_s")
+    assert sim_metric["base_mean"] == pytest.approx(10.0)
+    assert sim_metric["cand_mean"] == pytest.approx(12.0)
+    assert len(cmp_json["steps"]) == 1
+    assert len(stitched) == 1
+    assert stitched[0][0].name == "evidence.mp4"
+    assert stitched[0][0].parent.name == "unit"
+    assert stitched[0][1].parent.name == "unit"
+
+
+def test_lookup_workspace_chaos_spec_does_not_leak_model_attrs() -> None:
+    from romarionette.core.sim.chaos.agent_chaos import _lookup_workspace_chaos_spec
+    from romarionette.core.workspace.schema import ChaosWorkspaceConfig
+
+    class FakeCfg:
+        chaos = ChaosWorkspaceConfig()
+
+    with pytest.raises(ValueError, match="Unknown chaos profile"):
+        _lookup_workspace_chaos_spec(FakeCfg(), "profiles")
+    with pytest.raises(ValueError, match="Unknown chaos profile"):
+        _lookup_workspace_chaos_spec(FakeCfg(), "model_dump")

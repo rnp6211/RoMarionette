@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import anyio
 import pytest
 from typer.testing import CliRunner
 
@@ -197,6 +196,7 @@ def test_live_fastapi_asgi_ws_chaos_drop_disconnect_and_reconnect(
 ) -> None:
     """Direct ASGI test of create_agent_app /ws chaos drop, 1011 disconnect, and reconnect."""
     pytest.importorskip("fastapi")
+    anyio = pytest.importorskip("anyio")
 
     from romarionette.agent.server import create_agent_app
 

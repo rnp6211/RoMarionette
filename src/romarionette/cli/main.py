@@ -555,6 +555,12 @@ def compare(
     tier: Annotated[
         str | None, typer.Option("--tier", help="Tier filter (unit, 1, 2, 3, hil).")
     ] = None,
+    attach: Annotated[
+        bool, typer.Option("--attach", help="Attach to an already-running simulation.")
+    ] = False,
+    backend: Annotated[
+        str | None, typer.Option("--backend", help="Simulation backend override (auto|fake|ros2).")
+    ] = None,
     output: Annotated[
         Path | None,
         typer.Option("--output", help="Output directory for comparison.json/.html/.mp4."),
@@ -599,6 +605,8 @@ def compare(
                 rounds=rounds,
                 suite=suite,
                 tier=parsed_tier,
+                attach=attach,
+                backend=backend,
                 output_dir=output,
                 allow_dual_diff=allow_dual_diff,
                 render_video=video,
