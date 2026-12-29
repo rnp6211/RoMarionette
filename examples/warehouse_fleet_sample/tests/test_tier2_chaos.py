@@ -1,0 +1,140 @@
+"""Tier 2 black-box chaos tests — zero direct robot node/controller imports."""
+
+from __future__ import annotations
+
+import pytest
+
+from romarionette.core.sim.bridge import Pose
+from romarionette.pytest_plugin.markers import covers
+
+
+@pytest.mark.chaos
+@covers("control", "floor_slip_recovery", tier=2)
+def test_chaos_floor_slip_skid_and_wrench_recovery(
+    marionette_sim,
+    marionette_expect,
+    marionette_topics,
+) -> None:
+    odom_topic = marionette_topics["odom"]
+    marionette_sim.set_total_steps(2)
+    with (
+        marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}),
+        marionette_sim.chaos("floor_slip") as session,
+    ):
+        with marionette_sim.step("inject floor slip and wrench"):
+            marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+            marionette_sim.wait_until(
+                lambda: (
+                    session.stats.counts.get("environment_skids_applied", 0) >= 1
+                    and session.stats.counts.get("environment_wrenches_applied", 0) >= 1
+                ),
+                sim_timeout_s=3.0,
+                description="floor_slip skid and wrench fired",
+            )
+            marionette_expect.chaos_applied(session, min_events=2)
+        with marionette_sim.step("recover to dock zone"):
+            marionette_sim.wait_until(
+                lambda: (
+                    (p := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(p.x - 1.0) <= 0.03
+                ),
+                sim_timeout_s=12.0,
+                description="rover_beta recovered to dock zone after skid/wrench",
+                fail_log="FATAL",
+            )
+            marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+            marionette_expect.log_absent("FATAL")
+
+
+@pytest.mark.chaos
+@covers("control", "popup_obstacle_resilience", tier=2)
+def test_chaos_popup_obstacle_spawn_and_remove(
+    marionette_sim,
+    marionette_expect,
+    marionette_topics,
+) -> None:
+    odom_topic = marionette_topics["odom"]
+    marionette_sim.set_total_steps(2)
+    with (
+        marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}),
+        marionette_sim.chaos("popup_obstacle") as session,
+    ):
+        with marionette_sim.step("spawn popup obstacle"):
+            marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+            marionette_sim.wait_until(
+                lambda: any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
+                sim_timeout_s=2.0,
+                description="chaos_popup_box spawned",
+            )
+            marionette_expect.that(
+                "popup_obstacle_present",
+                any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
+                expected="chaos_popup_box in active_map_shapes",
+                actual=str([s.name for s in session.active_map_shapes()]),
+            )
+        with marionette_sim.step("remove popup obstacle and dock"):
+            marionette_sim.wait_until(
+                lambda: not any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
+                sim_timeout_s=3.0,
+                description="chaos_popup_box removed",
+            )
+            marionette_sim.wait_until(
+                lambda: (
+                    (p := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(p.x - 1.0) <= 0.03
+                ),
+                sim_timeout_s=12.0,
+                description="rover_beta reaching dock zone after popup cleared",
+                fail_log="FATAL",
+            )
+            marionette_expect.chaos_applied(session, min_events=2)
+            marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+            marionette_expect.log_absent("FATAL")
+
+
+@pytest.mark.chaos
+@covers("mission", "vision_occluder_resilience", tier=2)
+def test_chaos_3d_occluder_spawn_and_remove(
+    marionette_sim,
+    marionette_expect,
+    marionette_topics,
+) -> None:
+    odom_topic = marionette_topics["odom"]
+    marionette_sim.set_total_steps(2)
+    with marionette_sim.isolation_scope(
+        {
+            "rover_alpha": Pose(0.0, 1.0, 0.15, 0.0),
+            "rover_beta": Pose(0.0, 0.0, 0.15, 0.0),
+        }
+    ):
+        with marionette_sim.chaos("vision_occlusion") as session:
+            with marionette_sim.step("spawn 3d occluder"):
+                marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+                spawned = session.spawn_obstacle(
+                    "beacon_occluder",
+                    Pose(1.0, 0.5, 0.45, 0.0),
+                    (0.15, 0.8, 0.9),
+                    static=True,
+                )
+                assert spawned is True
+                marionette_expect.that(
+                    "occluder_spawned",
+                    any(s.name == "beacon_occluder" for s in session.active_map_shapes()),
+                    expected="beacon_occluder in active_map_shapes",
+                    actual=str([s.name for s in session.active_map_shapes()]),
+                )
+            with marionette_sim.step("dock under 3d occlusion"):
+                marionette_sim.wait_until(
+                    lambda: (
+                        (p := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(p.x - 1.0) <= 0.03
+                    ),
+                    sim_timeout_s=12.0,
+                    description="rover_beta reaching dock zone with occluder present",
+                    fail_log="FATAL",
+                )
+                marionette_expect.chaos_applied(session, min_events=1)
+                marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+                marionette_expect.log_absent("FATAL")
+        assert session.stats.counts.get("environment_obstacles_removed", 0) >= 1
+        assert session.active_map_shapes() == []

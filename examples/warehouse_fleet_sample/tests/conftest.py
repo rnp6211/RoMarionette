@@ -83,9 +83,13 @@ def marionette_sim(request: pytest.FixtureRequest):
     """Provide ``WarehouseSimBackend`` offline, or defer to live ``Ros2SimBackend`` when requested."""
     import os
 
+    from romarionette.core.workspace.schema import load_workspace_config
     from romarionette.pytest_plugin.plugin import make_pytest_progress_fn, register_sim_helper
 
     progress_fn = make_pytest_progress_fn(request.config)
+    cfg = load_workspace_config(_SAMPLE_ROOT / "marionette.yaml")
+    chaos_profile = request.config.getoption("--marionette-chaos", default=None)
+    chaos_seed = request.config.getoption("--marionette-chaos-seed", default=None)
     backend_name = (
         (
             request.config.getoption("--marionette-backend", default=None)
@@ -97,18 +101,34 @@ def marionette_sim(request: pytest.FixtureRequest):
     )
     if backend_name == "ros2":
         from romarionette.core.sim.ros_backend import Ros2SimBackend
-        from romarionette.core.workspace.schema import load_workspace_config
 
-        cfg = load_workspace_config(_SAMPLE_ROOT / "marionette.yaml")
         domain_id = request.config.getoption("--marionette-domain-id", default=None)
         backend = Ros2SimBackend(cfg, domain_id=domain_id)
-        helper = MarionetteSimHelper(backend, progress_fn=progress_fn)
+        helper = MarionetteSimHelper(
+            backend,
+            progress_fn=progress_fn,
+            invariants_config=cfg.testing.invariants,
+            config=cfg,
+        )
         register_sim_helper(request.node, helper)
         try:
-            yield helper
+            if chaos_profile:
+                with helper.chaos(chaos_profile, seed_override=chaos_seed):
+                    yield helper
+            else:
+                yield helper
         finally:
             backend.close()
         return
-    helper = MarionetteSimHelper(WarehouseSimBackend(), progress_fn=progress_fn)
+    helper = MarionetteSimHelper(
+        WarehouseSimBackend(),
+        progress_fn=progress_fn,
+        invariants_config=cfg.testing.invariants,
+        config=cfg,
+    )
     register_sim_helper(request.node, helper)
-    yield helper
+    if chaos_profile:
+        with helper.chaos(chaos_profile, seed_override=chaos_seed):
+            yield helper
+    else:
+        yield helper

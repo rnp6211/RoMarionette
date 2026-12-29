@@ -15,6 +15,7 @@ def generate_launch_description() -> LaunchDescription:
     pkg_root = Path(__file__).resolve().parents[1]
     world_sdf = str(pkg_root / "worlds" / "warehouse_arena.sdf")
     enable_autonomy_arg = DeclareLaunchArgument("enable_autonomy", default_value="true")
+    chaos_relay_arg = DeclareLaunchArgument("chaos_relay", default_value="false")
 
     gazebo = ExecuteProcess(
         cmd=["ign", "gazebo", "-s", "-r", "--headless-rendering", world_sdf],
@@ -50,4 +51,6 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
-    return LaunchDescription([enable_autonomy_arg, gazebo, bridge, vision, controller])
+    return LaunchDescription(
+        [enable_autonomy_arg, chaos_relay_arg, gazebo, bridge, vision, controller]
+    )

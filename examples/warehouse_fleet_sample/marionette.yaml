@@ -42,6 +42,14 @@ subsystems:
         required_tier: 1
         priority: P1
         wave: mutating-fast
+      - id: beacon_occlusion_resilience
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
+      - id: beacon_tracker_chaos_stability
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
   control:
     packages: ["dock_control"]
     inputs: ["/odom", "/vision/beacons"]
@@ -55,6 +63,22 @@ subsystems:
         required_tier: 2
         priority: P1
         wave: mutating-slow
+      - id: sensor_slip_recovery
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
+      - id: actuation_brownout_tolerance
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
+      - id: floor_slip_recovery
+        required_tier: 2
+        priority: P1
+        wave: mutating-fast
+      - id: popup_obstacle_resilience
+        required_tier: 2
+        priority: P1
+        wave: mutating-fast
   mission:
     packages: ["beacon_vision", "dock_control"]
     inputs: ["/odom", "/rover_alpha/odom", "/vision/beacons"]
@@ -62,6 +86,18 @@ subsystems:
     contracts:
       - id: full_docking_mission
         required_tier: 3
+        priority: P2
+        wave: mutating-slow
+      - id: process_compute_chaos_resilience
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
+      - id: agent_link_reconnect_resilience
+        required_tier: 1
+        priority: P1
+        wave: readonly-parallel
+      - id: vision_occluder_resilience
+        required_tier: 2
         priority: P2
         wave: mutating-slow
 
@@ -74,9 +110,17 @@ test_suites:
     runner: pytest
     packages: ["tests/test_tier1_vision.py"]
     priority: P0
+  tier1_chaos:
+    runner: pytest
+    packages: ["tests/test_tier1_chaos.py"]
+    priority: P1
   tier2_control:
     runner: pytest
     packages: ["tests/test_tier2_control.py"]
+    priority: P1
+  tier2_chaos:
+    runner: pytest
+    packages: ["tests/test_tier2_chaos.py"]
     priority: P1
   tier3_mission:
     runner: pytest
@@ -111,6 +155,102 @@ testing:
     clock_advancing: true
     no_fatal_ros_logs: true
     bringup_grace_sim_s: 3.0
+
+chaos:
+  profiles:
+    comms_blackout:
+      seed: 42
+      network:
+        latency_ms: 40.0
+        jitter_ms: 10.0
+        spike_prob: 0.1
+        spike_ms: 120.0
+        drop_rate: 0.15
+        burst_enter_prob: 0.05
+        burst_exit_prob: 0.5
+        duplicate_rate: 0.05
+        blackout_windows:
+          - {start_s: 0.5, end_s: 1.5, relative: true}
+      agent_link:
+        disconnect_windows:
+          - {start_s: 1.0, end_s: 2.0, relative: true}
+        heartbeat_drop_rate: 0.2
+        duplicate_rate: 0.05
+    vision_occlusion:
+      seed: 42
+      perception:
+        image:
+          occluder_count: 1
+          occluder_area_frac: 0.06
+          occluder_fill: black
+          bar_count: 1
+          bar_width_frac: 0.05
+          bar_orientation: vertical
+          brightness_scale: 0.75
+          salt_pepper_rate: 0.01
+        detection:
+          bbox_jitter_px: 2.0
+          occlusion_split_rate: 0.5
+          occlusion_gap_frac: 0.2
+          false_negative_rate: 0.1
+          image_size: [160, 120]
+    floor_slip:
+      seed: 42
+      physics:
+        odom_slip:
+          linear_scale: 0.7
+          angular_scale: 0.85
+          skid_offset_xy_yaw: [-0.25, 0.1, 0.08]
+          drift_std_per_m: 0.01
+        imu:
+          wz_bias_rad_s: 0.04
+          wz_noise_std: 0.01
+          spike_prob: 0.1
+          spike_rad_s: 0.25
+      environment:
+        skids:
+          - {entity: "rover_beta", dx: -0.3, dy: 0.0, dyaw: 0.0, trigger_s: 0.2, relative: true}
+        wrenches:
+          - {entity: "rover_beta", force_xyz: [-5.0, 0.0, 0.0], torque_xyz: [0.0, 0.0, 0.0], trigger_s: 0.4, relative: true}
+    lidar_sector_loss:
+      seed: 42
+      physics:
+        laser_scan:
+          range_noise_std_m: 0.02
+          ray_drop_rate: 0.05
+          phantom_spike_rate: 0.02
+          phantom_range_m: 0.35
+          occluded_sectors_rad: [[-0.5, 0.5]]
+    motor_brownout:
+      seed: 42
+      actuation:
+        deadzone_vx: 0.06
+        velocity_scale: 0.5
+        max_vx: 0.25
+        yaw_bias_per_vx: 0.3
+        dropout_windows:
+          - {start_s: 0.4, end_s: 0.6, relative: true}
+    compute_stress:
+      seed: 42
+      process:
+        timestamp:
+          stamp_offset_s: 0.1
+          stamp_jitter_s: 0.01
+          dropped_tf_frames: ["camera_optical_frame"]
+        compute_stress:
+          cpu_workers: 1
+          cpu_duty_cycle: 0.25
+          memory_mb: 16
+          window: {start_s: 0.2, end_s: 1.0, relative: true}
+    popup_obstacle:
+      seed: 42
+      environment:
+        obstacles:
+          - name: chaos_popup_box
+            pose: [0.55, 0.0, 0.25, 0.0]
+            size_xyz: [0.25, 0.25, 0.5]
+            static: true
+            window: {start_s: 0.2, end_s: 1.0, relative: true}
 
 refs:
   sources:

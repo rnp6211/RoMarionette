@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from romarionette.core.artifacts.recorder import load_recorded_events
-from romarionette.core.sim.chaos import ChaosConfig, ChaosProxy
+from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
 from romarionette.core.sim.harness import MarionetteBagHelper
 from romarionette.core.testing.perception_eval import BoundingBox
 from romarionette.pytest_plugin.markers import covers
@@ -63,7 +63,9 @@ def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
 @covers("vision", "beacon_tracker_stability", tier=1)
 def test_beacon_tracker_stability() -> None:
     tracker = BeaconTracker(max_lost_frames=3, decay=0.85)
-    chaos = ChaosProxy(ChaosConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42))
+    chaos = NetworkFaultEngine(
+        NetworkFaultConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42)
+    )
     assert tracker.update((1.0, 0.0, 0.5), dt=0.1) == (1.0, 0.0, 0.5)
     assert tracker.update((1.1, 0.0, 0.5), dt=0.1) == (1.1, 0.0, 0.5)
 
@@ -72,7 +74,7 @@ def test_beacon_tracker_stability() -> None:
     assert coasted is not None and coasted[0] > 1.1
     assert 0.0 < tracker.confidence < 1.0
 
-    # Verify chaos proxy introduces deterministic latency/drops
-    outcomes = [chaos.apply(float(i) * 0.1) for i in range(10)]
-    assert any(t is not None for t in outcomes)
-    assert any(t is None for t in outcomes)
+    # Verify network fault engine introduces deterministic latency/drops
+    outcomes = [chaos.apply(float(i) * 0.1, f"frame-{i}") for i in range(30)]
+    assert any(deliveries for deliveries in outcomes)
+    assert any(not deliveries for deliveries in outcomes)
