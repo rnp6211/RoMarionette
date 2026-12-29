@@ -25,6 +25,14 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
             marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
             marionette_sim.wait_until(
                 lambda: (
+                    (p := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(p.x) <= 0.15
+                ),
+                sim_timeout_s=5.0,
+                description="rover_beta reset near (0,0)",
+            )
+            marionette_sim.wait_until(
+                lambda: (
                     session.stats.counts.get("environment_skids_applied", 0) >= 1
                     and session.stats.counts.get("environment_wrenches_applied", 0) >= 1
                 ),
@@ -61,6 +69,14 @@ def test_chaos_popup_obstacle_spawn_and_remove(
     ):
         with marionette_sim.step("spawn popup obstacle"):
             marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+            marionette_sim.wait_until(
+                lambda: (
+                    (p := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(p.x) <= 0.15
+                ),
+                sim_timeout_s=5.0,
+                description="rover_beta reset near (0,0)",
+            )
             marionette_sim.wait_until(
                 lambda: any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
                 sim_timeout_s=2.0,
@@ -110,6 +126,14 @@ def test_chaos_3d_occluder_spawn_and_remove(
         with marionette_sim.chaos("vision_occlusion") as session:
             with marionette_sim.step("spawn 3d occluder"):
                 marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+                marionette_sim.wait_until(
+                    lambda: (
+                        (p := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(p.x) <= 0.15
+                    ),
+                    sim_timeout_s=5.0,
+                    description="rover_beta reset near (0,0)",
+                )
                 spawned = session.spawn_obstacle(
                     "beacon_occluder",
                     Pose(1.0, 0.65, 0.45, 0.0),
