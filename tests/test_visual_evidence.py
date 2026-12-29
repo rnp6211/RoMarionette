@@ -431,3 +431,53 @@ def test_build_frame_trails_derives_segments_and_splits_on_teleport() -> None:
     svg = render_evidence_sheet_svg(frames, suite="trail", git_commit="abc")
     ET.fromstring(svg)
     assert "<polyline" in svg
+
+
+def test_build_frame_trails_clears_history_across_tests_and_avoids_frame_idx_collision() -> None:
+    from romarionette.core.sim_bridge import Pose
+    from romarionette.core.visual_evidence import build_frame_trails
+
+    frames = [
+        # Test 1: frame_idx 0..2
+        EvidenceFrame(frame_idx=0, sim_time_s=0.0, hud=HudSnapshot(sim_time_s=0.0), poses={}),
+        EvidenceFrame(
+            frame_idx=1,
+            sim_time_s=0.1,
+            hud=HudSnapshot(sim_time_s=0.1),
+            poses={"r": Pose(0.0, 0.0, 0.0, 0.0)},
+        ),
+        EvidenceFrame(
+            frame_idx=2,
+            sim_time_s=0.2,
+            hud=HudSnapshot(sim_time_s=0.2),
+            poses={"r": Pose(0.2, 0.0, 0.0, 0.0)},
+        ),
+        # Test 2 resets frame_idx back to 0..1
+        EvidenceFrame(frame_idx=0, sim_time_s=1.0, hud=HudSnapshot(sim_time_s=1.0), poses={}),
+        EvidenceFrame(
+            frame_idx=1,
+            sim_time_s=1.1,
+            hud=HudSnapshot(sim_time_s=1.1),
+            poses={"r": Pose(1.0, 0.0, 0.0, 0.0)},
+        ),
+        EvidenceFrame(
+            frame_idx=2,
+            sim_time_s=1.2,
+            hud=HudSnapshot(sim_time_s=1.2),
+            poses={"r": Pose(1.2, 0.0, 0.0, 0.0)},
+        ),
+    ]
+    trails = build_frame_trails(frames)
+    # Test 1 frame 0 and Test 2 frame 0 must both have empty trails
+    assert trails[0] == {}
+    assert trails[3] == {}
+    # Test 2 frame 2 must contain only Test 2's own poses
+    assert trails[5]["r"] == [[(1.0, 0.0), (1.2, 0.0)]]
+
+    # First tile (t=0.00s) in SVG must not contain a leaked <polyline>
+    svg = render_evidence_sheet_svg(frames, suite="multi", git_commit="abc")
+    root = ET.fromstring(svg)
+    tiles = [el for el in root if el.tag.endswith("g")]
+    assert len(tiles) >= 1
+    first_tile_xml = ET.tostring(tiles[0], encoding="unicode")
+    assert "<polyline" not in first_tile_xml

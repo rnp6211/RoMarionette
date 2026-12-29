@@ -662,7 +662,11 @@ def build_frame_trails(
     """Derive segmented per-entity trajectory trails from sequential frame poses."""
     history: dict[str, list[tuple[float, float]]] = {}
     out: list[dict[str, list[list[tuple[float, float]]]]] = []
+    prev_idx: int | None = None
     for frame in frames:
+        if prev_idx is not None and frame.frame_idx <= prev_idx:
+            history.clear()
+        prev_idx = frame.frame_idx
         for entity, pose in frame.poses.items():
             pts = history.setdefault(entity, [])
             pts.append((float(pose.x), float(pose.y)))
@@ -954,7 +958,7 @@ def render_evidence_sheet_svg(
         )
     else:
         all_trails = build_frame_trails(frames)
-        trail_by_idx = {f.frame_idx: all_trails[i] for i, f in enumerate(frames)}
+        trail_by_frame = {id(f): all_trails[i] for i, f in enumerate(frames)}
         for i, frame in enumerate(selected):
             col = i % cols
             row = i // cols
@@ -972,7 +976,7 @@ def render_evidence_sheet_svg(
                     bounds=bounds,
                     map_shapes=shapes,
                     footprint_map=footprint_map,
-                    trail_segments=trail_by_idx.get(frame.frame_idx),
+                    trail_segments=trail_by_frame.get(id(frame)),
                 )
             )
     parts.append("</svg>\n")
@@ -1662,7 +1666,7 @@ def render_bundle_media(
 
     bounds = _compute_world_bounds(frames, shapes)
     all_trails = build_frame_trails(frames)
-    trail_by_idx = {f.frame_idx: all_trails[i] for i, f in enumerate(frames)}
+    trail_by_frame = {id(f): all_trails[i] for i, f in enumerate(frames)}
     outputs: list[str] = []
     notes: list[str] = list(missing)
 
@@ -1684,7 +1688,7 @@ def render_bundle_media(
                 size=(tile_w, tile_h),
                 bounds=bounds,
                 map_shapes=shapes,
-                trail_segments=trail_by_idx.get(frame.frame_idx),
+                trail_segments=trail_by_frame.get(id(frame)),
             )
             sheet.paste(tile, (gap + (idx % 4) * (tile_w + gap), gap + (idx // 4) * (tile_h + gap)))
         png_path = bundle_dir / "evidence_sheet.png"
