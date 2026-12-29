@@ -112,8 +112,8 @@ def test_chaos_3d_occluder_spawn_and_remove(
                 marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
                 spawned = session.spawn_obstacle(
                     "beacon_occluder",
-                    Pose(1.0, 0.5, 0.45, 0.0),
-                    (0.15, 0.8, 0.9),
+                    Pose(1.0, 0.65, 0.45, 0.0),
+                    (0.15, 0.6, 0.9),
                     static=True,
                 )
                 assert spawned is True
