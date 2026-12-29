@@ -7,8 +7,8 @@ import os
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
-from dataclasses import asdict
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, replace
 from types import TracebackType
 from typing import Any, Protocol, runtime_checkable
 
@@ -21,6 +21,18 @@ from romarionette.core.artifacts.evidence import (
 from romarionette.core.artifacts.profiler import TelemetrySample
 from romarionette.core.artifacts.recorder import MARKER_TOPIC, RecordedEvent
 from romarionette.core.sim.bridge import Pose
+from romarionette.core.sim.chaos import (
+    ChaosEngine,
+    ChaosEvent,
+    ChaosProfile,
+    ChaosStats,
+    ComputeStressController,
+    EnvironmentChaosController,
+    ObstacleChaosSpec,
+    ProcessChaosController,
+    Ros2ChaosRelayManager,
+    hydrate_chaos_profile,
+)
 from romarionette.core.testing.expectations import (
     ExpectationFacade,
     ExpectationFailure,
@@ -28,7 +40,7 @@ from romarionette.core.testing.expectations import (
 )
 from romarionette.core.testing.invariants import PostStepInvariantAuditor
 from romarionette.core.testing.runner import ScenarioSequence
-from romarionette.core.workspace.schema import TestingInvariantsConfig
+from romarionette.core.workspace.schema import MarionetteConfig, TestingInvariantsConfig
 
 
 def _sample_rss_mb() -> float | None:
@@ -189,6 +201,290 @@ class FakeSimBackend:
         return list(getattr(self, "logs", []))
 
 
+class _BackendBridgeAdapter:
+    """Offline fallback bridge adapter for backends without a Gazebo ``SimBridgeClient``."""
+
+    def __init__(self, backend: SimBackend) -> None:
+        self._backend = backend
+
+    def spawn_box_obstacle(
+        self,
+        name: str,
+        pose: Pose,
+        size_xyz: tuple[float, float, float],
+        *,
+        static: bool = True,
+    ) -> bool:
+        _ = (name, pose, size_xyz, static)
+        return True
+
+    def remove_entity(self, name: str) -> bool:
+        _ = name
+        return True
+
+    def apply_wrench(
+        self,
+        entity: str,
+        *,
+        force_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        torque_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> bool:
+        _ = (entity, force_xyz, torque_xyz)
+        return True
+
+    def skid_entity(
+        self,
+        entity: str,
+        current_pose: Pose,
+        *,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        dyaw: float = 0.0,
+    ) -> bool:
+        new_pose = Pose(
+            current_pose.x + dx,
+            current_pose.y + dy,
+            current_pose.z,
+            current_pose.yaw + dyaw,
+        )
+        return bool(self._backend.set_entity_pose(entity, new_pose))
+
+
+class ChaosSession:
+    """Scoped runtime session owning deterministic chaos controllers and relay manager."""
+
+    def __init__(
+        self,
+        profile: ChaosProfile,
+        *,
+        bridge: Any,
+        pose_lookup: Callable[[str], Pose | None],
+        auditor: PostStepInvariantAuditor | None = None,
+        sim_time_fn: Callable[[], float] | None = None,
+        epoch_s: float = 0.0,
+    ) -> None:
+        self._profile = profile
+        self._bridge = bridge
+        self._pose_lookup = pose_lookup
+        self._auditor = auditor
+        self._sim_time_fn: Callable[[], float] = (
+            sim_time_fn if sim_time_fn is not None else lambda: self._last_sim_time_s
+        )
+        self._engine = ChaosEngine(seed=profile.seed, epoch_s=epoch_s)
+        self._engine.set_backend("bridge", type(bridge).__name__)
+        self._last_sim_time_s = epoch_s
+        self._cleaned_up = False
+        self._imperative_obstacles: dict[str, ObstacleChaosSpec] = {}
+
+        def _on_skid(entity: str, _new_pose: Pose) -> None:
+            if self._auditor is not None:
+                self._auditor.exempt_next_pose_jump(entity)
+
+        self._env_ctrl = EnvironmentChaosController(
+            bridge,
+            obstacles=profile.obstacles,
+            wrenches=profile.wrenches,
+            skids=profile.skids,
+            pose_lookup=pose_lookup,
+            on_skid=_on_skid,
+            engine=self._engine,
+        )
+        self._proc_ctrl = ProcessChaosController(profile.process_faults, engine=self._engine)
+        self._compute_ctrl: ComputeStressController | None = (
+            ComputeStressController(profile.compute_stress, engine=self._engine)
+            if profile.compute_stress is not None
+            else None
+        )
+        self._relay_mgr: Ros2ChaosRelayManager | None = (
+            Ros2ChaosRelayManager(profile.relays, engine=self._engine) if profile.relays else None
+        )
+
+    @property
+    def profile_name(self) -> str:
+        """Return the active chaos profile name."""
+        return self._profile.name
+
+    @property
+    def seed(self) -> int:
+        """Return the effective deterministic seed for this session."""
+        return self._engine.seed
+
+    @property
+    def engine(self) -> ChaosEngine:
+        """Return the underlying ``ChaosEngine`` coordinating this session."""
+        return self._engine
+
+    @property
+    def stats(self) -> ChaosStats:
+        """Return live ``ChaosStats`` counters and backend metadata."""
+        return self._engine.stats
+
+    @property
+    def events(self) -> list[ChaosEvent]:
+        """Return a shallow copy of recorded ``ChaosEvent`` objects."""
+        return self._engine.events
+
+    def start(self) -> None:
+        """Start background ROS 2 chaos relays when configured."""
+        if self._relay_mgr is not None:
+            self._relay_mgr.start()
+
+    def active_labels(self) -> list[str]:
+        """Return concise labels describing currently active chaos for HUD overlays."""
+        if self._cleaned_up:
+            return []
+        labels: list[str] = [self.profile_name]
+        for shape in self.active_map_shapes():
+            labels.append(shape.name)
+        if self._compute_ctrl is not None and self._compute_ctrl.is_active:
+            labels.append("compute_stress")
+        return labels
+
+    def active_map_shapes(self) -> list[MapShape]:
+        """Return 2D top-down ``MapShape`` descriptors for all spawned chaos obstacles."""
+        shapes = self._env_ctrl.active_map_shapes()
+        for spec in self._imperative_obstacles.values():
+            sx, sy, _sz = spec.size_xyz
+            shapes.append(
+                MapShape(
+                    name=spec.name,
+                    kind="box",
+                    x=spec.pose.x,
+                    y=spec.pose.y,
+                    yaw=spec.pose.yaw,
+                    width=sx,
+                    depth=sy,
+                    is_floor=False,
+                    is_static=spec.static,
+                )
+            )
+        return shapes
+
+    def tick(self, sim_time_s: float) -> list[str]:
+        """Advance all sim-time chaos controllers to ``sim_time_s``."""
+        if self._cleaned_up:
+            return []
+        self._last_sim_time_s = float(sim_time_s)
+        actions: list[str] = []
+        actions.extend(self._env_ctrl.tick(self._last_sim_time_s))
+        actions.extend(self._proc_ctrl.tick(self._last_sim_time_s))
+        if self._compute_ctrl is not None:
+            actions.extend(self._compute_ctrl.tick(self._last_sim_time_s))
+        return actions
+
+    def skid_entity(
+        self,
+        entity: str,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        dyaw: float = 0.0,
+    ) -> bool:
+        """Displace ``entity`` via the bridge and exempt that single pose jump."""
+        current_pose = self._pose_lookup(entity)
+        if current_pose is None:
+            return False
+        ok = bool(self._bridge.skid_entity(entity, current_pose, dx=dx, dy=dy, dyaw=dyaw))
+        if ok:
+            if self._auditor is not None:
+                self._auditor.exempt_next_pose_jump(entity)
+            sim_t = float(self._sim_time_fn())
+            self._engine.record(
+                sim_t,
+                "environment",
+                f"skid:{entity}",
+                "skid_entity",
+                {"entity": entity, "dx": dx, "dy": dy, "dyaw": dyaw},
+            )
+            self._engine.bump("environment_skids_applied")
+        return ok
+
+    def apply_wrench(
+        self,
+        entity: str,
+        *,
+        force_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        torque_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> bool:
+        """Apply a one-shot wrench impulse via the bridge and record a chaos event."""
+        ok = bool(self._bridge.apply_wrench(entity, force_xyz=force_xyz, torque_xyz=torque_xyz))
+        if ok:
+            sim_t = float(self._sim_time_fn())
+            self._engine.record(
+                sim_t,
+                "environment",
+                f"wrench:{entity}",
+                "apply_wrench",
+                {
+                    "entity": entity,
+                    "force_xyz": list(force_xyz),
+                    "torque_xyz": list(torque_xyz),
+                },
+            )
+            self._engine.bump("environment_wrenches_applied")
+        return ok
+
+    def spawn_obstacle(
+        self,
+        name: str,
+        pose: Pose,
+        size_xyz: tuple[float, float, float],
+        *,
+        static: bool = True,
+    ) -> bool:
+        """Spawn a box obstacle immediately and track it for cleanup and evidence overlays."""
+        ok = bool(self._bridge.spawn_box_obstacle(name, pose, size_xyz, static=static))
+        if ok:
+            self._imperative_obstacles[name] = ObstacleChaosSpec(
+                name=name, pose=pose, size_xyz=size_xyz, static=static
+            )
+            sim_t = float(self._sim_time_fn())
+            self._engine.record(
+                sim_t,
+                "environment",
+                f"obstacle:{name}",
+                "spawn_obstacle",
+                {
+                    "name": name,
+                    "x": pose.x,
+                    "y": pose.y,
+                    "z": pose.z,
+                    "yaw": pose.yaw,
+                    "size_xyz": list(size_xyz),
+                    "static": static,
+                },
+            )
+            self._engine.bump("environment_obstacles_spawned")
+        return ok
+
+    def _cleanup_imperative_obstacles(self) -> None:
+        sim_t = float(self._sim_time_fn())
+        for name in list(self._imperative_obstacles):
+            self._imperative_obstacles.pop(name, None)
+            if self._bridge.remove_entity(name):
+                self._engine.record(
+                    sim_t,
+                    "environment",
+                    f"obstacle:{name}",
+                    "remove_obstacle",
+                    {"name": name},
+                )
+                self._engine.bump("environment_obstacles_removed")
+
+    def cleanup(self) -> None:
+        """Idempotently clean up obstacles, frozen processes, stress workers, and relays."""
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
+        with ExitStack() as stack:
+            if self._relay_mgr is not None:
+                stack.callback(self._relay_mgr.close)
+            if self._compute_ctrl is not None:
+                stack.callback(self._compute_ctrl.cleanup)
+            stack.callback(self._proc_ctrl.cleanup)
+            stack.callback(self._env_ctrl.cleanup)
+            stack.callback(self._cleanup_imperative_obstacles)
+
+
 class MarionetteSimHelper:
     """High-level sim-time synchronization, control, and forensics helper."""
 
@@ -203,8 +499,12 @@ class MarionetteSimHelper:
         map_shapes: list[MapShape] | None = None,
         evidence_sample_dt_s: float = 0.1,
         evidence_max_frames: int = 600,
+        config: MarionetteConfig | None = None,
     ) -> None:
         self._backend: SimBackend = backend
+        self._config: MarionetteConfig | None = config
+        self._chaos_stack: list[ChaosSession] = []
+        self._chaos_sessions: list[ChaosSession] = []
         self.metrics: dict[str, float] = {}
         self.timeline: list[dict[str, object]] = []
         self.telemetry_samples: list[TelemetrySample] = []
@@ -252,6 +552,105 @@ class MarionetteSimHelper:
             step_event="fail",
         )
 
+    @property
+    def active_chaos(self) -> ChaosSession | None:
+        """Return the top active ``ChaosSession`` on the override stack, or ``None``."""
+        return self._chaos_stack[-1] if self._chaos_stack else None
+
+    def _tick_active_chaos(self) -> None:
+        active = self.active_chaos
+        if active is not None:
+            active.tick(self.sim_time())
+
+    @contextmanager
+    def chaos(
+        self,
+        profile: str | ChaosProfile,
+        *,
+        seed_override: int | None = None,
+    ) -> Iterator[ChaosSession]:
+        """Activate a scoped chaos profile, overriding any outer/CLI chaos inside this block."""
+        if isinstance(profile, str):
+            if self._config is None or profile not in self._config.chaos.profiles:
+                available = sorted(self._config.chaos.profiles) if self._config is not None else []
+                raise KeyError(f"Unknown chaos profile {profile!r}; available: {available}")
+            hydrated = hydrate_chaos_profile(
+                profile,
+                self._config.chaos.profiles[profile],
+                seed_override=seed_override,
+            )
+        else:
+            hydrated = (
+                replace(profile, seed=seed_override) if seed_override is not None else profile
+            )
+
+        bridge = (
+            getattr(self._backend, "_bridge", None)
+            or getattr(self._backend, "bridge", None)
+            or _BackendBridgeAdapter(self._backend)
+        )
+        session = ChaosSession(
+            hydrated,
+            bridge=bridge,
+            pose_lookup=self._backend.pose,
+            auditor=self._invariants_auditor,
+            sim_time_fn=self.sim_time,
+            epoch_s=self.sim_time(),
+        )
+        self._chaos_stack.append(session)
+        self._chaos_sessions.append(session)
+        self._emit_status(
+            f"CHAOS START: {session.profile_name} (seed={session.seed})",
+            event_type="chaos_start",
+            chaos_profile=session.profile_name,
+            chaos_seed=session.seed,
+        )
+        try:
+            session.start()
+            yield session
+        finally:
+            try:
+                session.cleanup()
+            finally:
+                if self._chaos_stack and self._chaos_stack[-1] is session:
+                    self._chaos_stack.pop()
+                elif session in self._chaos_stack:
+                    self._chaos_stack.remove(session)
+                self._emit_status(
+                    f"CHAOS END: {session.profile_name} (events={session.stats.events_fired})",
+                    event_type="chaos_end",
+                    chaos_profile=session.profile_name,
+                    chaos_seed=session.seed,
+                    events_fired=session.stats.events_fired,
+                )
+
+    def chaos_summary(self) -> dict[str, Any] | None:
+        """Return aggregated chaos summary across sessions on this helper, or ``None``."""
+        if not self._chaos_sessions:
+            return None
+        primary = self._chaos_sessions[0]
+        all_events: list[dict[str, Any]] = []
+        merged_counts: dict[str, int] = {}
+        merged_backend: dict[str, str] = {}
+        total_events = 0
+        for sess in self._chaos_sessions:
+            total_events += sess.stats.events_fired
+            for k, v in sess.stats.counts.items():
+                merged_counts[k] = merged_counts.get(k, 0) + v
+            merged_backend.update(sess.stats.backend_info)
+            for ev in sess.events:
+                all_events.append(asdict(ev))
+        return {
+            "profile": primary.profile_name,
+            "seed": primary.seed,
+            "events_fired": total_events,
+            "zero_chaos_warning": total_events == 0,
+            "counts": merged_counts,
+            "backend_info": merged_backend,
+            "events": all_events,
+            "profiles": [s.profile_name for s in self._chaos_sessions],
+        }
+
     def capture_evidence_frame(
         self,
         *,
@@ -278,6 +677,7 @@ class MarionetteSimHelper:
             for r in self.expectation_ledger._active_step_expectations
             if isinstance(r.context.get("target_pose"), dict)
         ]
+        active = self.active_chaos
         hud = HudSnapshot(
             sim_time_s=self.sim_time(),
             step_idx=self.expectation_ledger.current_step_idx,
@@ -288,6 +688,7 @@ class MarionetteSimHelper:
             expectations_passed=summary["passed"],
             expectations_failed=summary["failed"],
             ros_errors=summary["invariants_failed"],
+            active_chaos=active.active_labels() if active is not None else [],
         )
         self.evidence_recorder.record(
             sim_time_s=self.sim_time(),
@@ -300,6 +701,7 @@ class MarionetteSimHelper:
             image_relpath=image_relpath,
             checks=checks,
             expected_targets=expected_targets,
+            dynamic_shapes=active.active_map_shapes() if active is not None else [],
             step_event=step_event,
         )
         self._last_evidence_sim_t = self.sim_time()
@@ -350,7 +752,9 @@ class MarionetteSimHelper:
         )
         step_error: str | None = None
         try:
+            self._tick_active_chaos()
             yield step_idx
+            self._tick_active_chaos()
             if audit_invariants:
                 inv_results = self._invariants_auditor.audit_step(
                     self._backend,
@@ -475,12 +879,14 @@ class MarionetteSimHelper:
         stalled_spins = 0
         start_t = self._backend.sim_time()
         last_hb = time.monotonic()
+        self._tick_active_chaos()
         while self._backend.sim_time() + _SIM_EPS < target_t:
             before = self._backend.sim_time()
             remaining = target_t - before
             step = min(self._step_dt(), remaining) if remaining > 0.0 else self._step_dt()
             self._backend.spin_once(step)
             after = self._backend.sim_time()
+            self._tick_active_chaos()
 
             # Continuous 10 Hz sim-time sampling for smooth video motion.
             if (
@@ -1157,6 +1563,7 @@ class AttachedSimSession:
 
 __all__ = [
     "AttachedSimSession",
+    "ChaosSession",
     "FakeSimBackend",
     "ManagedSimSession",
     "MarionetteBagHelper",

@@ -14,6 +14,12 @@ class PostStepInvariantAuditor:
 
     def __init__(self, config: TestingInvariantsConfig | None = None) -> None:
         self.config = config if config is not None else TestingInvariantsConfig()
+        self._exempt_pose_jumps: set[str] = set()
+
+    def exempt_next_pose_jump(self, entity: str) -> None:
+        """Exempt ``entity`` from the pose-jump invariant on the next ``audit_step`` only."""
+        if entity and entity.strip():
+            self._exempt_pose_jumps.add(entity)
 
     def audit_step(
         self,
@@ -28,6 +34,8 @@ class PostStepInvariantAuditor:
         allowed_ros_errors: int = 0,
     ) -> list[ExpectationResult]:
         """Run all enabled invariants and return structured ``ExpectationResult`` items."""
+        exempt_entities = self._exempt_pose_jumps
+        self._exempt_pose_jumps = set()
         if not self.config.enabled:
             return []
 
@@ -103,6 +111,8 @@ class PostStepInvariantAuditor:
 
         if self.config.max_pose_jump_m is not None:
             for entity, start_pose in start_poses.items():
+                if entity in exempt_entities:
+                    continue
                 end_pose = backend.pose(entity)
                 if start_pose is None or end_pose is None:
                     continue

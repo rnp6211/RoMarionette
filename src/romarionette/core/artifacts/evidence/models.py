@@ -51,6 +51,7 @@ class HudSnapshot:
     expectations_failed: int = 0
     ros_errors: int = 0
     last_notable: str = ""
+    active_chaos: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +85,7 @@ class EvidenceFrame:
     perception_boxes: dict[str, Any] | None = None
     checks: list[dict[str, Any]] = field(default_factory=list)
     expected_targets: list[dict[str, Any]] = field(default_factory=list)
+    dynamic_shapes: list[MapShape] = field(default_factory=list)
     step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception"
 
     def to_dict(self) -> dict[str, Any]:
@@ -105,6 +107,8 @@ class EvidenceFrame:
         }
         if self.pose_history:
             data["pose_history"] = self.pose_history
+        if self.dynamic_shapes:
+            data["dynamic_shapes"] = [asdict(s) for s in self.dynamic_shapes]
         return data
 
     @classmethod
@@ -122,6 +126,7 @@ class EvidenceFrame:
             expectations_failed=int(hud_raw.get("expectations_failed", 0)),
             ros_errors=int(hud_raw.get("ros_errors", 0)),
             last_notable=str(hud_raw.get("last_notable", "")),
+            active_chaos=[str(x) for x in (hud_raw.get("active_chaos") or [])],
         )
         poses: dict[str, Pose] = {}
         for entity, raw_pose in (data.get("poses") or {}).items():
@@ -148,6 +153,22 @@ class EvidenceFrame:
             if isinstance(callout_raw, dict)
             else None
         )
+        dynamic_shapes = [
+            MapShape(
+                name=str(s.get("name", "dynamic")),
+                kind=str(s.get("kind", "box")),
+                x=float(s.get("x", 0.0)),
+                y=float(s.get("y", 0.0)),
+                yaw=float(s.get("yaw", 0.0)),
+                width=float(s.get("width", 0.0)),
+                depth=float(s.get("depth", 0.0)),
+                radius=float(s.get("radius", 0.0)),
+                is_floor=bool(s.get("is_floor", False)),
+                is_static=bool(s.get("is_static", True)),
+            )
+            for s in (data.get("dynamic_shapes") or [])
+            if isinstance(s, dict)
+        ]
         return cls(
             frame_idx=int(data.get("frame_idx", 0)),
             sim_time_s=float(data.get("sim_time_s", 0.0)),
@@ -162,6 +183,7 @@ class EvidenceFrame:
             perception_boxes=data.get("perception_boxes"),
             checks=list(data.get("checks") or []),
             expected_targets=list(data.get("expected_targets") or []),
+            dynamic_shapes=dynamic_shapes,
             step_event=str(data.get("step_event", "motion")),
         )
 
@@ -276,6 +298,7 @@ class EvidenceRecorder:
         perception_boxes: dict[str, Any] | None = None,
         checks: list[dict[str, Any]] | None = None,
         expected_targets: list[dict[str, Any]] | None = None,
+        dynamic_shapes: list[MapShape] | None = None,
         step_event: str = "motion",
     ) -> EvidenceFrame:
         """Append a new ``EvidenceFrame`` and return it."""
@@ -293,6 +316,7 @@ class EvidenceRecorder:
             perception_boxes=perception_boxes,
             checks=list(checks or []),
             expected_targets=list(expected_targets or []),
+            dynamic_shapes=list(dynamic_shapes or []),
             step_event=step_event,
         )
         self.frames.append(frame)
@@ -381,6 +405,10 @@ def _compute_world_bounds(
         if frame.callout and frame.callout.target_pose:
             xs.append(float(frame.callout.target_pose.get("x", 0.0)))
             ys.append(float(frame.callout.target_pose.get("y", 0.0)))
+        for shape in frame.dynamic_shapes:
+            r = shape.radius if shape.kind != "box" else max(shape.width, shape.depth) * 0.5
+            xs.extend([shape.x - r, shape.x + r])
+            ys.extend([shape.y - r, shape.y + r])
 
     if not xs or not ys:
         # Fall back to static shapes if there are no active robot poses.

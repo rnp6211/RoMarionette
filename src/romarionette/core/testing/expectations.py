@@ -808,6 +808,41 @@ class ExpectationFacade:
                 self._commit(r)
         return metrics
 
+    def chaos_applied(
+        self,
+        session: Any,
+        *,
+        min_events: int = 1,
+        label: str = "chaos_applied",
+    ) -> ExpectationResult:
+        """Expect a chaos session to have fired at least ``min_events`` fault actions."""
+        if isinstance(min_events, bool) or not isinstance(min_events, int) or min_events < 0:
+            raise ValueError(f"min_events must be an int >= 0, got {min_events!r}.")
+        if session is None:
+            return self._commit(
+                self._make(
+                    name=label,
+                    passed=False,
+                    expected=f">= {min_events} chaos event(s)",
+                    actual="no active chaos session (None)",
+                    delta=float(-min_events),
+                    tolerance=float(min_events),
+                )
+            )
+        events_fired = int(session.stats.events_fired)
+        passed = events_fired >= min_events
+        profile_name = getattr(session, "profile_name", "unknown")
+        return self._commit(
+            self._make(
+                name=label,
+                passed=passed,
+                expected=f">= {min_events} chaos event(s) (profile={profile_name})",
+                actual=f"{events_fired} chaos event(s)",
+                delta=float(events_fired - min_events),
+                tolerance=float(min_events),
+            )
+        )
+
     def that(
         self,
         name: str,

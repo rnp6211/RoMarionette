@@ -178,6 +178,20 @@ def _render_perception_tile_svg(
             f'<text x="{panel_x + 8}" y="{py}" fill="#cbd5e1" font-family="monospace" font-size="8">{html.escape(str(pb["hud_summary"]), quote=True)}</text>'
         )
 
+    if frame.hud.active_chaos:
+        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"
+        if len(chaos_raw) > 40:
+            chaos_raw = chaos_raw[:37] + "...]"
+        pill_w = min(cam_w - 16, max(108, len(chaos_raw) * 6 + 14))
+        parts.append(
+            f'<rect x="{x + 8}" y="{vp_y + 6}" width="{pill_w}" height="18" '
+            f'fill="#451a03" fill-opacity="0.92" stroke="#f59e0b" stroke-width="1.2" rx="3"/>'
+        )
+        parts.append(
+            f'<text x="{x + 15}" y="{vp_y + 18}" fill="#fbbf24" font-family="monospace" '
+            f'font-size="9" font-weight="bold">{html.escape(chaos_raw, quote=True)}</text>'
+        )
+
     cap_y = vp_y + vp_h
     parts.append(f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#020617"/>')
     parts.append(
@@ -266,6 +280,29 @@ def _render_tile_svg(
             parts.append(
                 f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
             )
+
+    # Dynamic chaos-injected shapes (dashed amber highlight)
+    for shape in frame.dynamic_shapes:
+        sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, x, vp_y, tile_w, vp_h)
+        if shape.kind == "box":
+            bw = _scale_len(shape.width, bounds, tile_w, vp_h)
+            bh = _scale_len(shape.depth, bounds, tile_w, vp_h)
+            deg = -math.degrees(shape.yaw)
+            parts.append(
+                f'<rect x="{sx_s - bw * 0.5:.1f}" y="{sy_s - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+                f'fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5,3" '
+                f'transform="rotate({deg:.1f} {sx_s:.1f} {sy_s:.1f})"/>'
+            )
+        else:
+            rad = _scale_len(shape.radius, bounds, tile_w, vp_h)
+            parts.append(
+                f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" '
+                f'fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5,3"/>'
+            )
+        parts.append(
+            f'<text x="{sx_s:.1f}" y="{sy_s - 4:.1f}" fill="#fde68a" font-family="monospace" '
+            f'font-size="8" text-anchor="middle">{html.escape(shape.name, quote=True)}</text>'
+        )
 
     # Trajectory trails
     trails_to_draw: list[list[tuple[float, float]]] = []
@@ -369,6 +406,20 @@ def _render_tile_svg(
     parts.append(
         f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_pill}</text>'
     )
+    if frame.hud.active_chaos:
+        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"
+        if len(chaos_raw) > 54:
+            chaos_raw = chaos_raw[:51] + "...]"
+        pill_w = min(tile_w - 16, max(120, len(chaos_raw) * 6 + 14))
+        pill_x = x + tile_w - 8 - pill_w
+        parts.append(
+            f'<rect x="{pill_x}" y="{vp_y + 28}" width="{pill_w}" height="18" '
+            f'fill="#451a03" fill-opacity="0.92" stroke="#f59e0b" stroke-width="1.2" rx="3"/>'
+        )
+        parts.append(
+            f'<text x="{pill_x + 7}" y="{vp_y + 40}" fill="#fbbf24" font-family="monospace" '
+            f'font-size="9" font-weight="bold">{html.escape(chaos_raw, quote=True)}</text>'
+        )
 
     # Failure or Pass diagnostic card
     if frame.callout is not None:
