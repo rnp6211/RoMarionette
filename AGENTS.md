@@ -17,7 +17,7 @@ Read `docs/MASTER_PLAN.md` and `docs/ARCHITECTURE.md` first. Work on one phase/t
 - **Full Python Suites:**
   - `uv run pytest -v`
   - `uv run pytest -m integration -v`
-  - `uv run pytest tests/test_tui_pilot.py -v`
+  - `uv run pytest tests/tui/test_tui_pilot.py -v`
 - **All 3 Example Workspaces:**
   - `uv run romarionette ready --path examples/warehouse_fleet_sample` & `refs sync`
   - `uv run romarionette ready --path examples/warehouse_python_client_sample` & `refs sync`

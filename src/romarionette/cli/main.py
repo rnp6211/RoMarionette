@@ -29,18 +29,18 @@ from romarionette.core import (
     sync_refs,
     verify_coverage,
 )
-from romarionette.core.codegen import sync_workspace
-from romarionette.core.compare import compare_artifact_bundles, run_ab_comparison
-from romarionette.core.exporter import build_deploy_plan, write_export_bundle
-from romarionette.core.orchestrator import (
+from romarionette.core.artifacts.evidence import render_bundle_media
+from romarionette.core.artifacts.recorder import load_mcap_events
+from romarionette.core.artifacts.reporter import harvest_anomalies
+from romarionette.core.testing.compare import compare_artifact_bundles, run_ab_comparison
+from romarionette.core.testing.orchestrator import (
     TestRunConfig,
     compare_baseline_only,
     format_trend_report,
     run_test_session,
 )
-from romarionette.core.recorder import load_mcap_events
-from romarionette.core.reporter import harvest_anomalies
-from romarionette.core.visual_evidence import render_bundle_media
+from romarionette.core.workspace.codegen import sync_workspace
+from romarionette.core.workspace.exporter import build_deploy_plan, write_export_bundle
 from romarionette.tui import launch_tui
 
 _DEFAULT_WORKSPACE = Path(".")
@@ -302,7 +302,7 @@ def refs_sync(
     ] = _DEFAULT_WORKSPACE,
 ) -> None:
     """Synchronize external reference repositories."""
-    from romarionette.core.refs import resolve_workspace_refs_context
+    from romarionette.core.workspace.refs import resolve_workspace_refs_context
 
     try:
         profile, ref_sources = resolve_workspace_refs_context(path, target_override=target)

@@ -24,6 +24,6 @@
 | `marionette-movement` | Use when modifying chassis kinematics, drivetrain drivers, cmd_vel bounds, or wheel odometry | `.agents/skills/marionette-movement/SKILL.md` |
 | `marionette-navigation` | Use when working on SLAM, localization, TF trees, costmaps, or path planners | `.agents/skills/marionette-navigation/SKILL.md` |
 | `marionette-refs-lookup` | Use when looking up ROS 2, dependency, or RoMarionette APIs in .marionette/refs/ | `.agents/skills/marionette-refs-lookup/SKILL.md` |
-| `marionette-testing` | Use when writing, organizing, or debugging Marionette unit, simulation, or HIL tests: wave scheduling, @covers contract coverage, tiers, and /clock sim-time waits | `.agents/skills/marionette-testing/SKILL.md` |
+| `marionette-testing` | Use when writing, organizing, or debugging Marionette unit, Tier 1, Tier 1 perception, Tier 2, Tier 3, or HIL tests: isolated scopes, step evidence, expectations, invariants, @covers contracts, and /clock sim-time waits | `.agents/skills/marionette-testing/SKILL.md` |
 | `marionette-vision` | Use when modifying camera, depth, point-cloud, or perception nodes and vision contracts | `.agents/skills/marionette-vision/SKILL.md` |
 <!-- MARIONETTE:END -->

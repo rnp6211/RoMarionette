@@ -13,23 +13,31 @@ from typing import Any
 
 import pytest
 
-from romarionette.core.expectations import ExpectationFacade, ExpectationLedger
-from romarionette.core.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
-from romarionette.core.orchestrator import CaseReport, render_junit_xml
-from romarionette.core.profiler import (
+from romarionette.core.artifacts.evidence import (
+    EvidenceRecorder,
+    load_sdf_map_geometry,
+    render_bundle_media,
+)
+from romarionette.core.artifacts.profiler import (
     DeepProfilerManager,
     SessionProfiler,
     evaluate_budgets,
     render_rss_cpu_timeline_svg,
 )
-from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
-from romarionette.core.reporter import RunSummary, format_root_cause_card, write_artifact_bundle
-from romarionette.core.runner import WAVE_ORDER
-from romarionette.core.schema import DEFAULT_PRIORITY, MarionetteConfig, load_workspace_config
-from romarionette.core.visual_evidence import (
-    EvidenceRecorder,
-    load_sdf_map_geometry,
-    render_bundle_media,
+from romarionette.core.artifacts.recorder import RecordedEvent, RollingRingBuffer
+from romarionette.core.artifacts.reporter import (
+    RunSummary,
+    format_root_cause_card,
+    write_artifact_bundle,
+)
+from romarionette.core.sim.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
+from romarionette.core.testing.expectations import ExpectationFacade, ExpectationLedger
+from romarionette.core.testing.orchestrator import CaseReport, render_junit_xml
+from romarionette.core.testing.runner import WAVE_ORDER
+from romarionette.core.workspace.schema import (
+    DEFAULT_PRIORITY,
+    MarionetteConfig,
+    load_workspace_config,
 )
 
 _HELPERS_KEY = "_marionette_helpers"
@@ -674,7 +682,7 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
     inv_cfg = manifest.testing.invariants if manifest is not None else None
     map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
     if backend_name == "ros2":
-        from romarionette.core.ros_backend import Ros2SimBackend
+        from romarionette.core.sim.ros_backend import Ros2SimBackend
 
         if manifest is None:
             raise pytest.UsageError(

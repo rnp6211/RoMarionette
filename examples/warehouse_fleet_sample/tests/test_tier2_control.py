@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from romarionette.core.sim_bridge import Pose
+from romarionette.core.sim.bridge import Pose
 from romarionette.pytest_plugin.markers import covers
 
 

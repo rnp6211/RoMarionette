@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from romarionette.core.codegen import compute_config_sha256
-from romarionette.core.schema import load_workspace_config
+from romarionette.core.workspace.codegen import compute_config_sha256
+from romarionette.core.workspace.schema import load_workspace_config
 
 _FLEET_MANIFEST = Path(__file__).resolve().parents[2] / "warehouse_fleet_sample" / "marionette.yaml"
 

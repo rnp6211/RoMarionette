@@ -85,7 +85,7 @@ def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
     """Load performance budgets, artifact sparklines, and optional live process metrics."""
     from datetime import datetime
 
-    from romarionette.core.profiler import sample_live_ros_processes
+    from romarionette.core.artifacts.profiler import sample_live_ros_processes
 
     config, error = load_optional_config(workspace_root)
     rtf_vals, rss_vals = _read_series_from_artifacts(workspace_root)
@@ -95,7 +95,7 @@ def load_profiler_snapshot(workspace_root: Path) -> ProfilerSnapshot:
     live_rss: float | None = None
     live_cpu: float | None = None
     try:
-        from romarionette.core.profiler import sample_process_metrics
+        from romarionette.core.artifacts.profiler import sample_process_metrics
 
         sample = sample_process_metrics(os.getpid())
         live_rss = float(sample.get("rss_mb")) if isinstance(sample, dict) else None

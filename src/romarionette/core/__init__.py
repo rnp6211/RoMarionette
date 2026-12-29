@@ -1,19 +1,23 @@
 """Core domain logic and manifest schemas for Marionette."""
 
-from romarionette.core.audit import (
-    AuditViolation,
-    audit_package_boundaries,
-    audit_python_file,
-    audit_workspace,
+from romarionette.core.artifacts.evidence import (
+    EvidenceFrame,
+    EvidenceRecorder,
+    FailureCallout,
+    HudSnapshot,
+    MapShape,
+    load_sdf_map_geometry,
+    render_bundle_media,
+    render_evidence_sheet_svg,
+    sample_evidence_frames,
+    stitch_comparison_video,
 )
-from romarionette.core.codegen import (
-    compute_config_sha256,
-    generate_mcu_header,
-    generate_ros_params,
-    generate_ts_bindings,
-    sync_generated,
+from romarionette.core.sim.bridge import (
+    Pose,
+    SimBridgeClient,
+    build_bridge_command,
 )
-from romarionette.core.compare import (
+from romarionette.core.testing.compare import (
     ComparisonReport,
     MetricSummary,
     StepDiff,
@@ -23,30 +27,22 @@ from romarionette.core.compare import (
     validate_compare_axes,
     write_comparison_artifacts,
 )
-from romarionette.core.coverage import (
+from romarionette.core.testing.coverage import (
     TIER_ORDER,
     CoverageEntry,
     CoverageGap,
     scan_covers_decorators,
     verify_coverage,
 )
-from romarionette.core.expectations import (
+from romarionette.core.testing.expectations import (
     ExpectationFacade,
     ExpectationFailure,
     ExpectationLedger,
     ExpectationResult,
     StepRecord,
 )
-from romarionette.core.invariants import PostStepInvariantAuditor
-from romarionette.core.refs import (
-    INDEX_FILENAME,
-    TARGET_PROFILES,
-    TargetProfileSpec,
-    build_index_markdown,
-    get_target_profile,
-    sync_refs,
-)
-from romarionette.core.runner import (
+from romarionette.core.testing.invariants import PostStepInvariantAuditor
+from romarionette.core.testing.runner import (
     WAVE_ORDER,
     ScenarioSequence,
     SuiteExecutionResult,
@@ -58,7 +54,28 @@ from romarionette.core.runner import (
     filter_by_tier,
     schedule_waves,
 )
-from romarionette.core.schema import (
+from romarionette.core.workspace.audit import (
+    AuditViolation,
+    audit_package_boundaries,
+    audit_python_file,
+    audit_workspace,
+)
+from romarionette.core.workspace.codegen import (
+    compute_config_sha256,
+    generate_mcu_header,
+    generate_ros_params,
+    generate_ts_bindings,
+    sync_generated,
+)
+from romarionette.core.workspace.refs import (
+    INDEX_FILENAME,
+    TARGET_PROFILES,
+    TargetProfileSpec,
+    build_index_markdown,
+    get_target_profile,
+    sync_refs,
+)
+from romarionette.core.workspace.schema import (
     DEFAULT_PRIORITY,
     PRIORITY_ALIASES,
     AuditConfig,
@@ -85,12 +102,7 @@ from romarionette.core.schema import (
     load_workspace_config,
     parse_priority,
 )
-from romarionette.core.sim_bridge import (
-    Pose,
-    SimBridgeClient,
-    build_bridge_command,
-)
-from romarionette.core.skills import (
+from romarionette.core.workspace.skills import (
     CORE_SKILLS_DIR,
     MANAGED_PREFIX,
     SkillInfo,
@@ -103,19 +115,7 @@ from romarionette.core.skills import (
     resolve_skills,
     sync_agent_skills,
 )
-from romarionette.core.visual_evidence import (
-    EvidenceFrame,
-    EvidenceRecorder,
-    FailureCallout,
-    HudSnapshot,
-    MapShape,
-    load_sdf_map_geometry,
-    render_bundle_media,
-    render_evidence_sheet_svg,
-    sample_evidence_frames,
-    stitch_comparison_video,
-)
-from romarionette.core.workspace import (
+from romarionette.core.workspace.workspace import (
     AGENTS_END,
     AGENTS_START,
     GITIGNORE_END,

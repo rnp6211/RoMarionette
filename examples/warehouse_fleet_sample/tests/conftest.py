@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from romarionette.core.harness import FakeSimBackend, MarionetteSimHelper
-from romarionette.core.sim_bridge import Pose
+from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim.bridge import Pose
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
@@ -73,7 +73,7 @@ class WarehouseSimBackend(FakeSimBackend):
 @pytest.fixture
 def marionette_topics() -> dict[str, str]:
     """Return SSoT topics from ``examples/warehouse_fleet_sample/marionette.yaml``."""
-    from romarionette.core.schema import load_workspace_config
+    from romarionette.core.workspace.schema import load_workspace_config
 
     return dict(load_workspace_config(_SAMPLE_ROOT / "marionette.yaml").topics)
 
@@ -96,8 +96,8 @@ def marionette_sim(request: pytest.FixtureRequest):
         .lower()
     )
     if backend_name == "ros2":
-        from romarionette.core.ros_backend import Ros2SimBackend
-        from romarionette.core.schema import load_workspace_config
+        from romarionette.core.sim.ros_backend import Ros2SimBackend
+        from romarionette.core.workspace.schema import load_workspace_config
 
         cfg = load_workspace_config(_SAMPLE_ROOT / "marionette.yaml")
         domain_id = request.config.getoption("--marionette-domain-id", default=None)

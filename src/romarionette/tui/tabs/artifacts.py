@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from romarionette.core.recorder import RecordedEvent, load_recorded_events
+from romarionette.core.artifacts.recorder import RecordedEvent, load_recorded_events
 
 TAB_ID = "artifacts"
 TAB_TITLE = "Artifacts"

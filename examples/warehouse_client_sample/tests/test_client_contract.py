@@ -8,8 +8,8 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from romarionette.cli.main import app
-from romarionette.core.codegen import check_client_generated_freshness, compute_config_sha256
-from romarionette.core.schema import load_client_config, load_workspace_config
+from romarionette.core.workspace.codegen import check_client_generated_freshness, compute_config_sha256
+from romarionette.core.workspace.schema import load_client_config, load_workspace_config
 
 _EXAMPLES_ROOT = Path(__file__).resolve().parents[2]
 runner = CliRunner()

@@ -12,10 +12,10 @@ from romarionette.agent.protocol import (
     encode_frame,
     render_vision_preview_svg,
 )
-from romarionette.core.codegen import compute_config_sha256
-from romarionette.core.recorder import load_recorded_events
-from romarionette.core.schema import load_workspace_config
-from romarionette.core.workspace import run_doctor
+from romarionette.core.artifacts.recorder import load_recorded_events
+from romarionette.core.workspace.codegen import compute_config_sha256
+from romarionette.core.workspace.schema import load_workspace_config
+from romarionette.core.workspace.workspace import run_doctor
 
 
 def _ascii_url_box(url: str) -> str:

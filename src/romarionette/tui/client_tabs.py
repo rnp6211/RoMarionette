@@ -8,15 +8,15 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.codegen import (
+from romarionette.core.workspace.codegen import (
     check_client_generated_freshness,
     compute_config_sha256,
     resolve_client_contract,
     sync_client_generated,
 )
-from romarionette.core.schema import load_client_config
-from romarionette.core.skills import format_skill_sync_report, sync_agent_skills
-from romarionette.core.workspace import DoctorCheck, ready_workspace, run_doctor
+from romarionette.core.workspace.schema import load_client_config
+from romarionette.core.workspace.skills import format_skill_sync_report, sync_agent_skills
+from romarionette.core.workspace.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs.control import ActionResult
 from romarionette.tui.tabs.dev_refs import SkillItem, list_skill_items
 
