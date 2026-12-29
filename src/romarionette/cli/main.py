@@ -39,6 +39,7 @@ from romarionette.core.testing.orchestrator import (
     compare_baseline_only,
     format_trend_report,
     run_test_session,
+    validate_chaos_profile,
 )
 from romarionette.core.workspace.codegen import sync_workspace
 from romarionette.core.workspace.exporter import build_deploy_plan, write_export_bundle
@@ -427,6 +428,14 @@ def test(
             help="Override testing.require_expectations gate (off|warn|error).",
         ),
     ] = None,
+    chaos: Annotated[
+        str | None,
+        typer.Option("--chaos", help="Activate a named chaos profile from marionette.yaml."),
+    ] = None,
+    chaos_seed: Annotated[
+        int | None,
+        typer.Option("--chaos-seed", help="Override the deterministic seed for --chaos."),
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print planned domain and waves without running.")
     ] = False,
@@ -437,6 +446,10 @@ def test(
         parsed_tier = _parse_cli_tier(tier)
         if stage is not None and not stage.strip():
             raise ValueError("Stage must be a non-empty string.")
+        try:
+            validated_chaos = validate_chaos_profile(config, chaos)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--chaos") from exc
         if trend:
             typer.echo(format_trend_report(path))
             return
@@ -470,6 +483,8 @@ def test(
             output_dir=output,
             render_media=render_media,
             require_expectations=require_expectations,
+            chaos_profile=validated_chaos,
+            chaos_seed=chaos_seed,
             dry_run=dry_run,
         )
         outcome = run_test_session(path, config, run_cfg)
@@ -519,6 +534,14 @@ def compare(
     cand_config: Annotated[
         Path | None, typer.Option("--cand-config", help="Candidate config override path.")
     ] = None,
+    chaos_a: Annotated[
+        str | None,
+        typer.Option("--chaos-a", help="Baseline chaos profile ('none' or profile name)."),
+    ] = None,
+    chaos_b: Annotated[
+        str | None,
+        typer.Option("--chaos-b", help="Candidate chaos profile ('none' or profile name)."),
+    ] = None,
     base_dir: Annotated[
         Path | None, typer.Option("--base-dir", help="Offline baseline artifact bundle dir.")
     ] = None,
@@ -556,6 +579,10 @@ def compare(
         if base_dir is not None or cand_dir is not None:
             if base_dir is None or cand_dir is None:
                 raise ValueError("Offline compare requires both --base-dir and --cand-dir.")
+            if chaos_a is not None or chaos_b is not None:
+                raise ValueError(
+                    "--chaos-a/--chaos-b cannot be combined with offline --base-dir/--cand-dir."
+                )
             report = compare_artifact_bundles(base_dir, cand_dir, output_dir=output)
         else:
             config = load_workspace_config(path / "marionette.yaml")
@@ -567,6 +594,8 @@ def compare(
                 cand_ref=cand_ref,
                 base_config=base_config,
                 cand_config=cand_config,
+                chaos_a=chaos_a,
+                chaos_b=chaos_b,
                 rounds=rounds,
                 suite=suite,
                 tier=parsed_tier,
