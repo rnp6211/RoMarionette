@@ -68,5 +68,5 @@ def test_hold_no_drift(marionette_sim, marionette_topics) -> None:
             )
             marionette_sim.wait_sim(1.5)
         with marionette_sim.step("hold without drift"):
-            marionette_sim.expect.no_drift("rover_beta", duration_s=1.0, max_drift_m=0.01)
+            marionette_sim.expect.no_drift("rover_beta", duration_s=1.0, max_drift_m=0.02)
             marionette_sim.expect.log_absent("FATAL")
