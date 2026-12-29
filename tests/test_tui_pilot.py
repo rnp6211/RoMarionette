@@ -360,3 +360,116 @@ def test_pilot_all_robot_and_client_control_buttons_show_feedback(tmp_path: Path
 
     asyncio.run(_run_robot())
     asyncio.run(_run_client())
+
+
+def test_pilot_artifacts_toolbar_keyboard_focus_and_shortcuts(tmp_path: Path) -> None:
+    import json
+
+    artifacts_dir = tmp_path / ".marionette" / "artifacts"
+    run_a = artifacts_dir / "20260101_010000_base"
+    run_b = artifacts_dir / "20260102_010000_cand"
+    for run_dir, suite in ((run_a, "base"), (run_b, "cand")):
+        run_dir.mkdir(parents=True)
+        (run_dir / "summary.json").write_text(
+            json.dumps({"passed": True, "suite": suite}), encoding="utf-8"
+        )
+        (run_dir / "expectations.json").write_text(
+            json.dumps(
+                {
+                    "summary": {"total": 1, "passed": 1, "failed": 0, "invariants_failed": 0},
+                    "expectations": [
+                        {
+                            "name": "dock_pose",
+                            "passed": True,
+                            "expected": "0.0",
+                            "actual": "0.01",
+                            "delta": 0.01,
+                            "unit": "m",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    # Nested child suite bundle inside run_b (matching ros-e2e_* layout)
+    child_meta = run_b / "tier2_control" / "raw_frames" / "frames_meta.json"
+    child_meta.parent.mkdir(parents=True)
+    child_meta.write_text(json.dumps({"frames": []}), encoding="utf-8")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("4")
+            await pilot.pause(0.3)
+
+            # Keyboard toolbar focus & cycling
+            await pilot.press("b")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "btn-artifact-render"
+
+            await pilot.press("l")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "btn-artifact-compare"
+
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "artifacts-runs-table"
+
+            # [v] renders selected run (descending into child suite bundles)
+            await pilot.press("v")
+            await pilot.pause(0.5)
+            preview = str(app.query_one("#artifact-preview", Static).render())
+            assert "Render [" in preview
+            assert "tier2_control" in preview
+            mirror = str(app.query_one("#cli-mirror-bar", Static).render())
+            assert "romarionette render" in mirror
+
+            # [p] compares latest 2 runs in background worker
+            await pilot.press("p")
+            await pilot.pause(0.5)
+            preview = str(app.query_one("#artifact-preview", Static).render())
+            assert "A/B Compare [" in preview
+            assert (artifacts_dir / "compare_latest" / "comparison.json").is_file()
+            mirror = str(app.query_one("#cli-mirror-bar", Static).render())
+            assert "romarionette compare" in mirror
+
+            # Direct mouse click also activates buttons
+            await pilot.click("#btn-artifact-render")
+            await pilot.pause(0.4)
+            assert "Render [" in str(app.query_one("#artifact-preview", Static).render())
+
+            await pilot.click("#btn-artifact-compare")
+            await pilot.pause(0.4)
+            assert "A/B Compare [" in str(app.query_one("#artifact-preview", Static).render())
+
+    asyncio.run(_run())
+
+
+def test_pilot_artifacts_render_uses_selected_row(tmp_path: Path) -> None:
+    artifacts_dir = tmp_path / ".marionette" / "artifacts"
+    run_old = artifacts_dir / "20260101_old"
+    run_new = artifacts_dir / "20260102_new"
+    for run_dir in (run_old, run_new):
+        run_dir.mkdir(parents=True)
+        (run_dir / "summary.json").write_text('{"passed": true}', encoding="utf-8")
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("4")
+            await pilot.pause(0.3)
+            tbl = app.query_one("#artifacts-runs-table", DataTable)
+            assert tbl.row_count == 2
+            # Row 0 is newest (20260102_new); row 1 is older (20260101_old)
+            tbl.move_cursor(row=1)
+            await pilot.pause()
+            await pilot.press("v")
+            await pilot.pause(0.5)
+            preview = str(app.query_one("#artifact-preview", Static).render())
+            assert "20260101_old" in preview
+
+    asyncio.run(_run())

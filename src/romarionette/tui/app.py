@@ -131,7 +131,8 @@ _ROBOT_HELP_TEXT = (
     "Actions\n"
     "  r  Ready    s  Sync     a  Audit    d  Doctor   e  Soft E-Stop\n"
     "  t  Dry-Run  c  Coverage m  --changed x Run All  n  Sample Now\n"
-    "  g  Auto-Ref f  RefsSync k  SyncSkills i INDEX.md  ?  Help  q  Quit"
+    "  v  Render   p  Compare  g  Auto-Ref f  RefsSync k  SyncSkills\n"
+    "  i  INDEX.md ?  Help     q  Quit"
 )
 
 _SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -243,6 +244,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
         "tests": ("#btn-test-dry", "#tests-table", "#tests-log"),
         "profiler": ("#btn-prof-sample", "#profiler-table"),
         "artifacts": (
+            "#btn-artifact-render",
             "#artifacts-runs-table",
             "#timeline-filter",
             "#artifacts-timeline-table",
@@ -267,6 +269,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
         ),
         "tests": ("#btn-test-dry", "#btn-coverage", "#btn-test-changed", "#btn-test-all"),
         "profiler": ("#btn-prof-sample", "#btn-prof-auto"),
+        "artifacts": ("#btn-artifact-render", "#btn-artifact-compare"),
         "dev_refs": ("#btn-refs-sync", "#btn-show-index", "#btn-dev-refresh"),
     }
 
@@ -303,6 +306,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("m", "run_action('test_changed')", "--changed", show=False),
             Binding("x", "run_action('test_all')", "Run All", show=False),
             Binding("n", "refresh_active", "Sample", show=False),
+            Binding("v", "artifact_render", "Render", show=False),
+            Binding("p", "artifact_compare", "Compare", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
             Binding("k", "run_action('skills_sync')", "Skills", show=False),
             Binding("i", "show_index", "INDEX", show=False),
@@ -388,12 +393,12 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
                 with TabPane(artifacts.TAB_TITLE, id=artifacts.TAB_ID):
                     yield Static(
-                        "Run bundles & timeline  •  j/k Move  Enter Inspect  / Filter  Esc Back",
+                        "Run bundles & timeline  •  [v] Render  [p] Compare  Enter Inspect  / Filter  Esc Back",
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
                         yield _cmd_button("[v] Render Evidence", button_id="btn-artifact-render")
-                        yield _cmd_button("[b] Compare Latest 2", button_id="btn-artifact-compare")
+                        yield _cmd_button("[p] Compare Latest 2", button_id="btn-artifact-compare")
                     yield Static("Recorded Runs", classes="panel-title")
                     yield DataTable(id="artifacts-runs-table", cursor_type="row")
                     yield Input(
@@ -867,6 +872,139 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
             self.call_from_thread(_apply)
 
+        def _selected_artifact_run(self) -> artifacts.ArtifactRunItem | None:
+            if not self._runs:
+                return None
+            table = self.query_one("#artifacts-runs-table", DataTable)
+            row_idx = table.cursor_row
+            if 0 <= row_idx < len(self._runs):
+                return self._runs[row_idx]
+            return self._runs[0]
+
+        def action_artifact_render(self) -> None:
+            selected = self._selected_artifact_run()
+            if selected is None:
+                self.query_one("#artifact-preview", Static).update("No recorded runs to render.")
+                return
+            run_dir = selected.path
+            cli_cmd = f"romarionette render {run_dir}"
+            self._set_mirror_bar(cli_cmd)
+            self._start_spinner("Render Evidence")
+            self.query_one("#artifact-preview", Static).update(
+                f"▶ Rendering evidence for {run_dir.name}..."
+            )
+
+            def _bg() -> None:
+                try:
+                    from romarionette.core.visual_evidence import render_bundle_media
+
+                    if (run_dir / "raw_frames" / "frames_meta.json").is_file():
+                        targets = [run_dir]
+                    else:
+                        targets = sorted(
+                            child
+                            for child in run_dir.iterdir()
+                            if child.is_dir()
+                            and (child / "raw_frames" / "frames_meta.json").is_file()
+                        )
+                    if not targets:
+                        status = render_bundle_media(run_dir, formats=("png", "mp4"))
+                        lines = [
+                            (
+                                f"Render [{status['status']}] for {run_dir.name}: "
+                                f"outputs={status.get('outputs', [])} "
+                                f"reason={status.get('reason', '')}"
+                            )
+                        ]
+                        ok = status.get("status") != "error"
+                    else:
+                        lines = []
+                        ok = True
+                        for target in targets:
+                            status = render_bundle_media(target, formats=("png", "mp4"))
+                            if status.get("status") == "error":
+                                ok = False
+                            label = (
+                                f"{run_dir.name}/{target.name}"
+                                if target != run_dir
+                                else run_dir.name
+                            )
+                            lines.append(
+                                f"Render [{status['status']}] for {label}: "
+                                f"outputs={status.get('outputs', [])} "
+                                f"reason={status.get('reason', '')}"
+                            )
+                    output = "\n".join(lines)
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    output = f"Render [error] for {run_dir.name}: {exc}"
+
+                def _apply() -> None:
+                    elapsed = self._stop_spinner("Render Evidence", ok=ok)
+                    self.query_one("#artifact-preview", Static).update(output)
+                    self.notify(
+                        f"Render Evidence {'OK' if ok else 'FAILED'} ({elapsed:.1f}s)",
+                        title="Render Evidence",
+                        severity="information" if ok else "error",
+                    )
+
+                self.call_from_thread(_apply)
+
+            self.run_worker(
+                _bg,
+                thread=True,
+                exclusive=True,
+                group="cockpit-action",
+            )
+
+        def action_artifact_compare(self) -> None:
+            if len(self._runs) < 2:
+                self.query_one("#artifact-preview", Static).update(
+                    "Need at least 2 recorded runs for A/B compare."
+                )
+                return
+            cand_dir = self._runs[0].path
+            base_dir = self._runs[1].path
+            out_dir = self._workspace_root / ".marionette" / "artifacts" / "compare_latest"
+            cli_cmd = f"romarionette compare --base-dir {base_dir} --cand-dir {cand_dir}"
+            self._set_mirror_bar(cli_cmd)
+            self._start_spinner("A/B Compare")
+            self.query_one("#artifact-preview", Static).update(
+                f"▶ Comparing {base_dir.name} vs {cand_dir.name}..."
+            )
+
+            def _bg() -> None:
+                try:
+                    from romarionette.core.compare import compare_artifact_bundles
+
+                    rep = compare_artifact_bundles(base_dir, cand_dir, output_dir=out_dir)
+                    ok = True
+                    output = (
+                        f"A/B Compare [{rep.verdict}]: {rep.base_label} vs {rep.cand_label}\n"
+                        f"Saved: {out_dir / 'comparison.json'}"
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    output = f"A/B Compare [error]: {exc}"
+
+                def _apply() -> None:
+                    elapsed = self._stop_spinner("A/B Compare", ok=ok)
+                    self.query_one("#artifact-preview", Static).update(output)
+                    self.notify(
+                        f"A/B Compare {'OK' if ok else 'FAILED'} ({elapsed:.1f}s)",
+                        title="A/B Compare",
+                        severity="information" if ok else "error",
+                    )
+
+                self.call_from_thread(_apply)
+
+            self.run_worker(
+                _bg,
+                thread=True,
+                exclusive=True,
+                group="cockpit-action",
+            )
+
         def on_button_pressed(self, event: Button.Pressed) -> None:
             bid = event.button.id
             mapping = {
@@ -899,39 +1037,9 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 self._start_spinner("Audit Refresh")
                 self._request_tab_load("dev_refs", force=True)
             elif bid == "btn-artifact-render":
-                if not self._runs:
-                    self.query_one("#artifact-preview", Static).update(
-                        "No recorded runs to render."
-                    )
-                else:
-                    from romarionette.core.visual_evidence import render_bundle_media
-
-                    run_dir = self._runs[0].path
-                    status = render_bundle_media(run_dir, formats=("png", "mp4"))
-                    self.query_one("#artifact-preview", Static).update(
-                        f"Render [{status['status']}] for {run_dir.name}: "
-                        f"outputs={status.get('outputs', [])} reason={status.get('reason', '')}"
-                    )
-                    self._set_mirror_bar(f"romarionette render {run_dir}")
+                self.action_artifact_render()
             elif bid == "btn-artifact-compare":
-                if len(self._runs) < 2:
-                    self.query_one("#artifact-preview", Static).update(
-                        "Need at least 2 recorded runs for A/B compare."
-                    )
-                else:
-                    from romarionette.core.compare import compare_artifact_bundles
-
-                    cand_dir = self._runs[0].path
-                    base_dir = self._runs[1].path
-                    out_dir = self._workspace_root / ".marionette" / "artifacts" / "compare_latest"
-                    rep = compare_artifact_bundles(base_dir, cand_dir, output_dir=out_dir)
-                    self.query_one("#artifact-preview", Static).update(
-                        f"A/B Compare [{rep.verdict}]: {rep.base_label} vs {rep.cand_label}\n"
-                        f"Saved: {out_dir / 'comparison.json'}"
-                    )
-                    self._set_mirror_bar(
-                        f"romarionette compare --base-dir {base_dir} --cand-dir {cand_dir}"
-                    )
+                self.action_artifact_compare()
 
         def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
             tid = event.data_table.id
