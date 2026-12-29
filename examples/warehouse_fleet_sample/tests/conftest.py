@@ -40,6 +40,7 @@ class WarehouseSimBackend(FakeSimBackend):
         self._ctrl = DockMissionController(target_xy=(1.0, 0.0), arrival_tol_m=0.03)
         self._ctrl.start()
         self._cmd_zeroed = False
+        self._alpha_cmd: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def set_entity_pose(self, entity: str, pose: Pose) -> bool:
         ok = super().set_entity_pose(entity, pose)
@@ -48,11 +49,18 @@ class WarehouseSimBackend(FakeSimBackend):
             self._ctrl.pose = (pose.x, pose.y, pose.yaw)
             self._ctrl.start()
             self._cmd_zeroed = False
+        elif entity == "rover_alpha":
+            self._alpha_cmd = (0.0, 0.0, 0.0)
         return ok
 
-    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
+    def publish_cmd_vel(
+        self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
+    ) -> bool:
+        if topic == "/rover_alpha/cmd_vel":
+            self._alpha_cmd = (float(vx), float(vy), float(wz))
+            return super().publish_cmd_vel(vx, vy, wz, topic=topic)
         self._cmd_zeroed = vx == 0.0 and vy == 0.0 and wz == 0.0
-        return super().publish_cmd_vel(vx, vy, wz)
+        return super().publish_cmd_vel(vx, vy, wz, topic=topic)
 
     def spin_once(self, timeout_s: float = 0.1) -> None:
         super().spin_once(timeout_s)
@@ -66,7 +74,20 @@ class WarehouseSimBackend(FakeSimBackend):
             z=0.0,
             yaw=self._ctrl.pose[2],
         )
+        avx, avy, awz = self._alpha_cmd
+        if avx != 0.0 or avy != 0.0 or awz != 0.0:
+            import math
+
+            cur = self.poses.get("rover_alpha", Pose(0.0, 1.0, 0.15, 0.0))
+            nyaw = cur.yaw + awz * timeout_s
+            self.poses["rover_alpha"] = Pose(
+                x=cur.x + (avx * math.cos(cur.yaw) - avy * math.sin(cur.yaw)) * timeout_s,
+                y=cur.y + (avx * math.sin(cur.yaw) + avy * math.cos(cur.yaw)) * timeout_s,
+                z=cur.z,
+                yaw=nyaw,
+            )
         self.topic_ages["/odom"] = 0.01
+        self.topic_ages["/rover_alpha/odom"] = 0.01
         self.topic_ages["/vision/beacons"] = 0.02
 
 

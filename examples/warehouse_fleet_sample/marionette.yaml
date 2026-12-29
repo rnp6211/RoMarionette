@@ -23,6 +23,7 @@ topics:
   clock: "/clock"
   odom: "/odom"
   rover_alpha_odom: "/rover_alpha/odom"
+  rover_alpha_cmd_vel: "/rover_alpha/cmd_vel"
   beacons: "/vision/beacons"
   beacons_debug: "/vision/beacons/debug"
   cmd_vel: "/cmd_vel"
@@ -100,6 +101,10 @@ subsystems:
         required_tier: 2
         priority: P2
         wave: mutating-slow
+      - id: r1_manual_r2_auto_chaos_coexistence
+        required_tier: 2
+        priority: P1
+        wave: mutating-fast
 
 test_suites:
   unit:
@@ -149,7 +154,7 @@ audit:
 
 testing:
   require_expectations: error
-  evidence_max_tiles: 16
+  evidence_max_tiles: 20
   invariants:
     enabled: true
     clock_advancing: true

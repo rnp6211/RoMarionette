@@ -29,6 +29,7 @@ def generate_launch_description() -> LaunchDescription:
             "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
             "/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
             "/rover_alpha/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
+            "/rover_alpha/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/world/warehouse_arena/control@ros_gz_interfaces/srv/ControlWorld",
             "/world/warehouse_arena/set_pose@ros_gz_interfaces/srv/SetEntityPose",
