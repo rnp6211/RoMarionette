@@ -358,3 +358,76 @@ def test_step_ribbon_overlay_preserves_center_arena_when_pillow_present() -> Non
         alpha=0.95,
     )
     assert out.getpixel((480, 300)) == (56, 189, 248, 255)
+
+
+def test_evidence_frame_omits_empty_pose_history_and_helper_skips_duplication() -> None:
+    from romarionette.core.harness import FakeSimBackend, MarionetteSimHelper
+    from romarionette.core.sim_bridge import Pose
+
+    backend = FakeSimBackend()
+    backend.poses["rover"] = Pose(0.0, 0.0, 0.0, 0.0)
+    backend.pose_history = lambda: {"rover": [{"sim_time": 0.0, "x": 0.0, "y": 0.0}]}  # type: ignore[method-assign]
+    helper = MarionetteSimHelper(backend)
+    with helper.step("drive"):
+        for step in range(1, 5):
+            backend.poses["rover"] = Pose(step * 0.1, 0.0, 0.0, 0.0)
+            helper.wait_sim(0.1)
+
+    assert len(helper.evidence_recorder.frames) >= 3
+    for frame in helper.evidence_recorder.frames:
+        assert frame.pose_history == {}
+        assert "pose_history" not in frame.to_dict()
+
+    # Forensics still captures backend pose_history once at teardown
+    forensics = helper.capture_forensics(["rover"])
+    assert "pose_history" in forensics
+
+
+def test_build_frame_trails_derives_segments_and_splits_on_teleport() -> None:
+    from romarionette.core.sim_bridge import Pose
+    from romarionette.core.visual_evidence import build_frame_trails
+
+    frames = [
+        EvidenceFrame(
+            frame_idx=0,
+            sim_time_s=0.0,
+            hud=HudSnapshot(sim_time_s=0.0),
+            poses={"r": Pose(0.0, 0.0, 0.0, 0.0)},
+        ),
+        EvidenceFrame(
+            frame_idx=1,
+            sim_time_s=0.1,
+            hud=HudSnapshot(sim_time_s=0.1),
+            poses={"r": Pose(0.1, 0.0, 0.0, 0.0)},
+        ),
+        EvidenceFrame(
+            frame_idx=2,
+            sim_time_s=0.2,
+            hud=HudSnapshot(sim_time_s=0.2),
+            poses={"r": Pose(0.2, 0.0, 0.0, 0.0)},
+        ),
+        # Teleport jump > 0.5m starts a new segment
+        EvidenceFrame(
+            frame_idx=3,
+            sim_time_s=0.3,
+            hud=HudSnapshot(sim_time_s=0.3),
+            poses={"r": Pose(2.0, 0.0, 0.0, 0.0)},
+        ),
+        EvidenceFrame(
+            frame_idx=4,
+            sim_time_s=0.4,
+            hud=HudSnapshot(sim_time_s=0.4),
+            poses={"r": Pose(2.1, 0.0, 0.0, 0.0)},
+        ),
+    ]
+    trails = build_frame_trails(frames, max_points=60, teleport_jump_m=0.5)
+    assert len(trails) == 5
+    # Frame 2 has 1 continuous segment of 3 points
+    assert trails[2]["r"] == [[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)]]
+    # Frame 4 has 2 segments split across the teleport jump
+    assert trails[4]["r"] == [[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)], [(2.0, 0.0), (2.1, 0.0)]]
+
+    # SVG draws trajectory polyline from sequential poses even with empty pose_history
+    svg = render_evidence_sheet_svg(frames, suite="trail", git_commit="abc")
+    ET.fromstring(svg)
+    assert "<polyline" in svg

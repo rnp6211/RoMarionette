@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import importlib.util
+import itertools
 import json
 import math
 import shutil
@@ -93,12 +94,11 @@ class EvidenceFrame:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
-        return {
+        data: dict[str, Any] = {
             "frame_idx": self.frame_idx,
             "sim_time_s": round(self.sim_time_s, 4),
             "hud": asdict(self.hud),
             "poses": {k: asdict(v) for k, v in self.poses.items()},
-            "pose_history": self.pose_history,
             "keyframe": self.keyframe,
             "hold_s": self.hold_s,
             "caption": self.caption,
@@ -109,6 +109,9 @@ class EvidenceFrame:
             "expected_targets": self.expected_targets,
             "step_event": self.step_event,
         }
+        if self.pose_history:
+            data["pose_history"] = self.pose_history
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvidenceFrame:
@@ -650,6 +653,43 @@ def _render_perception_tile_svg(
     return "\n".join(parts)
 
 
+def build_frame_trails(
+    frames: list[EvidenceFrame],
+    *,
+    max_points: int = 60,
+    teleport_jump_m: float = 0.5,
+) -> list[dict[str, list[list[tuple[float, float]]]]]:
+    """Derive segmented per-entity trajectory trails from sequential frame poses."""
+    history: dict[str, list[tuple[float, float]]] = {}
+    out: list[dict[str, list[list[tuple[float, float]]]]] = []
+    for frame in frames:
+        for entity, pose in frame.poses.items():
+            pts = history.setdefault(entity, [])
+            pts.append((float(pose.x), float(pose.y)))
+            if len(pts) > max_points:
+                del pts[: len(pts) - max_points]
+        per_entity: dict[str, list[list[tuple[float, float]]]] = {}
+        if frame.pose_history:
+            for entity, raw_trail in frame.pose_history.items():
+                if len(raw_trail) >= 2:
+                    per_entity[entity] = [
+                        [(float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in raw_trail]
+                    ]
+        else:
+            for entity, pts in history.items():
+                if len(pts) < 2:
+                    continue
+                segments: list[list[tuple[float, float]]] = [[pts[0]]]
+                for prev, cur in itertools.pairwise(pts):
+                    if math.hypot(cur[0] - prev[0], cur[1] - prev[1]) > teleport_jump_m:
+                        segments.append([cur])
+                    else:
+                        segments[-1].append(cur)
+                per_entity[entity] = [seg for seg in segments if len(seg) >= 2]
+        out.append(per_entity)
+    return out
+
+
 def _render_tile_svg(
     frame: EvidenceFrame,
     *,
@@ -662,6 +702,7 @@ def _render_tile_svg(
     bounds: tuple[float, float, float, float],
     map_shapes: list[MapShape],
     footprint_map: dict[str, MapShape],
+    trail_segments: dict[str, list[list[tuple[float, float]]]] | None = None,
 ) -> str:
     if frame.perception_boxes is not None:
         return _render_perception_tile_svg(
@@ -730,13 +771,23 @@ def _render_tile_svg(
             )
 
     # Trajectory trails
-    for trail in frame.pose_history.values():
-        if len(trail) < 2:
+    trails_to_draw: list[list[tuple[float, float]]] = []
+    if trail_segments is not None:
+        for segs in trail_segments.values():
+            trails_to_draw.extend(segs)
+    else:
+        for raw_trail in frame.pose_history.values():
+            if len(raw_trail) >= 2:
+                trails_to_draw.append(
+                    [(float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in raw_trail]
+                )
+    for seg in trails_to_draw:
+        if len(seg) < 2:
             continue
         pts = " ".join(
-            f"{_world_to_screen(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[0]:.1f},"
-            f"{_world_to_screen(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[1]:.1f}"
-            for p in trail
+            f"{_world_to_screen(px, py, bounds, x, vp_y, tile_w, vp_h)[0]:.1f},"
+            f"{_world_to_screen(px, py, bounds, x, vp_y, tile_w, vp_h)[1]:.1f}"
+            for px, py in seg
         )
         parts.append(
             f'<polyline points="{pts}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,2" opacity="0.8"/>'
@@ -902,6 +953,8 @@ def render_evidence_sheet_svg(
             f'font-family="sans-serif" font-size="13" text-anchor="middle">No evidence frames recorded.</text>'
         )
     else:
+        all_trails = build_frame_trails(frames)
+        trail_by_idx = {f.frame_idx: all_trails[i] for i, f in enumerate(frames)}
         for i, frame in enumerate(selected):
             col = i % cols
             row = i // cols
@@ -919,6 +972,7 @@ def render_evidence_sheet_svg(
                     bounds=bounds,
                     map_shapes=shapes,
                     footprint_map=footprint_map,
+                    trail_segments=trail_by_idx.get(frame.frame_idx),
                 )
             )
     parts.append("</svg>\n")
@@ -1233,6 +1287,7 @@ def _draw_frame_pillow(
     bounds: tuple[float, float, float, float],
     map_shapes: list[MapShape],
     override_callout_mode: str | None = None,
+    trail_segments: dict[str, list[list[tuple[float, float]]]] | None = None,
 ) -> Any:
     """Render one ``EvidenceFrame`` into a Pillow RGBA image completely headlessly."""
     if frame.perception_boxes is not None:
@@ -1341,14 +1396,19 @@ def _draw_frame_pillow(
             )
 
     # Trajectory trails
-    for trail in frame.pose_history.values():
-        if len(trail) >= 2:
-            pts = [
-                _world_to_screen(
-                    float(p.get("x", 0.0)), float(p.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+    trails_to_draw: list[list[tuple[float, float]]] = []
+    if trail_segments is not None:
+        for segs in trail_segments.values():
+            trails_to_draw.extend(segs)
+    else:
+        for raw_trail in frame.pose_history.values():
+            if len(raw_trail) >= 2:
+                trails_to_draw.append(
+                    [(float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in raw_trail]
                 )
-                for p in trail
-            ]
+    for seg in trails_to_draw:
+        if len(seg) >= 2:
+            pts = [_world_to_screen(px, py, bounds, 0, hdr_h, w, vp_h) for px, py in seg]
             draw.line(pts, fill=(56, 189, 248, 255), width=3)
 
     # Expected target rings (both PASS and FAIL)
@@ -1601,6 +1661,8 @@ def render_bundle_media(
         return status
 
     bounds = _compute_world_bounds(frames, shapes)
+    all_trails = build_frame_trails(frames)
+    trail_by_idx = {f.frame_idx: all_trails[i] for i, f in enumerate(frames)}
     outputs: list[str] = []
     notes: list[str] = list(missing)
 
@@ -1618,7 +1680,11 @@ def render_bundle_media(
         )
         for idx, frame in enumerate(selected):
             tile = _draw_frame_pillow(
-                frame, size=(tile_w, tile_h), bounds=bounds, map_shapes=shapes
+                frame,
+                size=(tile_w, tile_h),
+                bounds=bounds,
+                map_shapes=shapes,
+                trail_segments=trail_by_idx.get(frame.frame_idx),
             )
             sheet.paste(tile, (gap + (idx % 4) * (tile_w + gap), gap + (idx // 4) * (tile_h + gap)))
         png_path = bundle_dir / "evidence_sheet.png"
@@ -1636,7 +1702,13 @@ def render_bundle_media(
 
             for idx, frame in enumerate(frames):
                 cur_step = (frame.hud.step_idx, frame.hud.step_title)
-                img = _draw_frame_pillow(frame, size=(960, 600), bounds=bounds, map_shapes=shapes)
+                img = _draw_frame_pillow(
+                    frame,
+                    size=(960, 600),
+                    bounds=bounds,
+                    map_shapes=shapes,
+                    trail_segments=all_trails[idx],
+                )
                 if (
                     frame.perception_boxes is None
                     and prev_step != cur_step
@@ -1689,6 +1761,7 @@ def render_bundle_media(
                         bounds=bounds,
                         map_shapes=shapes,
                         override_callout_mode=mode,
+                        trail_segments=all_trails[-1],
                     )
                     name = f"frame_{len(frame_files) + 1:05d}.png"
                     img.save(tmp_dir / name, format="PNG")
@@ -1833,6 +1906,7 @@ __all__ = [
     "HudSnapshot",
     "MapShape",
     "build_ffmpeg_concat_manifest",
+    "build_frame_trails",
     "compute_frame_durations",
     "load_sdf_map_geometry",
     "render_bundle_media",

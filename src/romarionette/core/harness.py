@@ -268,8 +268,6 @@ class MarionetteSimHelper:
         hz_map = {
             str(k): float(v) for k, v in (getattr(self._backend, "topic_hz", {}) or {}).items()
         }
-        history_fn = getattr(self._backend, "pose_history", None)
-        pose_hist = history_fn() if callable(history_fn) else {}
         expected_targets = [
             {
                 "entity": r.entity,
@@ -295,7 +293,6 @@ class MarionetteSimHelper:
             sim_time_s=self.sim_time(),
             hud=hud,
             poses=self._snapshot_poses(),
-            pose_history=pose_hist,
             keyframe=keyframe,
             hold_s=hold_s,
             caption=caption,
