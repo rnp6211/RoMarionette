@@ -352,12 +352,12 @@ class ExpectationFacade:
             tolerance=xy_tol,
             entity=entity,
         )
-        if not passed:
-            res.context["target_pose"] = {
-                "x": float(target.x),
-                "y": float(target.y),
-                "yaw": float(getattr(target, "yaw", 0.0)),
-            }
+        res.context["target_pose"] = {
+            "x": float(target.x),
+            "y": float(target.y),
+            "yaw": float(getattr(target, "yaw", 0.0)),
+            "tol_m": float(xy_tol),
+        }
         return self._commit(res)
 
     def truth_vs_estimated(
@@ -683,12 +683,13 @@ class ExpectationFacade:
         max_id_switches: int = 0,
         iou_threshold: float = 0.5,
         image_size: tuple[int, int] = (640, 480),
+        raw_boxes_per_frame: list[list[tuple[float, float, float, float]]] | None = None,
         label: str = "perception",
     ) -> dict[str, Any]:
         """Evaluate 2D detection/tracking frames, record expectations, and emit perception evidence frames."""
         from dataclasses import asdict as _asdict
 
-        from romarionette.core.perception_eval import evaluate_detections
+        from romarionette.core.perception_eval import compute_iou, evaluate_detections
         from romarionette.core.visual_evidence import FailureCallout, HudSnapshot
 
         metrics = evaluate_detections(frames, iou_threshold=iou_threshold)
@@ -722,6 +723,17 @@ class ExpectationFacade:
                 results.append(r)
 
         if self.evidence_recorder is not None:
+            class_metrics_dict = {
+                c: {
+                    "precision": m.precision,
+                    "recall": m.recall,
+                    "tp": m.tp,
+                    "fp": m.fp,
+                    "fn": m.fn,
+                    "id_switches": m.id_switches,
+                }
+                for c, m in metrics.items()
+            }
             summary_bits = [
                 f"{c}: P={m.precision:.2f} R={m.recall:.2f} ID={m.id_switches}"
                 for c, m in metrics.items()
@@ -729,6 +741,33 @@ class ExpectationFacade:
             hud_summary = "  ".join(summary_bits)[:42]
             width, height = image_size
             for idx, (gts, preds) in enumerate(frames):
+                pred_dicts: list[dict[str, Any]] = []
+                matched_gt: set[int] = set()
+                for p in preds:
+                    best_iou = 0.0
+                    best_g: int | None = None
+                    for gi, g in enumerate(gts):
+                        if gi in matched_gt or g.cls != p.cls:
+                            continue
+                        iou = compute_iou(p, g)
+                        if iou >= iou_threshold and iou > best_iou:
+                            best_iou = iou
+                            best_g = gi
+                    if best_g is not None:
+                        matched_gt.add(best_g)
+                        match_status = "TP"
+                    else:
+                        match_status = "FP"
+                    pd = _asdict(p)
+                    pd["iou"] = round(best_iou, 3)
+                    pd["match_status"] = match_status
+                    pred_dicts.append(pd)
+                raw_fr = []
+                if raw_boxes_per_frame and idx < len(raw_boxes_per_frame):
+                    raw_fr = [
+                        {"x1": b[0], "y1": b[1], "x2": b[2], "y2": b[3]}
+                        for b in raw_boxes_per_frame[idx]
+                    ]
                 callout = (
                     FailureCallout(
                         label=f"{label} threshold miss",
@@ -752,11 +791,14 @@ class ExpectationFacade:
                     keyframe=True,
                     caption=f"{label} frame {idx + 1}/{len(frames)}",
                     callout=callout,
+                    step_event="fail" if callout is not None else "perception",
                     perception_boxes={
                         "width": width,
                         "height": height,
                         "gt": [_asdict(b) for b in gts],
-                        "pred": [_asdict(b) for b in preds],
+                        "pred": pred_dicts,
+                        "raw_boxes": raw_fr,
+                        "class_metrics": class_metrics_dict,
                         "hud_summary": hud_summary,
                     },
                 )

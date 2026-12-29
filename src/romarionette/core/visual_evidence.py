@@ -11,16 +11,19 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from romarionette.core.sim_bridge import Pose
 
-MIN_FRAME_DUR_S = 0.033
+MIN_FRAME_DUR_S = 0.05
+MAX_MOTION_DUR_S = 0.25
 MIN_STEP_HOLD_S = 1.5
-FAILURE_HOLD_S = 4.0
-EXPECTED_HOLD_S = 4.0
+FAILURE_HOLD_S = 3.0
+EXPECTED_HOLD_S = 3.0
 SUMMARY_HOLD_S = 2.0
+SLATE_DUR_S = 0.9
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +87,9 @@ class EvidenceFrame:
     callout: FailureCallout | None = None
     image_relpath: str | None = None
     perception_boxes: dict[str, Any] | None = None
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    expected_targets: list[dict[str, Any]] = field(default_factory=list)
+    step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
@@ -99,6 +105,9 @@ class EvidenceFrame:
             "callout": asdict(self.callout) if self.callout is not None else None,
             "image_relpath": self.image_relpath,
             "perception_boxes": self.perception_boxes,
+            "checks": self.checks,
+            "expected_targets": self.expected_targets,
+            "step_event": self.step_event,
         }
 
     @classmethod
@@ -154,11 +163,13 @@ class EvidenceFrame:
             callout=callout,
             image_relpath=data.get("image_relpath"),
             perception_boxes=data.get("perception_boxes"),
+            checks=list(data.get("checks") or []),
+            expected_targets=list(data.get("expected_targets") or []),
+            step_event=str(data.get("step_event", "motion")),
         )
 
 
 def _parse_pose_text(text: str | None) -> tuple[float, float, float]:
-    """Parse SDF ``<pose>x y z r p y</pose>`` into ``(x, y, yaw)``."""
     if not text:
         return (0.0, 0.0, 0.0)
     parts = text.strip().split()
@@ -266,6 +277,9 @@ class EvidenceRecorder:
         callout: FailureCallout | None = None,
         image_relpath: str | None = None,
         perception_boxes: dict[str, Any] | None = None,
+        checks: list[dict[str, Any]] | None = None,
+        expected_targets: list[dict[str, Any]] | None = None,
+        step_event: str = "motion",
     ) -> EvidenceFrame:
         """Append a new ``EvidenceFrame`` and return it."""
         frame = EvidenceFrame(
@@ -280,6 +294,9 @@ class EvidenceRecorder:
             callout=callout,
             image_relpath=image_relpath,
             perception_boxes=perception_boxes,
+            checks=list(checks or []),
+            expected_targets=list(expected_targets or []),
+            step_event=step_event,
         )
         self.frames.append(frame)
         return frame
@@ -317,6 +334,7 @@ def sample_evidence_frames(
             or frame.keyframe
             or frame.callout is not None
             or frame.hold_s > 0
+            or frame.step_event in {"step_end", "fail", "perception"}
         ):
             priority.append(idx)
 
@@ -327,7 +345,6 @@ def sample_evidence_frames(
             pick = priority[i * last // (max_tiles - 1)]
             if pick not in chosen_indices:
                 chosen_indices.append(pick)
-        # Guarantee any failure frame stays included even under extreme downsampling.
         for idx in priority:
             if len(chosen_indices) >= max_tiles:
                 break
@@ -350,34 +367,60 @@ def _compute_world_bounds(
     frames: list[EvidenceFrame],
     map_shapes: list[MapShape],
 ) -> tuple[float, float, float, float]:
-    """Return square-ish ``(min_x, max_x, min_y, max_y)`` covering shapes, poses, and targets."""
+    """Smart auto-zoom focusing on active robots, trails, targets, and nearby landmarks."""
     xs: list[float] = []
     ys: list[float] = []
-    for shape in map_shapes:
-        if shape.is_floor:
-            xs.extend([shape.x - shape.width * 0.5, shape.x + shape.width * 0.5])
-            ys.extend([shape.y - shape.depth * 0.5, shape.y + shape.depth * 0.5])
-        elif shape.is_static:
-            r = shape.radius if shape.kind != "box" else max(shape.width, shape.depth) * 0.5
-            xs.extend([shape.x - r, shape.x + r])
-            ys.extend([shape.y - r, shape.y + r])
     for frame in frames:
         for pose in frame.poses.values():
             xs.append(pose.x)
             ys.append(pose.y)
+        for trail in frame.pose_history.values():
+            for p in trail:
+                xs.append(float(p.get("x", 0.0)))
+                ys.append(float(p.get("y", 0.0)))
+        for tgt in frame.expected_targets:
+            xs.append(float(tgt.get("x", 0.0)))
+            ys.append(float(tgt.get("y", 0.0)))
         if frame.callout and frame.callout.target_pose:
             xs.append(float(frame.callout.target_pose.get("x", 0.0)))
             ys.append(float(frame.callout.target_pose.get("y", 0.0)))
+
     if not xs or not ys:
-        return (-2.5, 2.5, -2.5, 2.5)
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
-    pad_x = max(0.8, (max_x - min_x) * 0.15)
-    pad_y = max(0.8, (max_y - min_y) * 0.15)
-    return (min_x - pad_x, max_x + pad_x, min_y - pad_y, max_y + pad_y)
+        # Fall back to static shapes if there are no active robot poses.
+        for shape in map_shapes:
+            if shape.is_floor:
+                xs.extend([shape.x - shape.width * 0.5, shape.x + shape.width * 0.5])
+                ys.extend([shape.y - shape.depth * 0.5, shape.y + shape.depth * 0.5])
+            elif shape.is_static:
+                r = shape.radius if shape.kind != "box" else max(shape.width, shape.depth) * 0.5
+                xs.extend([shape.x - r, shape.x + r])
+                ys.extend([shape.y - r, shape.y + r])
+        if not xs or not ys:
+            return (-2.0, 2.0, -1.5, 1.5)
+
+    cx = (min(xs) + max(xs)) * 0.5
+    cy = (min(ys) + max(ys)) * 0.5
+    span_x = max(3.0, (max(xs) - min(xs)) + 1.2)
+    span_y = max(2.2, (max(ys) - min(ys)) + 1.0)
+
+    # Pull in nearby non-floor static landmarks within 1.5m of the active view.
+    for shape in map_shapes:
+        if (
+            shape.is_static
+            and not shape.is_floor
+            and abs(shape.x - cx) <= span_x * 0.75
+            and abs(shape.y - cy) <= span_y * 0.75
+        ):
+            xs.append(shape.x)
+            ys.append(shape.y)
+    cx = (min(xs) + max(xs)) * 0.5
+    cy = (min(ys) + max(ys)) * 0.5
+    span_x = max(3.0, (max(xs) - min(xs)) + 1.2)
+    span_y = max(2.2, (max(ys) - min(ys)) + 1.0)
+    return (cx - span_x * 0.5, cx + span_x * 0.5, cy - span_y * 0.5, cy + span_y * 0.5)
 
 
-def _world_to_svg(
+def _world_to_screen(
     wx: float,
     wy: float,
     bounds: tuple[float, float, float, float],
@@ -394,9 +437,7 @@ def _world_to_svg(
     cy = ry + rh * 0.5
     mid_x = (min_x + max_x) * 0.5
     mid_y = (min_y + max_y) * 0.5
-    sx = cx + (wx - mid_x) * scale
-    sy = cy - (wy - mid_y) * scale
-    return (sx, sy)
+    return (cx + (wx - mid_x) * scale, cy - (wy - mid_y) * scale)
 
 
 def _scale_len(
@@ -408,6 +449,205 @@ def _scale_len(
     min_x, max_x, min_y, max_y = bounds
     scale = min(rw / max(1e-6, max_x - min_x), rh / max(1e-6, max_y - min_y))
     return max(2.0, length_m * scale)
+
+
+def _status_badge_info(frame: EvidenceFrame) -> tuple[str, str, str]:
+    """Return ``(label, hex_color, rgb_tuple_str)`` for high-contrast header badge."""
+    if frame.callout is not None:
+        return ("FAIL", "#ef4444", "fail")
+    if frame.hud.ros_errors > 0 or frame.hud.expectations_failed > 0:
+        return (f"ERR:{frame.hud.ros_errors + frame.hud.expectations_failed}", "#ef4444", "fail")
+    if frame.step_event == "step_end" or (
+        frame.perception_boxes is not None and frame.hud.expectations_failed == 0
+    ):
+        return ("PASS", "#16a34a", "pass")
+    if frame.step_event == "step_start":
+        return ("START", "#0284c7", "run")
+    return ("OK", "#16a34a", "pass")
+
+
+def _robot_polygon_points(
+    cx: float,
+    cy: float,
+    rw: float,
+    rh: float,
+    yaw: float,
+) -> list[tuple[float, float]]:
+    """Return oriented rectangle corners in screen coordinates (y-down)."""
+    cos_y = math.cos(-yaw)
+    sin_y = math.sin(-yaw)
+    hw, hh = rw * 0.5, rh * 0.5
+    corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+    return [(cx + dx * cos_y - dy * sin_y, cy + dx * sin_y + dy * cos_y) for dx, dy in corners]
+
+
+def _render_perception_tile_svg(
+    frame: EvidenceFrame,
+    *,
+    x: int,
+    y: int,
+    tile_w: int,
+    tile_h: int,
+    hdr_h: int,
+    cap_h: int,
+) -> str:
+    pb = frame.perception_boxes or {}
+    has_fail = frame.callout is not None or frame.hud.expectations_failed > 0
+    status_tag, badge_col, _ = _status_badge_info(frame)
+    border_col = "#ef4444" if has_fail else "#16a34a"
+    vp_y = y + hdr_h
+    vp_h = tile_h - hdr_h - cap_h
+    cam_w = int(tile_w * 0.63)
+    panel_x = x + cam_w
+    panel_w = tile_w - cam_w
+    img_w = max(1.0, float(pb.get("width", 640)))
+    img_h = max(1.0, float(pb.get("height", 480)))
+    sx = cam_w / img_w
+    sy = vp_h / img_h
+
+    step_total = max(1, frame.hud.step_total)
+    left_lbl = html.escape(
+        f"Frame {frame.hud.step_idx}/{step_total}  {frame.hud.step_title}", quote=True
+    )
+    caption = html.escape((frame.caption or frame.hud.step_title)[:64], quote=True)
+
+    parts = [
+        "<g>",
+        f'<rect x="{x}" y="{y}" width="{tile_w}" height="{tile_h}" fill="#0b1120" stroke="{border_col}" stroke-width="2" rx="4"/>',
+        f'<rect x="{x}" y="{y}" width="{tile_w}" height="{hdr_h}" fill="#151820"/>',
+        f'<text x="{x + 10}" y="{y + 17}" fill="#f8fafc" font-family="monospace" font-size="11">{left_lbl}</text>',
+        f'<rect x="{x + tile_w - 58}" y="{y + 4}" width="48" height="16" fill="{badge_col}" rx="3"/>',
+        f'<text x="{x + tile_w - 34}" y="{y + 16}" fill="#ffffff" font-family="monospace" font-size="10" font-weight="bold" text-anchor="middle">{html.escape(status_tag, quote=True)}</text>',
+        # Sensor grid backdrop
+        f'<rect x="{x}" y="{vp_y}" width="{cam_w}" height="{vp_h}" fill="#070d18"/>',
+    ]
+    for i in range(1, 4):
+        gx = x + cam_w * i / 4
+        gy = vp_y + vp_h * i / 4
+        parts.append(
+            f'<line x1="{gx:.1f}" y1="{vp_y}" x2="{gx:.1f}" y2="{vp_y + vp_h}" stroke="#172033" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<line x1="{x}" y1="{gy:.1f}" x2="{x + cam_w}" y2="{gy:.1f}" stroke="#172033" stroke-width="1"/>'
+        )
+
+    # Optional raw pre-merge fragments (dotted amber)
+    for raw in pb.get("raw_boxes", []):
+        bx = x + float(raw.get("x1", 0.0)) * sx
+        by = vp_y + float(raw.get("y1", 0.0)) * sy
+        bw = max(2.0, (float(raw.get("x2", 0.0)) - float(raw.get("x1", 0.0))) * sx)
+        bh = max(2.0, (float(raw.get("y2", 0.0)) - float(raw.get("y1", 0.0))) * sy)
+        parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+            f'fill="rgba(245,158,11,0.10)" stroke="#f59e0b" stroke-width="1" stroke-dasharray="2,2"/>'
+        )
+
+    # GT object silhouettes + dashed green boxes
+    for box in pb.get("gt", []):
+        bx = x + float(box.get("x1", 0.0)) * sx
+        by = vp_y + float(box.get("y1", 0.0)) * sy
+        bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx)
+        bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy)
+        cx_b, cy_b = bx + bw * 0.5, by + bh * 0.5
+        cls_name = str(box.get("cls", "obj"))
+        # Draw recognizable object silhouette inside GT region
+        if "beacon" in cls_name.lower():
+            rad = max(6.0, min(bw, bh) * 0.24)
+            parts.append(
+                f'<circle cx="{cx_b:.1f}" cy="{cy_b:.1f}" r="{rad * 1.45:.1f}" fill="rgba(245,158,11,0.18)"/>'
+            )
+            parts.append(
+                f'<circle cx="{cx_b:.1f}" cy="{cy_b:.1f}" r="{rad:.1f}" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2"/>'
+            )
+        else:
+            parts.append(
+                f'<rect x="{cx_b - bw * 0.25:.1f}" y="{cy_b - bh * 0.25:.1f}" width="{bw * 0.5:.1f}" height="{bh * 0.5:.1f}" fill="#475569" opacity="0.65" rx="3"/>'
+            )
+        lbl = html.escape(
+            f"GT:{cls_name}" + (f"#{box['track_id']}" if box.get("track_id") is not None else ""),
+            quote=True,
+        )
+        parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+            f'fill="rgba(34,197,94,0.08)" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>'
+        )
+        parts.append(
+            f'<text x="{bx:.1f}" y="{max(vp_y + 11, by - 3):.1f}" fill="#86efac" font-family="monospace" font-size="9">{lbl}</text>'
+        )
+
+    # Predictions with IoU & TP/FP badge
+    for box in pb.get("pred", []):
+        bx = x + float(box.get("x1", 0.0)) * sx
+        by = vp_y + float(box.get("y1", 0.0)) * sy
+        bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx)
+        bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy)
+        match_status = str(box.get("match_status", "TP"))
+        p_col = "#ef4444" if match_status == "FP" or has_fail else "#38bdf8"
+        iou_val = box.get("iou")
+        iou_txt = f" IoU={float(iou_val):.2f}" if iou_val is not None else ""
+        lbl = html.escape(
+            f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}{iou_txt} {match_status}",
+            quote=True,
+        )
+        parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="none" stroke="{p_col}" stroke-width="1.8"/>'
+        )
+        parts.append(
+            f'<text x="{bx:.1f}" y="{min(vp_y + vp_h - 4, by + bh + 11):.1f}" fill="{p_col}" font-family="monospace" font-size="9" font-weight="bold">{lbl}</text>'
+        )
+
+    # Right 35% Detection Inspector Panel
+    parts.append(
+        f'<rect x="{panel_x}" y="{vp_y}" width="{panel_w}" height="{vp_h}" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>'
+    )
+    py = vp_y + 16
+    parts.append(
+        f'<text x="{panel_x + 8}" y="{py}" fill="#e2e8f0" font-family="monospace" font-size="9" font-weight="bold">INSPECTOR</text>'
+    )
+    py += 15
+    parts.append(
+        f'<text x="{panel_x + 8}" y="{py}" fill="#86efac" font-family="monospace" font-size="8">-- GT target</text>'
+    )
+    py += 12
+    parts.append(
+        f'<text x="{panel_x + 8}" y="{py}" fill="#38bdf8" font-family="monospace" font-size="8">__ Pred TP</text>'
+    )
+    py += 12
+    if pb.get("raw_boxes"):
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#f59e0b" font-family="monospace" font-size="8">.. Raw frag</text>'
+        )
+        py += 12
+    py += 4
+    cm = pb.get("class_metrics") or {}
+    for cls_name, info in list(cm.items())[:3]:
+        p_val = float(info.get("precision", 0.0))
+        r_val = float(info.get("recall", 0.0))
+        ids = int(info.get("id_switches", 0))
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#f8fafc" font-family="monospace" font-size="8" font-weight="bold">{html.escape(cls_name, quote=True)}</text>'
+        )
+        py += 12
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#4ade80" font-family="monospace" font-size="8">P={p_val:.2f} R={r_val:.2f}</text>'
+        )
+        py += 12
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#94a3b8" font-family="monospace" font-size="8">IDsw={ids}</text>'
+        )
+        py += 14
+    if not cm and pb.get("hud_summary"):
+        parts.append(
+            f'<text x="{panel_x + 8}" y="{py}" fill="#cbd5e1" font-family="monospace" font-size="8">{html.escape(str(pb["hud_summary"]), quote=True)}</text>'
+        )
+
+    cap_y = vp_y + vp_h
+    parts.append(f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#020617"/>')
+    parts.append(
+        f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>'
+    )
+    parts.append("</g>")
+    return "\n".join(parts)
 
 
 def _render_tile_svg(
@@ -423,16 +663,15 @@ def _render_tile_svg(
     map_shapes: list[MapShape],
     footprint_map: dict[str, MapShape],
 ) -> str:
-    has_fail = frame.callout is not None
-    has_err = frame.hud.ros_errors > 0 or frame.hud.expectations_failed > 0
-    border_col = "#ef4444" if (has_fail or has_err) else "#1e293b"
-    border_w = 3 if (has_fail or has_err) else 1
-    status_tag = (
-        "FAIL"
-        if has_fail
-        else (f"ERR:{frame.hud.ros_errors + frame.hud.expectations_failed}" if has_err else "OK")
-    )
-    status_col = "#ef4444" if (has_fail or has_err) else "#f4e082"
+    if frame.perception_boxes is not None:
+        return _render_perception_tile_svg(
+            frame, x=x, y=y, tile_w=tile_w, tile_h=tile_h, hdr_h=hdr_h, cap_h=cap_h
+        )
+
+    status_tag, badge_col, kind = _status_badge_info(frame)
+    has_fail = kind == "fail"
+    border_col = badge_col if kind in {"fail", "pass"} else "#1e293b"
+    border_w = 3 if has_fail else (2 if kind == "pass" else 1)
 
     vp_y = y + hdr_h
     vp_h = tile_h - hdr_h - cap_h
@@ -441,179 +680,149 @@ def _render_tile_svg(
         f"{frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}", quote=True
     )
     caption_raw = frame.callout.label if frame.callout else (frame.caption or frame.hud.step_title)
-    caption = html.escape(caption_raw[:68], quote=True)
+    caption = html.escape(caption_raw[:64], quote=True)
     rtf_str = f"{frame.hud.rtf:.2f}" if frame.hud.rtf is not None else "-"
     hud_pill = html.escape(
-        f"t {frame.sim_time_s:.2f}s  RTF {rtf_str}  P:{frame.hud.expectations_passed}  F:{frame.hud.expectations_failed}",
+        f"RTF {rtf_str}  P:{frame.hud.expectations_passed}  F:{frame.hud.expectations_failed}",
         quote=True,
     )
 
     parts: list[str] = [
         "<g>",
-        f'<rect x="{x}" y="{y}" width="{tile_w}" height="{tile_h}" fill="#0f172a" stroke="{border_col}" stroke-width="{border_w}" rx="4"/>',
+        f'<rect x="{x}" y="{y}" width="{tile_w}" height="{tile_h}" fill="#0b1120" stroke="{border_col}" stroke-width="{border_w}" rx="4"/>',
         f'<rect x="{x}" y="{y}" width="{tile_w}" height="{hdr_h}" fill="#151820"/>',
         f'<text x="{x + 10}" y="{y + 17}" fill="#f8fafc" font-family="monospace" font-size="11">{left_lbl}</text>',
-        f'<text x="{x + tile_w - 10}" y="{y + 17}" fill="{status_col}" font-family="monospace" font-size="11" font-weight="bold" text-anchor="end">{html.escape(status_tag, quote=True)}</text>',
+        f'<rect x="{x + tile_w - 58}" y="{y + 4}" width="48" height="16" fill="{badge_col}" rx="3"/>',
+        f'<text x="{x + tile_w - 34}" y="{y + 16}" fill="#ffffff" font-family="monospace" font-size="10" font-weight="bold" text-anchor="middle">{html.escape(status_tag, quote=True)}</text>',
     ]
 
-    if frame.perception_boxes is not None:
-        pb = frame.perception_boxes
-        img_w = max(1.0, float(pb.get("width", 640)))
-        img_h = max(1.0, float(pb.get("height", 480)))
-        sx_scale = tile_w / img_w
-        sy_scale = vp_h / img_h
-        for box in pb.get("gt", []):
-            bx1 = x + float(box.get("x1", 0.0)) * sx_scale
-            by1 = vp_y + float(box.get("y1", 0.0)) * sy_scale
-            bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx_scale)
-            bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy_scale)
-            lbl = html.escape(
-                f"GT:{box.get('cls', 'obj')}"
-                + (f"#{box['track_id']}" if box.get("track_id") is not None else ""),
-                quote=True,
-            )
-            parts.append(
-                f'<rect x="{bx1:.1f}" y="{by1:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
-                f'fill="rgba(34,197,94,0.12)" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>'
-            )
-            parts.append(
-                f'<text x="{bx1:.1f}" y="{max(vp_y + 11, by1 - 3):.1f}" fill="#86efac" font-family="monospace" font-size="9">{lbl}</text>'
-            )
-        for box in pb.get("pred", []):
-            bx1 = x + float(box.get("x1", 0.0)) * sx_scale
-            by1 = vp_y + float(box.get("y1", 0.0)) * sy_scale
-            bw = max(2.0, (float(box.get("x2", 0.0)) - float(box.get("x1", 0.0))) * sx_scale)
-            bh = max(2.0, (float(box.get("y2", 0.0)) - float(box.get("y1", 0.0))) * sy_scale)
-            p_col = "#ef4444" if has_fail else "#38bdf8"
-            lbl = html.escape(
-                f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}", quote=True
-            )
-            parts.append(
-                f'<rect x="{bx1:.1f}" y="{by1:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
-                f'fill="none" stroke="{p_col}" stroke-width="1.5"/>'
-            )
-            parts.append(
-                f'<text x="{bx1:.1f}" y="{min(vp_y + vp_h - 4, by1 + bh + 10):.1f}" fill="{p_col}" font-family="monospace" font-size="9">{lbl}</text>'
-            )
-        hud_text_p = html.escape(str(pb.get("hud_summary") or hud_pill), quote=True)
-        parts.append(
-            f'<rect x="{x + tile_w - 224}" y="{vp_y + 6}" width="216" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
-        )
-        parts.append(
-            f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_text_p}</text>'
-        )
-        cap_y = vp_y + vp_h
-        parts.append(
-            f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#000000"/>'
-        )
-        parts.append(
-            f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>'
-        )
-        parts.append("</g>")
-        return "\n".join(parts)
-
     # 1m coordinate grid
-    gx_start = math.floor(bounds[0])
-    gx_end = math.ceil(bounds[1])
-    gy_start = math.floor(bounds[2])
-    gy_end = math.ceil(bounds[3])
-    for gx in range(gx_start, gx_end + 1):
-        sx, _ = _world_to_svg(float(gx), 0.0, bounds, x, vp_y, tile_w, vp_h)
-        parts.append(
-            f'<line x1="{sx:.1f}" y1="{vp_y}" x2="{sx:.1f}" y2="{vp_y + vp_h}" stroke="#1e293b" stroke-width="1"/>'
-        )
-    for gy in range(gy_start, gy_end + 1):
-        _, sy = _world_to_svg(0.0, float(gy), bounds, x, vp_y, tile_w, vp_h)
-        parts.append(
-            f'<line x1="{x}" y1="{sy:.1f}" x2="{x + tile_w}" y2="{sy:.1f}" stroke="#1e293b" stroke-width="1"/>'
-        )
+    for gx in range(math.floor(bounds[0]), math.ceil(bounds[1]) + 1):
+        sx_g, _ = _world_to_screen(float(gx), 0.0, bounds, x, vp_y, tile_w, vp_h)
+        if x <= sx_g <= x + tile_w:
+            parts.append(
+                f'<line x1="{sx_g:.1f}" y1="{vp_y}" x2="{sx_g:.1f}" y2="{vp_y + vp_h}" stroke="#172033" stroke-width="1"/>'
+            )
+    for gy in range(math.floor(bounds[2]), math.ceil(bounds[3]) + 1):
+        _, sy_g = _world_to_screen(0.0, float(gy), bounds, x, vp_y, tile_w, vp_h)
+        if vp_y <= sy_g <= vp_y + vp_h:
+            parts.append(
+                f'<line x1="{x}" y1="{sy_g:.1f}" x2="{x + tile_w}" y2="{sy_g:.1f}" stroke="#172033" stroke-width="1"/>'
+            )
 
     # Static SDF map shapes
     for shape in map_shapes:
-        if not shape.is_static:
+        if not shape.is_static or shape.is_floor:
             continue
-        sx, sy = _world_to_svg(shape.x, shape.y, bounds, x, vp_y, tile_w, vp_h)
-        if shape.is_floor and shape.kind == "box":
-            fw = _scale_len(shape.width, bounds, tile_w, vp_h)
-            fh = _scale_len(shape.depth, bounds, tile_w, vp_h)
-            parts.append(
-                f'<rect x="{sx - fw * 0.5:.1f}" y="{sy - fh * 0.5:.1f}" width="{fw:.1f}" height="{fh:.1f}" fill="#111827" stroke="#334155" stroke-width="1"/>'
-            )
-        elif shape.kind == "box":
+        sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, x, vp_y, tile_w, vp_h)
+        if shape.kind == "box":
             bw = _scale_len(shape.width, bounds, tile_w, vp_h)
             bh = _scale_len(shape.depth, bounds, tile_w, vp_h)
             deg = -math.degrees(shape.yaw)
             parts.append(
-                f'<rect x="{sx - bw * 0.5:.1f}" y="{sy - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="#334155" stroke="#64748b" stroke-width="1" transform="rotate({deg:.1f} {sx:.1f} {sy:.1f})"/>'
+                f'<rect x="{sx_s - bw * 0.5:.1f}" y="{sy_s - bh * 0.5:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+                f'fill="#334155" stroke="#64748b" stroke-width="1" transform="rotate({deg:.1f} {sx_s:.1f} {sy_s:.1f})"/>'
             )
         else:
             rad = _scale_len(shape.radius, bounds, tile_w, vp_h)
             parts.append(
-                f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
+                f'<circle cx="{sx_s:.1f}" cy="{sy_s:.1f}" r="{rad:.1f}" fill="#475569" stroke="#94a3b8" stroke-width="1"/>'
             )
 
     # Trajectory trails
-    for entity, trail in frame.pose_history.items():
+    for trail in frame.pose_history.values():
         if len(trail) < 2:
             continue
         pts = " ".join(
-            f"{_world_to_svg(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[0]:.1f},"
-            f"{_world_to_svg(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[1]:.1f}"
+            f"{_world_to_screen(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[0]:.1f},"
+            f"{_world_to_screen(float(p.get('x', 0.0)), float(p.get('y', 0.0)), bounds, x, vp_y, tile_w, vp_h)[1]:.1f}"
             for p in trail
         )
         parts.append(
-            f'<polyline points="{pts}" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,2" opacity="0.75"/>'
+            f'<polyline points="{pts}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,2" opacity="0.8"/>'
         )
 
-    # Expected target tolerance circle + error vector on callout
+    # Expected target tolerance rings (shown on PASS and FAIL)
+    targets = list(frame.expected_targets)
     if frame.callout and frame.callout.target_pose:
-        tx = float(frame.callout.target_pose.get("x", 0.0))
-        ty = float(frame.callout.target_pose.get("y", 0.0))
-        tsx, tsy = _world_to_svg(tx, ty, bounds, x, vp_y, tile_w, vp_h)
-        tol_r = _scale_len(frame.callout.tol_m or 0.05, bounds, tile_w, vp_h)
-        parts.append(
-            f'<circle cx="{tsx:.1f}" cy="{tsy:.1f}" r="{max(6.0, tol_r):.1f}" '
-            f'fill="rgba(34,197,94,0.12)" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>'
+        targets.append(
+            {
+                "x": frame.callout.target_pose.get("x", 0.0),
+                "y": frame.callout.target_pose.get("y", 0.0),
+                "tol_m": frame.callout.tol_m or 0.05,
+            }
         )
-        if frame.callout.actual_pose:
-            ax = float(frame.callout.actual_pose.get("x", 0.0))
-            ay = float(frame.callout.actual_pose.get("y", 0.0))
-            asx, asy = _world_to_svg(ax, ay, bounds, x, vp_y, tile_w, vp_h)
-            parts.append(
-                f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2"/>'
-            )
+    for tgt in targets:
+        tx, ty = float(tgt.get("x", 0.0)), float(tgt.get("y", 0.0))
+        tsx, tsy = _world_to_screen(tx, ty, bounds, x, vp_y, tile_w, vp_h)
+        tol_r = max(7.0, _scale_len(float(tgt.get("tol_m", 0.05)), bounds, tile_w, vp_h))
+        parts.append(
+            f'<circle cx="{tsx:.1f}" cy="{tsy:.1f}" r="{tol_r:.1f}" '
+            f'fill="rgba(34,197,94,0.14)" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>'
+        )
+    if frame.callout and frame.callout.target_pose and frame.callout.actual_pose:
+        tsx, tsy = _world_to_screen(
+            float(frame.callout.target_pose["x"]),
+            float(frame.callout.target_pose["y"]),
+            bounds,
+            x,
+            vp_y,
+            tile_w,
+            vp_h,
+        )
+        asx, asy = _world_to_screen(
+            float(frame.callout.actual_pose["x"]),
+            float(frame.callout.actual_pose["y"]),
+            bounds,
+            x,
+            vp_y,
+            tile_w,
+            vp_h,
+        )
+        parts.append(
+            f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2.5"/>'
+        )
 
-    # Robot footprints + heading arrows
-    for entity, pose in frame.poses.items():
-        rx, ry = _world_to_svg(pose.x, pose.y, bounds, x, vp_y, tile_w, vp_h)
+    # Oriented robot footprints + heading nose + staggered labels
+    for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
+        rx, ry = _world_to_screen(pose.x, pose.y, bounds, x, vp_y, tile_w, vp_h)
         fp = footprint_map.get(entity)
-        rw = _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, tile_w, vp_h)
-        rh = _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, tile_w, vp_h)
-        deg = -math.degrees(pose.yaw)
+        rw = max(14.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, tile_w, vp_h))
+        rh = max(10.0, _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, tile_w, vp_h))
         color = "#ef4444" if (frame.callout and frame.callout.entity == entity) else "#38bdf8"
+        poly = _robot_polygon_points(rx, ry, rw, rh, pose.yaw)
+        poly_str = " ".join(f"{px:.1f},{py:.1f}" for px, py in poly)
         parts.append(
-            f'<rect x="{rx - rw * 0.5:.1f}" y="{ry - rh * 0.5:.1f}" width="{rw:.1f}" height="{rh:.1f}" '
-            f'fill="{color}" fill-opacity="0.35" stroke="{color}" stroke-width="1.5" rx="2" '
-            f'transform="rotate({deg:.1f} {rx:.1f} {ry:.1f})"/>'
+            f'<polygon points="{poly_str}" fill="{color}" fill-opacity="0.40" stroke="{color}" stroke-width="2"/>'
         )
-        ax = rx + math.cos(pose.yaw) * max(10.0, rw * 0.8)
-        ay = ry - math.sin(pose.yaw) * max(10.0, rw * 0.8)
+        ax = rx + math.cos(pose.yaw) * max(12.0, rw * 0.72)
+        ay = ry - math.sin(pose.yaw) * max(12.0, rw * 0.72)
         parts.append(
-            f'<line x1="{rx:.1f}" y1="{ry:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#f8fafc" stroke-width="1.5"/>'
+            f'<line x1="{rx:.1f}" y1="{ry:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#f8fafc" stroke-width="2"/>'
         )
+        lbl_y = ry - rh * 0.7 - 5 if idx_e % 2 == 0 else ry + rh * 0.7 + 12
         parts.append(
-            f'<text x="{rx:.1f}" y="{ry - rh * 0.5 - 4:.1f}" fill="#cbd5e1" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
+            f'<text x="{rx:.1f}" y="{lbl_y:.1f}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="middle">{html.escape(entity, quote=True)}</text>'
         )
+
+    # 1m scale bar bottom-left
+    bar_px = _scale_len(1.0, bounds, tile_w, vp_h)
+    parts.append(
+        f'<line x1="{x + 12}" y1="{vp_y + vp_h - 10}" x2="{x + 12 + bar_px:.1f}" y2="{vp_y + vp_h - 10}" stroke="#94a3b8" stroke-width="2"/>'
+    )
+    parts.append(
+        f'<text x="{x + 14 + bar_px:.1f}" y="{vp_y + vp_h - 7}" fill="#94a3b8" font-family="monospace" font-size="8">1m</text>'
+    )
 
     # Floating top-right HUD pill
     parts.append(
-        f'<rect x="{x + tile_w - 224}" y="{vp_y + 6}" width="216" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
+        f'<rect x="{x + tile_w - 166}" y="{vp_y + 6}" width="158" height="18" fill="#000000" fill-opacity="0.72" rx="3"/>'
     )
     parts.append(
         f'<text x="{x + tile_w - 14}" y="{vp_y + 18}" fill="#e2e8f0" font-family="monospace" font-size="9" text-anchor="end">{hud_pill}</text>'
     )
 
-    # Failure diagnostic card
+    # Failure or Pass diagnostic card
     if frame.callout is not None:
         card_y = vp_y + vp_h - 46
         exp_t = html.escape(f"EXPECTED: {frame.callout.expected}", quote=True)
@@ -623,7 +832,7 @@ def _render_tile_svg(
             quote=True,
         )
         parts.append(
-            f'<rect x="{x + 8}" y="{card_y}" width="{tile_w - 16}" height="40" fill="#1f0a0a" fill-opacity="0.92" stroke="#ef4444" stroke-width="1" rx="3"/>'
+            f'<rect x="{x + 8}" y="{card_y}" width="{tile_w - 16}" height="40" fill="#2a0a0a" fill-opacity="0.93" stroke="#ef4444" stroke-width="1.5" rx="3"/>'
         )
         parts.append(
             f'<text x="{x + 14}" y="{card_y + 15}" fill="#fca5a5" font-family="monospace" font-size="9">{exp_t}</text>'
@@ -631,10 +840,21 @@ def _render_tile_svg(
         parts.append(
             f'<text x="{x + 14}" y="{card_y + 30}" fill="#fecaca" font-family="monospace" font-size="9">{act_t}</text>'
         )
+    elif frame.checks and frame.step_event == "step_end":
+        card_y = vp_y + vp_h - 32
+        first = frame.checks[0]
+        chk_t = html.escape(
+            f"PASS: {first.get('name', '')} ({first.get('actual', '')})", quote=True
+        )
+        parts.append(
+            f'<rect x="{x + 8}" y="{card_y}" width="{tile_w - 16}" height="24" fill="#052e16" fill-opacity="0.92" stroke="#22c55e" stroke-width="1" rx="3"/>'
+        )
+        parts.append(
+            f'<text x="{x + 14}" y="{card_y + 16}" fill="#86efac" font-family="monospace" font-size="9">{chk_t}</text>'
+        )
 
-    # Bottom caption bar
     cap_y = vp_y + vp_h
-    parts.append(f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#000000"/>')
+    parts.append(f'<rect x="{x}" y="{cap_y}" width="{tile_w}" height="{cap_h}" fill="#020617"/>')
     parts.append(
         f'<text x="{x + 10}" y="{cap_y + 18}" fill="#f4e082" font-family="sans-serif" font-size="11">{caption}</text>'
     )
@@ -657,8 +877,8 @@ def render_evidence_sheet_svg(
     bounds = _compute_world_bounds(selected, shapes)
 
     cols = 4
-    tile_w = 400
-    tile_h = 260
+    tile_w = 420
+    tile_h = 270
     hdr_h = 24
     cap_h = 28
     gap = 12
@@ -710,19 +930,30 @@ def compute_frame_durations(
     *,
     final_hold_s: float = 2.0,
 ) -> list[float]:
-    """Calculate VFR frame durations in seconds from sim-time offsets."""
+    """Calculate smooth VFR frame durations in seconds from sim-time offsets."""
     if not frames:
         return []
     hold = final_hold_s if final_hold_s > 0.0 else 2.0
     durations: list[float] = []
     for i in range(len(frames) - 1):
-        delta = frames[i + 1].sim_time_s - frames[i].sim_time_s
-        min_dur = MIN_FRAME_DUR_S
-        if frames[i].keyframe or frames[i].hud.step_idx != frames[i + 1].hud.step_idx:
-            min_dur = MIN_STEP_HOLD_S
-        min_dur = max(min_dur, frames[i].hold_s)
-        durations.append(max(min_dur, delta))
-    durations.append(hold)
+        cur = frames[i]
+        delta = frames[i + 1].sim_time_s - cur.sim_time_s
+        if cur.callout is not None or cur.step_event == "fail":
+            dur = max(FAILURE_HOLD_S, cur.hold_s)
+        elif cur.step_event == "step_end" or cur.step_event == "perception":
+            dur = max(MIN_STEP_HOLD_S, cur.hold_s)
+        elif cur.step_event == "step_start":
+            dur = max(0.5, cur.hold_s)
+        else:
+            dur = max(
+                MIN_FRAME_DUR_S, min(MAX_MOTION_DUR_S, delta if delta > 0 else MIN_FRAME_DUR_S)
+            )
+        durations.append(dur)
+    last = frames[-1]
+    if last.callout is not None or last.step_event == "fail":
+        durations.append(max(FAILURE_HOLD_S, hold))
+    else:
+        durations.append(hold)
     return durations
 
 
@@ -745,6 +976,247 @@ def _has_pillow() -> bool:
     return importlib.util.find_spec("PIL") is not None
 
 
+@lru_cache(maxsize=8)
+def _load_font(size: int, bold: bool = False) -> Any:
+    """Load a crisp TrueType font across Linux/Windows/macOS with safe bitmap fallback."""
+    from PIL import ImageFont
+
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "C:/Windows/Fonts/consola.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+    )
+    for path in candidates:
+        if Path(path).is_file():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def _draw_transition_slate_pillow(
+    *,
+    size: tuple[int, int],
+    step_idx: int,
+    step_total: int,
+    step_title: str,
+    prev_status: str | None,
+    sim_time_s: float,
+) -> Any:
+    """Render a crisp dark step-transition slate for ``evidence.mp4``."""
+    from PIL import Image, ImageDraw
+
+    w, h = size
+    img = Image.new("RGBA", (w, h), (7, 11, 20, 255))
+    draw = ImageDraw.Draw(img)
+    f_big = _load_font(max(20, h // 14), bold=True)
+    f_mid = _load_font(max(14, h // 24), bold=True)
+    f_sm = _load_font(max(12, h // 32), bold=False)
+
+    draw.rectangle([0, 0, w - 1, 6], fill=(56, 189, 248, 255))
+    draw.rectangle([0, h - 6, w - 1, h - 1], fill=(56, 189, 248, 255))
+
+    label = f"STEP {step_idx}/{max(1, step_total)}"
+    draw.text((w * 0.5, h * 0.34), label, fill=(56, 189, 248, 255), font=f_mid, anchor="mm")
+    draw.text(
+        (w * 0.5, h * 0.48), step_title[:56], fill=(248, 250, 252, 255), font=f_big, anchor="mm"
+    )
+    draw.text(
+        (w * 0.5, h * 0.62),
+        f"sim_time = {sim_time_s:.2f}s",
+        fill=(148, 163, 184, 255),
+        font=f_sm,
+        anchor="mm",
+    )
+
+    if prev_status:
+        badge_col = (22, 163, 74, 255) if prev_status == "PASS" else (239, 68, 68, 255)
+        bw, bh = 220, 34
+        bx, by = (w - bw) // 2, int(h * 0.72)
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=6, fill=badge_col)
+        draw.text(
+            (w * 0.5, by + bh * 0.5),
+            f"PREVIOUS: {prev_status}",
+            fill=(255, 255, 255, 255),
+            font=f_sm,
+            anchor="mm",
+        )
+    return img
+
+
+def _draw_perception_pillow(
+    frame: EvidenceFrame,
+    *,
+    size: tuple[int, int],
+) -> Any:
+    """Render a 65%/35% camera viewport + Detection Inspector panel with Pillow."""
+    from PIL import Image, ImageDraw
+
+    w, h = size
+    hdr_h = max(32, h // 11)
+    cap_h = max(36, h // 10)
+    vp_h = h - hdr_h - cap_h
+    cam_w = int(w * 0.65)
+    pb = frame.perception_boxes or {}
+    img_w = max(1.0, float(pb.get("width", 640)))
+    img_h = max(1.0, float(pb.get("height", 480)))
+    sx = cam_w / img_w
+    sy = vp_h / img_h
+
+    f_bold = _load_font(max(12, h // 28), bold=True)
+    f_mono = _load_font(max(11, h // 32), bold=False)
+    f_sm = _load_font(max(10, h // 36), bold=False)
+
+    status_tag, _hex_col, kind = _status_badge_info(frame)
+    has_fail = kind == "fail"
+    border = (239, 68, 68, 255) if has_fail else (22, 163, 74, 255)
+
+    img = Image.new("RGBA", (w, h), (7, 13, 24, 255))
+    draw = ImageDraw.Draw(img)
+
+    # Header bar
+    draw.rectangle([0, 0, w, hdr_h], fill=(21, 24, 32, 255))
+    step_total = max(1, frame.hud.step_total)
+    draw.text(
+        (12, hdr_h // 2),
+        f"Frame {frame.hud.step_idx}/{step_total}  {frame.hud.step_title}",
+        fill=(248, 250, 252, 255),
+        font=f_bold,
+        anchor="lm",
+    )
+    draw.rounded_rectangle([w - 78, 6, w - 10, hdr_h - 6], radius=4, fill=border)
+    draw.text((w - 44, hdr_h // 2), status_tag, fill=(255, 255, 255, 255), font=f_bold, anchor="mm")
+
+    # Sensor grid
+    for i in range(1, 4):
+        gx = int(cam_w * i / 4)
+        gy = hdr_h + int(vp_h * i / 4)
+        draw.line([(gx, hdr_h), (gx, hdr_h + vp_h)], fill=(23, 32, 51, 255), width=1)
+        draw.line([(0, gy), (cam_w, gy)], fill=(23, 32, 51, 255), width=1)
+
+    # Raw pre-merge fragments (amber)
+    for raw in pb.get("raw_boxes", []):
+        bx1, by1 = float(raw.get("x1", 0.0)) * sx, hdr_h + float(raw.get("y1", 0.0)) * sy
+        bx2, by2 = float(raw.get("x2", 0.0)) * sx, hdr_h + float(raw.get("y2", 0.0)) * sy
+        draw.rectangle([bx1, by1, bx2, by2], outline=(245, 158, 11, 255), width=2)
+        draw.text((bx1 + 3, by1 + 3), "raw", fill=(251, 191, 36, 255), font=f_sm)
+
+    # GT object silhouettes + green box
+    for box in pb.get("gt", []):
+        bx1, by1 = float(box.get("x1", 0.0)) * sx, hdr_h + float(box.get("y1", 0.0)) * sy
+        bx2, by2 = float(box.get("x2", 0.0)) * sx, hdr_h + float(box.get("y2", 0.0)) * sy
+        cx_b, cy_b = (bx1 + bx2) * 0.5, (by1 + by2) * 0.5
+        cls_name = str(box.get("cls", "obj"))
+        if "beacon" in cls_name.lower():
+            rad = max(8.0, min(bx2 - bx1, by2 - by1) * 0.22)
+            draw.ellipse(
+                [cx_b - rad * 1.4, cy_b - rad * 1.4, cx_b + rad * 1.4, cy_b + rad * 1.4],
+                fill=(120, 53, 15, 255),
+            )
+            draw.ellipse(
+                [cx_b - rad, cy_b - rad, cx_b + rad, cy_b + rad],
+                fill=(245, 158, 11, 255),
+                outline=(254, 243, 199, 255),
+                width=2,
+            )
+        else:
+            draw.rectangle(
+                [cx_b - 18, cy_b - 18, cx_b + 18, cy_b + 18],
+                fill=(71, 85, 105, 255),
+                outline=(148, 163, 184, 255),
+                width=2,
+            )
+        draw.rectangle([bx1, by1, bx2, by2], outline=(34, 197, 94, 255), width=2)
+        tid = f"#{box['track_id']}" if box.get("track_id") is not None else ""
+        draw.text(
+            (bx1, max(hdr_h + 2, by1 - 15)),
+            f"GT:{cls_name}{tid}",
+            fill=(134, 239, 172, 255),
+            font=f_mono,
+        )
+
+    # Predictions with IoU & TP/FP badge
+    for box in pb.get("pred", []):
+        bx1, by1 = float(box.get("x1", 0.0)) * sx, hdr_h + float(box.get("y1", 0.0)) * sy
+        bx2, by2 = float(box.get("x2", 0.0)) * sx, hdr_h + float(box.get("y2", 0.0)) * sy
+        match_status = str(box.get("match_status", "TP"))
+        col = (239, 68, 68, 255) if match_status == "FP" or has_fail else (56, 189, 248, 255)
+        iou_val = box.get("iou")
+        iou_txt = f" IoU={float(iou_val):.2f}" if iou_val is not None else ""
+        draw.rectangle([bx1, by1, bx2, by2], outline=col, width=3)
+        draw.text(
+            (bx1, min(hdr_h + vp_h - 16, by2 + 4)),
+            f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}{iou_txt} {match_status}",
+            fill=col,
+            font=f_mono,
+        )
+
+    # Inspector panel (right 35%)
+    px = cam_w
+    draw.rectangle(
+        [px, hdr_h, w, hdr_h + vp_h], fill=(15, 23, 42, 255), outline=(30, 41, 59, 255), width=1
+    )
+    py = hdr_h + 14
+    draw.text((px + 12, py), "DETECTION INSPECTOR", fill=(248, 250, 252, 255), font=f_bold)
+    py += 26
+    draw.text((px + 12, py), "■ GT target (dashed green)", fill=(134, 239, 172, 255), font=f_sm)
+    py += 18
+    draw.text((px + 12, py), "■ Pred TP (cyan)", fill=(56, 189, 248, 255), font=f_sm)
+    py += 18
+    if pb.get("raw_boxes"):
+        draw.text((px + 12, py), "■ Raw occluded frag (amber)", fill=(251, 191, 36, 255), font=f_sm)
+        py += 18
+    py += 10
+    for cls_name, info in list((pb.get("class_metrics") or {}).items())[:4]:
+        draw.text((px + 12, py), f"Class: {cls_name}", fill=(248, 250, 252, 255), font=f_bold)
+        py += 20
+        p_val = float(info.get("precision", 0.0))
+        r_val = float(info.get("recall", 0.0))
+        ids = int(info.get("id_switches", 0))
+        draw.text(
+            (px + 12, py),
+            f"Precision: {p_val:.2f}  TP={info.get('tp', 0)} FP={info.get('fp', 0)}",
+            fill=(74, 222, 128, 255),
+            font=f_sm,
+        )
+        py += 18
+        draw.text(
+            (px + 12, py),
+            f"Recall:    {r_val:.2f}  FN={info.get('fn', 0)}",
+            fill=(74, 222, 128, 255),
+            font=f_sm,
+        )
+        py += 18
+        draw.text((px + 12, py), f"ID Switches: {ids}", fill=(148, 163, 184, 255), font=f_sm)
+        py += 22
+
+    # Bottom caption bar + border
+    draw.rectangle([0, hdr_h + vp_h, w, h], fill=(2, 6, 23, 255))
+    draw.text(
+        (12, hdr_h + vp_h + cap_h // 2),
+        (frame.caption or frame.hud.step_title)[:88],
+        fill=(244, 224, 130, 255),
+        font=f_mono,
+        anchor="lm",
+    )
+    draw.rectangle([0, 0, w - 1, h - 1], outline=border, width=3 if has_fail else 2)
+    return img
+
+
 def _draw_frame_pillow(
     frame: EvidenceFrame,
     *,
@@ -754,126 +1226,205 @@ def _draw_frame_pillow(
     override_callout_mode: str | None = None,
 ) -> Any:
     """Render one ``EvidenceFrame`` into a Pillow RGBA image completely headlessly."""
+    if frame.perception_boxes is not None:
+        return _draw_perception_pillow(frame, size=size)
+
     from PIL import Image, ImageDraw
 
     w, h = size
-    hdr_h = 34
-    cap_h = 44
+    hdr_h = max(32, h // 12)
+    cap_h = max(36, h // 11)
     vp_h = h - hdr_h - cap_h
-    img = Image.new("RGBA", (w, h), (11, 13, 18, 255))
+    img = Image.new("RGBA", (w, h), (11, 17, 32, 255))
     draw = ImageDraw.Draw(img)
 
-    has_fail = frame.callout is not None
-    border = (239, 68, 68, 255) if has_fail else (30, 41, 59, 255)
-    draw.rectangle([0, 0, w - 1, hdr_h], fill=(21, 24, 32, 255))
-    draw.rectangle([0, hdr_h + vp_h, w - 1, h - 1], fill=(0, 0, 0, 255))
-    draw.rectangle([0, 0, w - 1, h - 1], outline=border, width=3 if has_fail else 1)
+    f_bold = _load_font(max(12, h // 28), bold=True)
+    f_mono = _load_font(max(11, h // 32), bold=False)
+    f_sm = _load_font(max(10, h // 36), bold=False)
 
+    status_tag, _hex, kind = _status_badge_info(frame)
+    has_fail = kind == "fail"
+    border = (
+        (239, 68, 68, 255)
+        if has_fail
+        else ((22, 163, 74, 255) if kind == "pass" else (30, 41, 59, 255))
+    )
+
+    # Header bar + step progress dots
+    draw.rectangle([0, 0, w, hdr_h], fill=(21, 24, 32, 255))
     step_total = max(1, frame.hud.step_total)
     draw.text(
-        (12, 10),
-        f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title}",
+        (12, hdr_h // 2),
+        f"t={frame.sim_time_s:.2f}s  Step {frame.hud.step_idx}/{step_total}: {frame.hud.step_title[:42]}",
         fill=(248, 250, 252, 255),
+        font=f_bold,
+        anchor="lm",
     )
-    draw.text(
-        (w - 60, 10),
-        "FAIL" if has_fail else "OK",
-        fill=(239, 68, 68, 255) if has_fail else (244, 224, 130, 255),
+    badge_bg = (
+        (239, 68, 68, 255)
+        if has_fail
+        else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
     )
+    draw.rounded_rectangle([w - 76, 6, w - 10, hdr_h - 6], radius=4, fill=badge_bg)
+    draw.text((w - 43, hdr_h // 2), status_tag, fill=(255, 255, 255, 255), font=f_bold, anchor="mm")
 
-    if frame.perception_boxes is not None:
-        pb = frame.perception_boxes
-        img_w = max(1.0, float(pb.get("width", 640)))
-        img_h = max(1.0, float(pb.get("height", 480)))
-        sx_scale = w / img_w
-        sy_scale = vp_h / img_h
-        for box in pb.get("gt", []):
-            bx1 = float(box.get("x1", 0.0)) * sx_scale
-            by1 = hdr_h + float(box.get("y1", 0.0)) * sy_scale
-            bx2 = float(box.get("x2", 0.0)) * sx_scale
-            by2 = hdr_h + float(box.get("y2", 0.0)) * sy_scale
-            draw.rectangle([bx1, by1, bx2, by2], outline=(34, 197, 94, 255), width=2)
-            draw.text(
-                (bx1, max(hdr_h, by1 - 12)),
-                f"GT:{box.get('cls', 'obj')}",
-                fill=(134, 239, 172, 255),
-            )
-        for box in pb.get("pred", []):
-            bx1 = float(box.get("x1", 0.0)) * sx_scale
-            by1 = hdr_h + float(box.get("y1", 0.0)) * sy_scale
-            bx2 = float(box.get("x2", 0.0)) * sx_scale
-            by2 = hdr_h + float(box.get("y2", 0.0)) * sy_scale
-            col = (239, 68, 68, 255) if has_fail else (56, 189, 248, 255)
-            draw.rectangle([bx1, by1, bx2, by2], outline=col, width=2)
-            draw.text(
-                (bx1, min(hdr_h + vp_h - 14, by2 + 2)),
-                f"{box.get('cls', 'obj')} {float(box.get('score', 1.0)):.2f}",
-                fill=col,
-            )
-        draw.text(
-            (12, hdr_h + vp_h + 14),
-            (frame.caption or frame.hud.step_title)[:96],
-            fill=(244, 224, 130, 255),
-        )
-        return img
+    # 1m coordinate grid
+    for gx in range(math.floor(bounds[0]), math.ceil(bounds[1]) + 1):
+        sx_g, _ = _world_to_screen(float(gx), 0.0, bounds, 0, hdr_h, w, vp_h)
+        if 0 <= sx_g <= w:
+            draw.line([(sx_g, hdr_h), (sx_g, hdr_h + vp_h)], fill=(23, 32, 51, 255), width=1)
+    for gy in range(math.floor(bounds[2]), math.ceil(bounds[3]) + 1):
+        _, sy_g = _world_to_screen(0.0, float(gy), bounds, 0, hdr_h, w, vp_h)
+        if hdr_h <= sy_g <= hdr_h + vp_h:
+            draw.line([(0, sy_g), (w, sy_g)], fill=(23, 32, 51, 255), width=1)
 
-    # Draw static map shapes
+    # Static SDF obstacles (skip huge floor rectangle when auto-zoomed)
     for shape in map_shapes:
-        if not shape.is_static:
+        if not shape.is_static or shape.is_floor:
             continue
-        sx, sy = _world_to_svg(shape.x, shape.y, bounds, 0, hdr_h, w, vp_h)
-        if shape.is_floor and shape.kind == "box":
-            fw = _scale_len(shape.width, bounds, w, vp_h)
-            fh = _scale_len(shape.depth, bounds, w, vp_h)
-            draw.rectangle(
-                [sx - fw * 0.5, sy - fh * 0.5, sx + fw * 0.5, sy + fh * 0.5],
-                fill=(17, 24, 39, 255),
-                outline=(51, 65, 85, 255),
-            )
-        elif shape.kind == "box":
+        sx_s, sy_s = _world_to_screen(shape.x, shape.y, bounds, 0, hdr_h, w, vp_h)
+        if shape.kind == "box":
             bw = _scale_len(shape.width, bounds, w, vp_h)
             bh = _scale_len(shape.depth, bounds, w, vp_h)
             draw.rectangle(
-                [sx - bw * 0.5, sy - bh * 0.5, sx + bw * 0.5, sy + bh * 0.5],
+                [sx_s - bw * 0.5, sy_s - bh * 0.5, sx_s + bw * 0.5, sy_s + bh * 0.5],
                 fill=(51, 65, 85, 255),
                 outline=(100, 116, 139, 255),
+                width=2,
             )
         else:
             rad = _scale_len(shape.radius, bounds, w, vp_h)
             draw.ellipse(
-                [sx - rad, sy - rad, sx + rad, sy + rad],
+                [sx_s - rad, sy_s - rad, sx_s + rad, sy_s + rad],
                 fill=(71, 85, 105, 255),
                 outline=(148, 163, 184, 255),
+                width=2,
             )
 
-    # Target tolerance ring for expected view or failure
+    # Trajectory trails
+    for trail in frame.pose_history.values():
+        if len(trail) >= 2:
+            pts = [
+                _world_to_screen(
+                    float(p.get("x", 0.0)), float(p.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+                )
+                for p in trail
+            ]
+            draw.line(pts, fill=(56, 189, 248, 255), width=3)
+
+    # Expected target rings (both PASS and FAIL)
+    targets = list(frame.expected_targets)
     if frame.callout and frame.callout.target_pose:
-        tx = float(frame.callout.target_pose.get("x", 0.0))
-        ty = float(frame.callout.target_pose.get("y", 0.0))
-        tsx, tsy = _world_to_svg(tx, ty, bounds, 0, hdr_h, w, vp_h)
-        tol_r = max(8.0, _scale_len(frame.callout.tol_m or 0.05, bounds, w, vp_h))
+        targets.append(
+            {
+                "x": frame.callout.target_pose["x"],
+                "y": frame.callout.target_pose["y"],
+                "tol_m": frame.callout.tol_m or 0.05,
+            }
+        )
+    for tgt in targets:
+        tsx, tsy = _world_to_screen(
+            float(tgt.get("x", 0.0)), float(tgt.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+        )
+        tol_r = max(10.0, _scale_len(float(tgt.get("tol_m", 0.05)), bounds, w, vp_h))
         draw.ellipse(
             [tsx - tol_r, tsy - tol_r, tsx + tol_r, tsy + tol_r],
             outline=(34, 197, 94, 255),
             width=2,
         )
         if override_callout_mode == "expected":
-            draw.text((tsx + tol_r + 6, tsy - 6), "EXPECTED", fill=(34, 197, 94, 255))
+            draw.text(
+                (tsx + tol_r + 8, tsy),
+                "EXPECTED TARGET",
+                fill=(134, 239, 172, 255),
+                font=f_bold,
+                anchor="lm",
+            )
 
-    # Robots (hide actual pose briefly on "expected" beat for clear A/B visual pop)
+    # Oriented robot footprints + heading nose + staggered labels
+    footprint_map = {s.name: s for s in map_shapes if not s.is_static and not s.is_floor}
     if override_callout_mode != "expected":
-        for entity, pose in frame.poses.items():
-            rx, ry = _world_to_svg(pose.x, pose.y, bounds, 0, hdr_h, w, vp_h)
+        for idx_e, (entity, pose) in enumerate(sorted(frame.poses.items())):
+            rx, ry = _world_to_screen(pose.x, pose.y, bounds, 0, hdr_h, w, vp_h)
+            fp = footprint_map.get(entity)
+            rw = max(24.0, _scale_len(fp.width if fp and fp.width > 0 else 0.4, bounds, w, vp_h))
+            rh = max(18.0, _scale_len(fp.depth if fp and fp.depth > 0 else 0.3, bounds, w, vp_h))
             col = (
                 (239, 68, 68, 255)
                 if (frame.callout and frame.callout.entity == entity)
                 else (56, 189, 248, 255)
             )
-            draw.rectangle(
-                [rx - 10, ry - 8, rx + 10, ry + 8], fill=col, outline=(248, 250, 252, 255)
-            )
-            draw.text((rx - 18, ry - 22), entity, fill=(203, 213, 225, 255))
+            poly = _robot_polygon_points(rx, ry, rw, rh, pose.yaw)
+            draw.polygon(poly, fill=col, outline=(248, 250, 252, 255), width=2)
+            ax = rx + math.cos(pose.yaw) * max(16.0, rw * 0.72)
+            ay = ry - math.sin(pose.yaw) * max(16.0, rw * 0.72)
+            draw.line([(rx, ry), (ax, ay)], fill=(248, 250, 252, 255), width=3)
+            lbl_y = ry - rh * 0.7 - 10 if idx_e % 2 == 0 else ry + rh * 0.7 + 12
+            draw.text((rx, lbl_y), entity, fill=(226, 232, 240, 255), font=f_mono, anchor="mm")
 
+    # 1m scale bar bottom-left
+    bar_px = _scale_len(1.0, bounds, w, vp_h)
+    draw.line(
+        [(16, hdr_h + vp_h - 14), (16 + bar_px, hdr_h + vp_h - 14)],
+        fill=(148, 163, 184, 255),
+        width=2,
+    )
+    draw.text(
+        (22 + bar_px, hdr_h + vp_h - 14), "1.0m", fill=(148, 163, 184, 255), font=f_sm, anchor="lm"
+    )
+
+    # Top-right HUD pill
+    rtf_str = f"{frame.hud.rtf:.2f}" if frame.hud.rtf is not None else "-"
+    hud_txt = f"RTF {rtf_str} | P:{frame.hud.expectations_passed} F:{frame.hud.expectations_failed}"
+    draw.rounded_rectangle([w - 210, hdr_h + 8, w - 10, hdr_h + 30], radius=4, fill=(0, 0, 0, 200))
+    draw.text((w - 18, hdr_h + 19), hud_txt, fill=(226, 232, 240, 255), font=f_sm, anchor="rm")
+
+    # PASS or FAIL card
+    if frame.callout is not None:
+        cy = hdr_h + vp_h - 70
+        draw.rounded_rectangle(
+            [14, cy, w - 14, cy + 56],
+            radius=5,
+            fill=(42, 10, 10, 235),
+            outline=(239, 68, 68, 255),
+            width=2,
+        )
+        draw.text(
+            (24, cy + 16),
+            f"EXPECTED: {frame.callout.expected}"[:86],
+            fill=(252, 165, 165, 255),
+            font=f_mono,
+            anchor="lm",
+        )
+        draw.text(
+            (24, cy + 38),
+            f"ACTUAL:   {frame.callout.actual}  {frame.callout.delta}"[:86],
+            fill=(254, 202, 202, 255),
+            font=f_mono,
+            anchor="lm",
+        )
+    elif frame.checks and frame.step_event == "step_end":
+        first = frame.checks[0]
+        cy = hdr_h + vp_h - 46
+        draw.rounded_rectangle(
+            [14, cy, w - 14, cy + 32],
+            radius=5,
+            fill=(5, 46, 22, 230),
+            outline=(34, 197, 94, 255),
+            width=1,
+        )
+        draw.text(
+            (24, cy + 16),
+            f"PASS: {first.get('name', '')} -> {first.get('actual', '')} (exp {first.get('expected', '')})"[
+                :86
+            ],
+            fill=(134, 239, 172, 255),
+            font=f_sm,
+            anchor="lm",
+        )
+
+    # Bottom caption bar + crisp frame border
+    draw.rectangle([0, hdr_h + vp_h, w, h], fill=(2, 6, 23, 255))
     cap_text = frame.caption or frame.hud.step_title
     if override_callout_mode == "actual" and frame.callout:
         cap_text = f"ACTUAL: {frame.callout.actual} ({frame.callout.label})"
@@ -881,7 +1432,14 @@ def _draw_frame_pillow(
         cap_text = f"EXPECTED: {frame.callout.expected}"
     elif override_callout_mode == "summary" and frame.callout:
         cap_text = f"SUMMARY: {frame.callout.expected} vs {frame.callout.actual}"
-    draw.text((12, hdr_h + vp_h + 14), cap_text[:96], fill=(244, 224, 130, 255))
+    draw.text(
+        (12, hdr_h + vp_h + cap_h // 2),
+        cap_text[:90],
+        fill=(244, 224, 130, 255),
+        font=f_mono,
+        anchor="lm",
+    )
+    draw.rectangle([0, 0, w - 1, h - 1], outline=border, width=3 if has_fail else 2)
     return img
 
 
@@ -935,11 +1493,11 @@ def render_bundle_media(
         selected = sample_evidence_frames(frames, max_tiles=max_tiles)
         cols = min(4, len(selected))
         rows = (len(selected) + 3) // 4
-        tile_w, tile_h, gap = 480, 320, 12
+        tile_w, tile_h, gap = 560, 360, 12
         sheet = Image.new(
             "RGBA",
             (cols * tile_w + (cols + 1) * gap, rows * tile_h + (rows + 1) * gap),
-            (11, 13, 18, 255),
+            (7, 11, 20, 255),
         )
         for idx, frame in enumerate(selected):
             tile = _draw_frame_pillow(
@@ -956,12 +1514,40 @@ def render_bundle_media(
             frame_files: list[str] = []
             durations = compute_frame_durations(frames, final_hold_s=2.0)
             out_durs: list[float] = []
+            prev_step: tuple[int, str] | None = None
+            prev_status: str | None = None
+
             for idx, frame in enumerate(frames):
+                cur_step = (frame.hud.step_idx, frame.hud.step_title)
+                if (
+                    frame.perception_boxes is None
+                    and prev_step != cur_step
+                    and frame.hud.step_idx > 0
+                ):
+                    slate = _draw_transition_slate_pillow(
+                        size=(960, 600),
+                        step_idx=frame.hud.step_idx,
+                        step_total=frame.hud.step_total,
+                        step_title=frame.hud.step_title,
+                        prev_status=prev_status,
+                        sim_time_s=frame.sim_time_s,
+                    )
+                    s_name = f"frame_{len(frame_files) + 1:05d}.png"
+                    slate.save(tmp_dir / s_name, format="PNG")
+                    frame_files.append(s_name)
+                    out_durs.append(SLATE_DUR_S)
+
                 img = _draw_frame_pillow(frame, size=(960, 600), bounds=bounds, map_shapes=shapes)
-                name = f"frame_{idx + 1:05d}.png"
+                name = f"frame_{len(frame_files) + 1:05d}.png"
                 img.save(tmp_dir / name, format="PNG")
                 frame_files.append(name)
                 out_durs.append(durations[idx])
+
+                prev_step = cur_step
+                if frame.callout is not None or frame.step_event == "fail":
+                    prev_status = "FAIL"
+                elif frame.step_event == "step_end":
+                    prev_status = "PASS"
 
             last = frames[-1]
             if last.callout is not None and last.callout.target_pose is not None:
@@ -1020,11 +1606,7 @@ def render_bundle_media(
                 notes.append(f"ffmpeg failed (rc={proc.returncode}): {proc.stderr.strip()[:200]}")
 
     overall = "rendered" if outputs and not notes else ("partial" if outputs else "skipped")
-    status = {
-        "status": overall,
-        "outputs": outputs,
-        "reason": "; ".join(notes) if notes else "ok",
-    }
+    status = {"status": overall, "outputs": outputs, "reason": "; ".join(notes) if notes else "ok"}
     status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     return status
 
@@ -1049,11 +1631,14 @@ def stitch_comparison_video(
         tmp_dir = Path(tmp)
         clips: list[str] = [f"file '{cand_mp4.resolve().as_posix()}'"]
         if not no_slate and slate_title and _has_pillow():
-            from PIL import Image, ImageDraw
-
-            slate = Image.new("RGBA", (960, 600), (0, 0, 0, 255))
-            d = ImageDraw.Draw(slate)
-            d.text((60, 280), slate_title[:80], fill=(248, 250, 252, 255))
+            slate = _draw_transition_slate_pillow(
+                size=(960, 600),
+                step_idx=2,
+                step_total=2,
+                step_title=slate_title,
+                prev_status=None,
+                sim_time_s=0.0,
+            )
             slate_png = tmp_dir / "slate.png"
             slate.save(slate_png, format="PNG")
             slate_mp4 = tmp_dir / "slate.mp4"
@@ -1110,8 +1695,10 @@ def stitch_comparison_video(
 __all__ = [
     "EXPECTED_HOLD_S",
     "FAILURE_HOLD_S",
+    "MAX_MOTION_DUR_S",
     "MIN_FRAME_DUR_S",
     "MIN_STEP_HOLD_S",
+    "SLATE_DUR_S",
     "SUMMARY_HOLD_S",
     "EvidenceFrame",
     "EvidenceRecorder",

@@ -201,6 +201,8 @@ class MarionetteSimHelper:
         invariants_config: TestingInvariantsConfig | None = None,
         expectation_ledger: ExpectationLedger | None = None,
         map_shapes: list[MapShape] | None = None,
+        evidence_sample_dt_s: float = 0.1,
+        evidence_max_frames: int = 600,
     ) -> None:
         self._backend: SimBackend = backend
         self.metrics: dict[str, float] = {}
@@ -219,6 +221,9 @@ class MarionetteSimHelper:
         self._invariants_auditor = PostStepInvariantAuditor(invariants_config)
         self.evidence_recorder = EvidenceRecorder(map_shapes=map_shapes)
         self.expect.evidence_recorder = self.evidence_recorder
+        self._evidence_sample_dt_s = max(0.02, float(evidence_sample_dt_s))
+        self._evidence_max_frames = max(10, int(evidence_max_frames))
+        self._last_evidence_sim_t: float | None = None
         self._step_counter = 0
         self._step_total = 0
         self._allowed_ros_errors = 0
@@ -240,7 +245,12 @@ class MarionetteSimHelper:
             actual_pose=actual_pose,
             tol_m=result.tolerance if result.unit == "m" else None,
         )
-        self.capture_evidence_frame(caption=f"FAIL: {result.name}", keyframe=True, callout=callout)
+        self.capture_evidence_frame(
+            caption=f"FAIL: {result.name}",
+            keyframe=True,
+            callout=callout,
+            step_event="fail",
+        )
 
     def capture_evidence_frame(
         self,
@@ -250,6 +260,8 @@ class MarionetteSimHelper:
         hold_s: float = 0.0,
         callout: FailureCallout | None = None,
         image_relpath: str | None = None,
+        checks: list[dict[str, Any]] | None = None,
+        step_event: str = "motion",
     ) -> None:
         """Record a lightweight telemetry-backed evidence frame into ``evidence_recorder``."""
         summary = self.expectation_ledger.summary()
@@ -258,6 +270,16 @@ class MarionetteSimHelper:
         }
         history_fn = getattr(self._backend, "pose_history", None)
         pose_hist = history_fn() if callable(history_fn) else {}
+        expected_targets = [
+            {
+                "entity": r.entity,
+                "x": float(r.context["target_pose"]["x"]),
+                "y": float(r.context["target_pose"]["y"]),
+                "tol_m": float(r.context["target_pose"].get("tol_m", r.tolerance or 0.05)),
+            }
+            for r in self.expectation_ledger._active_step_expectations
+            if isinstance(r.context.get("target_pose"), dict)
+        ]
         hud = HudSnapshot(
             sim_time_s=self.sim_time(),
             step_idx=self.expectation_ledger.current_step_idx,
@@ -279,7 +301,11 @@ class MarionetteSimHelper:
             caption=caption,
             callout=callout,
             image_relpath=image_relpath,
+            checks=checks,
+            expected_targets=expected_targets,
+            step_event=step_event,
         )
+        self._last_evidence_sim_t = self.sim_time()
 
     def set_total_steps(self, total: int) -> None:
         """Set expected total step count for timeline/evidence HUD overlays."""
@@ -322,6 +348,9 @@ class MarionetteSimHelper:
         self._emit_status(
             f"STEP {step_idx} START: {title}", event_type="step_start", step_idx=step_idx
         )
+        self.capture_evidence_frame(
+            caption=f"START: {title}", keyframe=True, step_event="step_start"
+        )
         step_error: str | None = None
         try:
             yield step_idx
@@ -352,12 +381,26 @@ class MarionetteSimHelper:
             )
             raise
         else:
+            step_checks = [
+                {
+                    "name": r.name,
+                    "passed": r.passed,
+                    "expected": r.expected,
+                    "actual": r.actual,
+                }
+                for r in self.expectation_ledger._active_step_expectations
+            ]
             self._emit_status(
                 f"STEP {step_idx} END: {title}",
                 event_type="step_end",
                 step_idx=step_idx,
             )
-            self.capture_evidence_frame(caption=title, keyframe=True)
+            self.capture_evidence_frame(
+                caption=title,
+                keyframe=True,
+                checks=step_checks,
+                step_event="step_end",
+            )
         finally:
             self.expectation_ledger.end_step(
                 sim_end_s=self.sim_time(),
@@ -441,6 +484,21 @@ class MarionetteSimHelper:
             step = min(self._step_dt(), remaining) if remaining > 0.0 else self._step_dt()
             self._backend.spin_once(step)
             after = self._backend.sim_time()
+
+            # Continuous 10 Hz sim-time sampling for smooth video motion.
+            if (
+                self.expectation_ledger.current_step_idx > 0
+                and len(self.evidence_recorder.frames) < self._evidence_max_frames
+                and (
+                    self._last_evidence_sim_t is None
+                    or after - self._last_evidence_sim_t >= self._evidence_sample_dt_s - _SIM_EPS
+                )
+            ):
+                self.capture_evidence_frame(
+                    caption=description or self.expectation_ledger.current_step_title,
+                    keyframe=False,
+                    step_event="motion",
+                )
 
             if predicate is not None and predicate():
                 return True

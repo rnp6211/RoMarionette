@@ -40,6 +40,10 @@ def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
         min_recall=0.9,
         max_id_switches=0,
         image_size=(160, 120),
+        raw_boxes_per_frame=[
+            [(10, 10, 40, 80), (50, 10, 80, 80)],
+            [(14, 12, 44, 82), (54, 12, 84, 82)],
+        ],
         label="beacon_occlusion_merge",
     )
     assert metrics["beacon"].precision >= 0.9

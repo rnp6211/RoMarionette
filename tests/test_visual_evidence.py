@@ -152,14 +152,41 @@ def test_ffmpeg_durations_and_concat_manifest_with_3beat_failure() -> None:
         tol_m=0.03,
     )
     frames = [
-        _sample_frame(0, 0.0, 1, 2, keyframe=True),
-        _sample_frame(1, 0.2, 1, 2, keyframe=False),
-        _sample_frame(2, 0.4, 2, 2, keyframe=True, callout=callout),
+        EvidenceFrame(
+            frame_idx=0,
+            sim_time_s=0.0,
+            hud=HudSnapshot(0.0, 1, 2, "step 1"),
+            keyframe=True,
+            step_event="step_start",
+        ),
+        EvidenceFrame(
+            frame_idx=1,
+            sim_time_s=0.1,
+            hud=HudSnapshot(0.1, 1, 2, "step 1"),
+            keyframe=False,
+            step_event="motion",
+        ),
+        EvidenceFrame(
+            frame_idx=2,
+            sim_time_s=0.2,
+            hud=HudSnapshot(0.2, 1, 2, "step 1"),
+            keyframe=True,
+            step_event="step_end",
+        ),
+        EvidenceFrame(
+            frame_idx=3,
+            sim_time_s=0.4,
+            hud=HudSnapshot(0.4, 2, 2, "step 2"),
+            keyframe=True,
+            callout=callout,
+            step_event="fail",
+        ),
     ]
     durs = compute_frame_durations(frames, final_hold_s=2.0)
-    assert durs[0] >= 1.5  # keyframe hold
-    assert durs[1] >= 1.5  # step transition hold
-    assert durs[2] == 2.0
+    assert durs[0] >= 0.5  # step_start hold
+    assert 0.05 <= durs[1] <= 0.25  # smooth motion frame
+    assert durs[2] >= 1.5  # step_end hold
+    assert durs[3] >= 3.0  # failure hold
 
     manifest = build_ffmpeg_concat_manifest(
         [r"sub\frame_00001.png", r"sub\frame_00002.png"],
@@ -262,4 +289,48 @@ def test_perception_boxes_evidence_svg_and_run_sequence() -> None:
     timings = helper.run_sequence(seq)
     assert timings["s1"] == 0.1 or abs(timings["s1"] - 0.1) < 1e-6
     assert len(helper.expectation_ledger.steps) == 2
-    assert len(helper.evidence_recorder.frames) == 2
+    assert len(helper.evidence_recorder.frames) >= 4
+    events = {f.step_event for f in helper.evidence_recorder.frames}
+    assert "step_start" in events
+    assert "step_end" in events
+
+
+def test_continuous_motion_sampling_and_rich_perception_svg() -> None:
+    from romarionette.core.expectations import ExpectationFacade, ExpectationLedger
+    from romarionette.core.perception_eval import BoundingBox
+    from romarionette.core.visual_evidence import EvidenceRecorder, _compute_world_bounds
+
+    # Continuous 10 Hz motion capture during wait_sim
+    backend = FakeSimBackend(sim_t=1.0, dt=0.05, poses={"rover": Pose(0.0, 0.0, 0.0, 0.0)})
+    helper = MarionetteSimHelper(backend, evidence_sample_dt_s=0.1)
+    with helper.step("drive"):
+        helper.wait_sim(0.5)
+    motion_frames = [f for f in helper.evidence_recorder.frames if f.step_event == "motion"]
+    assert len(motion_frames) >= 4
+
+    # Smart auto-zoom focuses around active robots, not full 10x10 floor
+    floor = MapShape(
+        name="floor", kind="box", width=10.0, depth=10.0, is_floor=True, is_static=True
+    )
+    bounds = _compute_world_bounds(helper.evidence_recorder.frames, [floor])
+    assert (bounds[1] - bounds[0]) < 6.0
+
+    # Rich perception SVG includes IoU, TP, raw fragment legend, and inspector
+    rec = EvidenceRecorder()
+    facade = ExpectationFacade(helper=None, ledger=ExpectationLedger(), evidence_recorder=rec)
+    facade.perception_detections(
+        [
+            (
+                [BoundingBox(10, 10, 80, 80, cls="beacon", track_id=1)],
+                [BoundingBox(10, 10, 80, 80, cls="beacon", score=0.95, track_id=1)],
+            )
+        ],
+        raw_boxes_per_frame=[[(10, 10, 40, 80), (50, 10, 80, 80)]],
+        image_size=(160, 120),
+    )
+    svg = render_evidence_sheet_svg(rec.frames, suite="tier1", git_commit="abc")
+    ET.fromstring(svg)
+    assert "IoU=1.00" in svg
+    assert "TP" in svg
+    assert "INSPECTOR" in svg
+    assert "Raw frag" in svg
