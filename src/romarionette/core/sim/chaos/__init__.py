@@ -18,6 +18,12 @@ from romarionette.core.sim.chaos.network import (
     NetworkFaultConfig,
     NetworkFaultEngine,
 )
+from romarionette.core.sim.chaos.perception import (
+    DetectionChaosConfig,
+    DetectionChaosMutator,
+    ImageChaosConfig,
+    ImageChaosMutator,
+)
 
 __all__ = [
     "AgentLinkChaosConfig",
@@ -26,6 +32,10 @@ __all__ = [
     "ChaosEvent",
     "ChaosRelayQueue",
     "ChaosStats",
+    "DetectionChaosConfig",
+    "DetectionChaosMutator",
+    "ImageChaosConfig",
+    "ImageChaosMutator",
     "NetworkFaultConfig",
     "NetworkFaultEngine",
     "SimWindow",
