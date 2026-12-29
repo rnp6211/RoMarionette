@@ -294,6 +294,7 @@ class ChaosSession:
         auditor: PostStepInvariantAuditor | None = None,
         sim_time_fn: Callable[[], float] | None = None,
         pid_resolver: Callable[[str], list[int]] | None = None,
+        on_impact: Callable[[str], None] | None = None,
         epoch_s: float = 0.0,
     ) -> None:
         self._profile = profile
@@ -301,6 +302,7 @@ class ChaosSession:
         self._is_offline_adapter = bool(getattr(bridge, "is_offline_adapter", False))
         self._pose_lookup = pose_lookup
         self._auditor = auditor
+        self._on_impact = on_impact
         self._sim_time_fn: Callable[[], float] = (
             sim_time_fn if sim_time_fn is not None else lambda: self._last_sim_time_s
         )
@@ -312,10 +314,29 @@ class ChaosSession:
         self._cleaned_up = False
         self._imperative_obstacles: dict[str, ObstacleChaosSpec] = {}
         self._warned_unresolved_procs: set[str] = set()
+        self._visual_vectors: list[tuple[float, dict[str, Any]]] = []
+        self._last_seen_event_count = 0
 
-        def _on_skid(entity: str, _new_pose: Pose) -> None:
+        def _on_skid(entity: str, new_pose: Pose) -> None:
             if self._auditor is not None:
                 self._auditor.exempt_next_pose_jump(entity)
+            sim_t = float(self._sim_time_fn())
+            pre = self._pose_lookup(entity)
+            from_pose = pre if pre is not None else new_pose
+            dx_s = new_pose.x - from_pose.x
+            dy_s = new_pose.y - from_pose.y
+            self._visual_vectors.append(
+                (
+                    sim_t,
+                    {
+                        "kind": "skid",
+                        "entity": entity,
+                        "from": {"x": from_pose.x, "y": from_pose.y, "yaw": from_pose.yaw},
+                        "to": {"x": new_pose.x, "y": new_pose.y, "yaw": new_pose.yaw},
+                        "label": f"SKID ({dx_s:+.2f},{dy_s:+.2f})m",
+                    },
+                )
+            )
 
         base_resolver = pid_resolver if pid_resolver is not None else _default_pid_resolver
 
@@ -413,6 +434,199 @@ class ChaosSession:
             )
         return shapes
 
+    def _record_visual_from_events(self) -> list[str]:
+        """Mirror newly fired engine events into ``_visual_vectors`` and return captions."""
+        events = self._engine.events
+        new_events = events[self._last_seen_event_count :]
+        self._last_seen_event_count = len(events)
+        captions: list[str] = []
+        for ev in new_events:
+            if ev.action == "apply_wrench":
+                ent = str(ev.detail.get("entity", "rover_beta"))
+                fxyz = ev.detail.get("force_xyz") or [0.0, 0.0, 0.0]
+                pose = self._pose_lookup(ent)
+                if pose is not None:
+                    fx = float(fxyz[0]) if len(fxyz) > 0 else 0.0
+                    fy = float(fxyz[1]) if len(fxyz) > 1 else 0.0
+                    mag = math.hypot(fx, fy)
+                    lbl = f"WRENCH {fx:+.1f}N" if abs(fy) < 1e-6 else f"WRENCH {mag:.1f}N"
+                    self._visual_vectors.append(
+                        (
+                            ev.sim_time_s,
+                            {
+                                "kind": "wrench",
+                                "entity": ent,
+                                "x": pose.x,
+                                "y": pose.y,
+                                "fx": fx,
+                                "fy": fy,
+                                "label": lbl,
+                            },
+                        )
+                    )
+                captions.append(f"WRENCH on {ent}")
+            elif ev.action == "skid_entity":
+                ent = str(ev.detail.get("entity", "rover_beta"))
+                dx = float(ev.detail.get("dx", 0.0))
+                dy = float(ev.detail.get("dy", 0.0))
+                captions.append(f"SKID {ent} ({dx:+.2f},{dy:+.2f})m")
+            elif ev.action == "spawn_obstacle":
+                name = str(ev.detail.get("name", "obstacle"))
+                captions.append(f"SPAWNED {name}")
+            elif ev.action == "remove_obstacle":
+                name = str(ev.detail.get("name", "obstacle"))
+                captions.append(f"REMOVED {name}")
+        return captions
+
+    def _emit_impact(self, caption: str) -> None:
+        if self._on_impact is not None and not self._cleaned_up:
+            self._on_impact(caption)
+
+    def active_overlays(
+        self,
+        poses: dict[str, Pose],
+        *,
+        sim_time_s: float | None = None,
+        window_s: float = 2.0,
+    ) -> list[dict[str, Any]]:
+        """Return structured 2D tactical chaos overlays for the current sim time."""
+        if self._cleaned_up:
+            return []
+        now = self._last_sim_time_s if sim_time_s is None else float(sim_time_s)
+        epoch = self._engine.epoch_s
+        overlays: list[dict[str, Any]] = []
+
+        # Retain recent skid/wrench vector arrows so motion frames keep showing impact.
+        for ts, ov in self._visual_vectors:
+            if abs(now - ts) <= window_s:
+                overlays.append(dict(ov))
+
+        # Sightline overlays for active 3D occluders.
+        for shape in self.active_map_shapes():
+            if "occluder" in shape.name.lower():
+                src_pose = poses.get("rover_alpha") or next(iter(poses.values()), None)
+                if src_pose is not None:
+                    dx = shape.x - src_pose.x
+                    dy = shape.y - src_pose.y
+                    overlays.append(
+                        {
+                            "kind": "sightline",
+                            "x1": src_pose.x,
+                            "y1": src_pose.y,
+                            "x2": shape.x + dx,
+                            "y2": shape.y + dy,
+                            "blocked_by": shape.name,
+                        }
+                    )
+                    overlays.append(
+                        {
+                            "kind": "banner",
+                            "domain": "perception",
+                            "label": f"OCCLUDER: {shape.name}",
+                            "severity": "warn",
+                        }
+                    )
+            else:
+                overlays.append(
+                    {
+                        "kind": "banner",
+                        "domain": "environment",
+                        "label": f"OBSTACLE: {shape.name}",
+                        "severity": "warn",
+                    }
+                )
+
+        # LiDAR occluded angular sector wedges.
+        if self._profile.laser_scan is not None and self._profile.laser_scan.occluded_sectors_rad:
+            ls = self._profile.laser_scan
+            if not ls.active_windows or any(w.is_active(now, epoch) for w in ls.active_windows):
+                target_pose = poses.get("rover_beta") or next(iter(poses.values()), None)
+                if target_pose is not None:
+                    for start_rad, end_rad in ls.occluded_sectors_rad:
+                        overlays.append(
+                            {
+                                "kind": "lidar_blind",
+                                "entity": "rover_beta",
+                                "x": target_pose.x,
+                                "y": target_pose.y,
+                                "yaw": target_pose.yaw,
+                                "start_rad": float(start_rad),
+                                "end_rad": float(end_rad),
+                                "radius_m": 0.9,
+                            }
+                        )
+
+        # Network blackout / actuation brownout / compute stress banners.
+        if self._profile.network is not None:
+            net = self._profile.network
+            if any(w.is_active(now, epoch) for w in net.blackout_windows):
+                overlays.append(
+                    {
+                        "kind": "banner",
+                        "domain": "network",
+                        "label": "COMMS BLACKOUT",
+                        "severity": "alert",
+                    }
+                )
+        if self._profile.actuation is not None:
+            act = self._profile.actuation
+            if any(w.is_active(now, epoch) for w in act.dropout_windows):
+                overlays.append(
+                    {
+                        "kind": "banner",
+                        "domain": "actuation",
+                        "label": "CMD DROPOUT",
+                        "severity": "alert",
+                    }
+                )
+            elif act.velocity_scale < 1.0:
+                pct = round(act.velocity_scale * 100)
+                overlays.append(
+                    {
+                        "kind": "banner",
+                        "domain": "actuation",
+                        "label": f"BROWNOUT {pct}%",
+                        "severity": "warn",
+                    }
+                )
+        if self._compute_ctrl is not None and self._compute_ctrl.is_active:
+            overlays.append(
+                {
+                    "kind": "banner",
+                    "domain": "process",
+                    "label": "COMPUTE STRESS ACTIVE",
+                    "severity": "warn",
+                }
+            )
+        return overlays
+
+    def estimated_poses(
+        self,
+        actual_poses: dict[str, Pose],
+        *,
+        sim_time_s: float | None = None,
+    ) -> dict[str, Pose]:
+        """Return preview chaos-corrupted odometry poses when ``odom_slip`` is active."""
+        slip = self._profile.odom_slip
+        if self._cleaned_up or slip is None:
+            return {}
+        now = self._last_sim_time_s if sim_time_s is None else float(sim_time_s)
+        epoch = self._engine.epoch_s
+        if slip.slip_windows and not any(w.is_active(now, epoch) for w in slip.slip_windows):
+            return {}
+        dx, dy, dyaw = slip.skid_offset_xy_yaw
+        if abs(dx) < 1e-9 and abs(dy) < 1e-9 and abs(dyaw) < 1e-9:
+            return {}
+        est: dict[str, Pose] = {}
+        for entity, pose in actual_poses.items():
+            est[entity] = Pose(
+                x=pose.x + dx,
+                y=pose.y + dy,
+                z=pose.z,
+                yaw=pose.yaw + dyaw,
+            )
+        return est
+
     def tick(self, sim_time_s: float) -> list[str]:
         """Advance all sim-time chaos controllers to ``sim_time_s``."""
         if self._cleaned_up:
@@ -423,6 +637,8 @@ class ChaosSession:
         actions.extend(self._proc_ctrl.tick(self._last_sim_time_s))
         if self._compute_ctrl is not None:
             actions.extend(self._compute_ctrl.tick(self._last_sim_time_s))
+        for cap in self._record_visual_from_events():
+            self._emit_impact(cap)
         return actions
 
     def _require_active(self, method: str) -> None:
@@ -457,6 +673,28 @@ class ChaosSession:
                 {"entity": entity, "dx": dx, "dy": dy, "dyaw": dyaw},
             )
             self._engine.bump("environment_skids_applied")
+            self._visual_vectors.append(
+                (
+                    sim_t,
+                    {
+                        "kind": "skid",
+                        "entity": entity,
+                        "from": {
+                            "x": current_pose.x,
+                            "y": current_pose.y,
+                            "yaw": current_pose.yaw,
+                        },
+                        "to": {
+                            "x": current_pose.x + dx,
+                            "y": current_pose.y + dy,
+                            "yaw": current_pose.yaw + dyaw,
+                        },
+                        "label": f"SKID ({dx:+.2f},{dy:+.2f})m",
+                    },
+                )
+            )
+            self._last_seen_event_count = len(self._engine.events)
+            self._emit_impact(f"SKID {entity} ({dx:+.2f},{dy:+.2f})m")
         return ok
 
     def apply_wrench(
@@ -486,6 +724,8 @@ class ChaosSession:
                 detail,
             )
             self._engine.bump("environment_wrenches_applied")
+            for cap in self._record_visual_from_events():
+                self._emit_impact(cap)
         return ok
 
     def spawn_obstacle(
@@ -523,6 +763,8 @@ class ChaosSession:
                 detail,
             )
             self._engine.bump("environment_obstacles_spawned")
+            for cap in self._record_visual_from_events():
+                self._emit_impact(cap)
         return ok
 
     def _cleanup_imperative_obstacles(self) -> None:
@@ -669,6 +911,12 @@ class MarionetteSimHelper:
             auditor=self._invariants_auditor,
             sim_time_fn=self.sim_time,
             pid_resolver=pid_resolver,
+            on_impact=lambda cap: self.capture_evidence_frame(
+                caption=cap,
+                keyframe=True,
+                hold_s=0.8,
+                step_event="chaos",
+            ),
             epoch_s=self.sim_time(),
         )
         self._chaos_stack.append(session)
@@ -752,8 +1000,10 @@ class MarionetteSimHelper:
             if isinstance(r.context.get("target_pose"), dict)
         ]
         active = self.active_chaos
+        poses = self._snapshot_poses()
+        now_sim = self.sim_time()
         hud = HudSnapshot(
-            sim_time_s=self.sim_time(),
+            sim_time_s=now_sim,
             step_idx=self.expectation_ledger.current_step_idx,
             step_total=self._step_total,
             step_title=self.expectation_ledger.current_step_title,
@@ -765,9 +1015,9 @@ class MarionetteSimHelper:
             active_chaos=active.active_labels() if active is not None else [],
         )
         self.evidence_recorder.record(
-            sim_time_s=self.sim_time(),
+            sim_time_s=now_sim,
             hud=hud,
-            poses=self._snapshot_poses(),
+            poses=poses,
             keyframe=keyframe,
             hold_s=hold_s,
             caption=caption,
@@ -776,9 +1026,15 @@ class MarionetteSimHelper:
             checks=checks,
             expected_targets=expected_targets,
             dynamic_shapes=active.active_map_shapes() if active is not None else [],
+            estimated_poses=(
+                active.estimated_poses(poses, sim_time_s=now_sim) if active is not None else {}
+            ),
+            chaos_overlays=(
+                active.active_overlays(poses, sim_time_s=now_sim) if active is not None else []
+            ),
             step_event=step_event,
         )
-        self._last_evidence_sim_t = self.sim_time()
+        self._last_evidence_sim_t = now_sim
 
     def set_total_steps(self, total: int) -> None:
         """Set expected total step count for timeline/evidence HUD overlays."""

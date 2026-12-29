@@ -611,3 +611,71 @@ def test_chaos_session_pid_resolver_offline_adapter_and_cleanup_guard() -> None:
         summary, chaos_info={"profile": None, "seed": 5, "events_fired": 0}
     )
     assert "Chaos: unknown (seed=5, events=0)" in card
+
+
+def test_chaos_session_emits_skid_wrench_occluder_overlays_and_chaos_keyframes() -> None:
+    from romarionette.core.sim.chaos import (
+        ActuationChaosConfig,
+        LaserScanChaosConfig,
+        NetworkFaultConfig,
+    )
+
+    backend = FakeSimBackend(
+        sim_t=1.0,
+        dt=0.1,
+        poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0), "rover_alpha": Pose(0.0, 1.0, 0.11, 0.0)},
+    )
+    helper = MarionetteSimHelper(backend)
+    profile = ChaosProfile(
+        name="all_visuals",
+        seed=42,
+        network=NetworkFaultConfig(blackout_windows=(SimWindow(0.0, 5.0),)),
+        actuation=ActuationChaosConfig(velocity_scale=0.5),
+        laser_scan=LaserScanChaosConfig(occluded_sectors_rad=((-0.5, 0.5),)),
+    )
+    with helper.chaos(profile) as session, helper.step("trigger chaos visuals"):
+        session.skid_entity("rover_beta", dx=-0.3, dy=0.0, dyaw=0.0)
+        session.apply_wrench("rover_beta", force_xyz=(-5.0, 0.0, 0.0))
+        session.spawn_obstacle(
+            "beacon_occluder", Pose(1.0, 0.65, 0.45, 0.0), (0.15, 0.6, 0.9), static=True
+        )
+        helper.wait_sim(0.2)
+        poses = backend.poses
+        overlays = session.active_overlays(poses)
+        kinds = {ov["kind"] for ov in overlays}
+        assert "skid" in kinds
+        assert "wrench" in kinds
+        assert "sightline" in kinds
+        assert "lidar_blind" in kinds
+        assert "banner" in kinds
+        chaos_frames = [f for f in helper.evidence_recorder.frames if f.step_event == "chaos"]
+        assert len(chaos_frames) >= 1
+        assert any(f.hold_s >= 0.8 and f.keyframe for f in chaos_frames)
+
+
+def test_chaos_session_emits_estimated_poses_when_odom_slip_active() -> None:
+    from romarionette.core.sim.chaos import OdomSlipConfig
+
+    backend = FakeSimBackend(
+        sim_t=0.0,
+        dt=0.1,
+        poses={"rover_beta": Pose(1.0, 0.0, 0.15, 0.0)},
+    )
+    helper = MarionetteSimHelper(backend)
+    profile = ChaosProfile(
+        name="slip_dual_pose",
+        seed=42,
+        odom_slip=OdomSlipConfig(
+            linear_scale=0.7,
+            skid_offset_xy_yaw=(-0.25, 0.1, 0.08),
+        ),
+    )
+    with helper.chaos(profile) as session:
+        est = session.estimated_poses(backend.poses)
+        assert "rover_beta" in est
+        assert est["rover_beta"].x == pytest.approx(0.75)
+        assert est["rover_beta"].y == pytest.approx(0.1)
+        helper.capture_evidence_frame(caption="dual pose")
+    recorded = helper.evidence_recorder.frames[-1]
+    assert "rover_beta" in recorded.estimated_poses
+    assert recorded.estimated_poses["rover_beta"].x == pytest.approx(0.75)
