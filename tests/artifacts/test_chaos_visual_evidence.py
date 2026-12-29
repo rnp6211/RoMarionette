@@ -1,0 +1,196 @@
+"""TDD tests for Full Tactical Chaos Visual Evidence across models, SVG, and Pillow raster."""
+
+from __future__ import annotations
+
+import pytest
+
+from romarionette.core.artifacts.evidence.models import (
+    EvidenceFrame,
+    HudSnapshot,
+    MapShape,
+    sample_evidence_frames,
+)
+from romarionette.core.artifacts.evidence.raster import _draw_frame_pillow
+from romarionette.core.artifacts.evidence.svg_sheet import render_evidence_sheet_svg
+from romarionette.core.sim.bridge import Pose
+
+
+def _sample_chaos_frame() -> EvidenceFrame:
+    return EvidenceFrame(
+        frame_idx=3,
+        sim_time_s=2.5,
+        hud=HudSnapshot(
+            sim_time_s=2.5,
+            step_idx=1,
+            step_total=2,
+            step_title="inject floor slip",
+            rtf=0.55,
+            active_chaos=["floor_slip", "chaos_popup_box"],
+        ),
+        poses={"rover_beta": Pose(0.7, 0.0, 0.15, 0.0)},
+        estimated_poses={"rover_beta": Pose(0.42, 0.08, 0.15, 0.12)},
+        dynamic_shapes=[
+            MapShape(
+                name="chaos_popup_box",
+                kind="box",
+                x=0.55,
+                y=0.0,
+                yaw=0.0,
+                width=0.25,
+                depth=0.25,
+                is_floor=False,
+                is_static=True,
+            ),
+            MapShape(
+                name="beacon_occluder",
+                kind="box",
+                x=1.0,
+                y=0.65,
+                yaw=0.0,
+                width=0.15,
+                depth=0.6,
+                is_floor=False,
+                is_static=True,
+            ),
+        ],
+        chaos_overlays=[
+            {
+                "kind": "skid",
+                "entity": "rover_beta",
+                "from": {"x": 1.0, "y": 0.0, "yaw": 0.0},
+                "to": {"x": 0.7, "y": 0.0, "yaw": 0.0},
+                "label": "SKID dx=-0.30m",
+            },
+            {
+                "kind": "wrench",
+                "entity": "rover_beta",
+                "x": 0.7,
+                "y": 0.0,
+                "fx": -5.0,
+                "fy": 0.0,
+                "label": "WRENCH -5.0N",
+            },
+            {
+                "kind": "sightline",
+                "x1": 0.0,
+                "y1": 1.0,
+                "x2": 2.0,
+                "y2": 0.0,
+                "blocked_by": "beacon_occluder",
+            },
+            {
+                "kind": "lidar_blind",
+                "entity": "rover_beta",
+                "x": 0.7,
+                "y": 0.0,
+                "yaw": 0.0,
+                "start_rad": -0.5,
+                "end_rad": 0.5,
+                "radius_m": 0.9,
+            },
+            {
+                "kind": "banner",
+                "domain": "network",
+                "label": "COMMS BLACKOUT",
+                "severity": "alert",
+            },
+        ],
+        keyframe=True,
+        hold_s=0.8,
+        caption="SKID dx=-0.30m",
+        step_event="chaos",
+    )
+
+
+def test_evidence_frame_roundtrip_estimated_poses_and_chaos_overlays() -> None:
+    frame = _sample_chaos_frame()
+    raw = frame.to_dict()
+    assert "estimated_poses" in raw
+    assert "chaos_overlays" in raw
+    restored = EvidenceFrame.from_dict(raw)
+    assert restored.estimated_poses["rover_beta"].x == pytest.approx(0.42)
+    assert restored.estimated_poses["rover_beta"].y == pytest.approx(0.08)
+    assert len(restored.chaos_overlays) == 5
+    assert restored.chaos_overlays[0]["kind"] == "skid"
+
+    clean = EvidenceFrame(frame_idx=0, sim_time_s=0.0, hud=HudSnapshot())
+    clean_dict = clean.to_dict()
+    assert "estimated_poses" not in clean_dict
+    assert "chaos_overlays" not in clean_dict
+
+
+def test_select_keyframes_preserves_chaos_impact_frames() -> None:
+    frames = [
+        EvidenceFrame(
+            frame_idx=i,
+            sim_time_s=float(i) * 0.1,
+            hud=HudSnapshot(sim_time_s=float(i) * 0.1, step_idx=1, step_total=1),
+            step_event="chaos" if i == 10 else "motion",
+        )
+        for i in range(30)
+    ]
+    selected = sample_evidence_frames(frames, max_tiles=4)
+    assert any(f.step_event == "chaos" for f in selected)
+
+
+def test_svg_renders_hatched_obstacle_occluder_skid_wrench_lidar_and_dual_pose() -> None:
+    frame = _sample_chaos_frame()
+    svg = render_evidence_sheet_svg([frame], suite="tier2_chaos", git_commit="abc1234")
+    assert "CHAOS" in svg
+    assert "OBSTACLE: chaos_popup_box" in svg
+    assert "OCCLUDER: beacon_occluder" in svg
+    assert "SKID dx=-0.30m" in svg
+    assert "WRENCH -5.0N" in svg
+    assert "COMMS BLACKOUT" in svg
+    assert "odom err:" in svg
+    assert "Actual" in svg
+    assert "Chaos Odom" in svg
+    assert "url(#chaos-hatch)" in svg
+
+
+def test_svg_perception_inspector_renders_chaos_masks_and_summary() -> None:
+    frame = EvidenceFrame(
+        frame_idx=0,
+        sim_time_s=0.0,
+        hud=HudSnapshot(
+            sim_time_s=0.0,
+            step_idx=1,
+            step_total=1,
+            step_title="vision occlusion",
+            active_chaos=["vision_occlusion"],
+        ),
+        perception_boxes={
+            "width": 160,
+            "height": 120,
+            "gt": [{"x1": 10, "y1": 10, "x2": 80, "y2": 80, "cls": "beacon"}],
+            "pred": [{"x1": 10, "y1": 10, "x2": 80, "y2": 80, "cls": "beacon", "score": 0.9}],
+            "chaos_masks": [{"x1": 30, "y1": 20, "x2": 50, "y2": 90, "kind": "cutout"}],
+            "chaos_summary": "cutout=1 bar=1 bright=0.75",
+        },
+        step_event="perception",
+    )
+    svg = render_evidence_sheet_svg([frame], suite="tier1_chaos", git_commit="abc1234")
+    assert "cutout=1 bar=1 bright=0.75" in svg
+    assert "OCCLUSION" in svg or "cutout" in svg
+
+
+def test_raster_png_draws_dynamic_obstacles_chaos_pill_and_skid_overlays() -> None:
+    pytest.importorskip("PIL")
+    from PIL import ImageChops
+
+    chaos_frame = _sample_chaos_frame()
+    clean_frame = EvidenceFrame(
+        frame_idx=0,
+        sim_time_s=2.5,
+        hud=HudSnapshot(sim_time_s=2.5, step_idx=1, step_total=2, step_title="clean"),
+        poses={"rover_beta": Pose(0.7, 0.0, 0.15, 0.0)},
+        step_event="motion",
+    )
+    bounds = (-1.0, 2.5, -1.0, 1.5)
+    chaos_img = _draw_frame_pillow(chaos_frame, bounds=bounds, map_shapes=[], size=(640, 400))
+    clean_img = _draw_frame_pillow(clean_frame, bounds=bounds, map_shapes=[], size=(640, 400))
+    diff = ImageChops.difference(chaos_img.convert("RGB"), clean_img.convert("RGB"))
+    bbox = diff.getbbox()
+    assert bbox is not None
+    changed = sum(1 for r, g, b in diff.getdata() if r + g + b > 30)
+    assert changed > 1500

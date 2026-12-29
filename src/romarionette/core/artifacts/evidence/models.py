@@ -86,7 +86,11 @@ class EvidenceFrame:
     checks: list[dict[str, Any]] = field(default_factory=list)
     expected_targets: list[dict[str, Any]] = field(default_factory=list)
     dynamic_shapes: list[MapShape] = field(default_factory=list)
-    step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception"
+    estimated_poses: dict[str, Pose] = field(default_factory=dict)
+    chaos_overlays: list[dict[str, Any]] = field(default_factory=list)
+    step_event: str = (
+        "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception" | "chaos"
+    )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
@@ -109,6 +113,10 @@ class EvidenceFrame:
             data["pose_history"] = self.pose_history
         if self.dynamic_shapes:
             data["dynamic_shapes"] = [asdict(s) for s in self.dynamic_shapes]
+        if self.estimated_poses:
+            data["estimated_poses"] = {k: asdict(v) for k, v in self.estimated_poses.items()}
+        if self.chaos_overlays:
+            data["chaos_overlays"] = list(self.chaos_overlays)
         return data
 
     @classmethod
@@ -169,6 +177,19 @@ class EvidenceFrame:
             for s in (data.get("dynamic_shapes") or [])
             if isinstance(s, dict)
         ]
+        estimated_poses = {
+            str(k): Pose(
+                x=float(v.get("x", 0.0)),
+                y=float(v.get("y", 0.0)),
+                z=float(v.get("z", 0.0)),
+                yaw=float(v.get("yaw", 0.0)),
+            )
+            for k, v in (data.get("estimated_poses") or {}).items()
+            if isinstance(v, dict)
+        }
+        chaos_overlays = [
+            dict(item) for item in (data.get("chaos_overlays") or []) if isinstance(item, dict)
+        ]
         return cls(
             frame_idx=int(data.get("frame_idx", 0)),
             sim_time_s=float(data.get("sim_time_s", 0.0)),
@@ -184,6 +205,8 @@ class EvidenceFrame:
             checks=list(data.get("checks") or []),
             expected_targets=list(data.get("expected_targets") or []),
             dynamic_shapes=dynamic_shapes,
+            estimated_poses=estimated_poses,
+            chaos_overlays=chaos_overlays,
             step_event=str(data.get("step_event", "motion")),
         )
 
@@ -299,6 +322,8 @@ class EvidenceRecorder:
         checks: list[dict[str, Any]] | None = None,
         expected_targets: list[dict[str, Any]] | None = None,
         dynamic_shapes: list[MapShape] | None = None,
+        estimated_poses: dict[str, Pose] | None = None,
+        chaos_overlays: list[dict[str, Any]] | None = None,
         step_event: str = "motion",
     ) -> EvidenceFrame:
         """Append a new ``EvidenceFrame`` and return it."""
@@ -317,6 +342,8 @@ class EvidenceRecorder:
             checks=list(checks or []),
             expected_targets=list(expected_targets or []),
             dynamic_shapes=list(dynamic_shapes or []),
+            estimated_poses=dict(estimated_poses or {}),
+            chaos_overlays=[dict(item) for item in (chaos_overlays or [])],
             step_event=step_event,
         )
         self.frames.append(frame)
@@ -355,7 +382,7 @@ def sample_evidence_frames(
             or frame.keyframe
             or frame.callout is not None
             or frame.hold_s > 0
-            or frame.step_event in {"step_end", "fail", "perception"}
+            or frame.step_event in {"step_end", "fail", "perception", "chaos"}
         ):
             priority.append(idx)
 
@@ -370,6 +397,11 @@ def sample_evidence_frames(
             if len(chosen_indices) >= max_tiles:
                 break
             if frames[idx].callout is not None and idx not in chosen_indices:
+                chosen_indices.append(idx)
+        for idx in priority:
+            if len(chosen_indices) >= max_tiles:
+                break
+            if frames[idx].step_event == "chaos" and idx not in chosen_indices:
                 chosen_indices.append(idx)
         chosen_indices.sort()
         return [frames[i] for i in chosen_indices[:max_tiles]]
@@ -486,6 +518,8 @@ def _status_badge_info(frame: EvidenceFrame) -> tuple[str, str, str]:
         frame.perception_boxes is not None and frame.hud.expectations_failed == 0
     ):
         return ("PASS", "#16a34a", "pass")
+    if frame.step_event == "chaos":
+        return ("CHAOS", "#d97706", "chaos")
     if frame.step_event == "step_start":
         return ("START", "#0284c7", "run")
     return ("OK", "#16a34a", "pass")
