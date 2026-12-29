@@ -209,9 +209,9 @@ chaos:
           spike_rad_s: 0.25
       environment:
         skids:
-          - {entity: "rover_beta", dx: -0.3, dy: 0.0, dyaw: 0.0, trigger_s: 0.2, relative: true}
+          - {entity: "rover_beta", dx: -0.3, dy: 0.0, dyaw: 0.0, trigger_s: 1.5, relative: true}
         wrenches:
-          - {entity: "rover_beta", force_xyz: [-5.0, 0.0, 0.0], torque_xyz: [0.0, 0.0, 0.0], trigger_s: 0.4, relative: true}
+          - {entity: "rover_beta", force_xyz: [-5.0, 0.0, 0.0], torque_xyz: [0.0, 0.0, 0.0], trigger_s: 1.8, relative: true}
     lidar_sector_loss:
       seed: 42
       physics:

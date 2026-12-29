@@ -33,7 +33,7 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
                         session.stats.counts.get("environment_skids_applied", 0) >= 1
                         and session.stats.counts.get("environment_wrenches_applied", 0) >= 1
                     ),
-                    sim_timeout_s=3.0,
+                    sim_timeout_s=4.0,
                     description="floor_slip skid and wrench fired",
                 )
                 marionette_expect.chaos_applied(session, min_events=2)
