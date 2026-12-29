@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from ruamel.yaml import YAMLError
 
-from romarionette.core.schema import MarionetteConfig, load_workspace_config
+from romarionette.core.workspace.schema import MarionetteConfig, load_workspace_config
 
 
 def load_optional_config(workspace_root: Path) -> tuple[MarionetteConfig | None, str | None]:

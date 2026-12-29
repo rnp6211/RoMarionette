@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from romarionette.core.client_sdk import MarionetteHttpClient
+from romarionette.core.client.sdk import MarionetteHttpClient
 
 _CONTRACT = Path(__file__).resolve().parent / "generated" / "marionette.contract.json"
 

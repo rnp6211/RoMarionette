@@ -2,8 +2,8 @@
 
 import pytest
 
-from romarionette.core.runner import WAVE_ORDER
-from romarionette.core.schema import parse_priority
+from romarionette.core.testing.runner import WAVE_ORDER
+from romarionette.core.workspace.schema import parse_priority
 
 
 def covers(

@@ -8,7 +8,7 @@ from typing import Any
 
 from romarionette.agent.mock_agent import MockAgent
 from romarionette.agent.ros_gateway import TopicObservationRegistry, TopicThrottle
-from romarionette.core.recorder import RecordedEvent, RollingRingBuffer
+from romarionette.core.artifacts.recorder import RecordedEvent, RollingRingBuffer
 
 
 def encode_frame(payload: dict[str, Any], *, binary: bool = False) -> bytes | str:

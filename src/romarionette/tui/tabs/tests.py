@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.coverage import scan_covers_decorators, verify_coverage
-from romarionette.core.orchestrator import TestRunConfig, run_test_session
-from romarionette.core.runner import (
+from romarionette.core.testing.coverage import scan_covers_decorators, verify_coverage
+from romarionette.core.testing.orchestrator import TestRunConfig, run_test_session
+from romarionette.core.testing.runner import (
     WAVE_ORDER,
     TestCaseSpec,
     allocate_domain_id,

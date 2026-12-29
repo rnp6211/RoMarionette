@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.audit import audit_workspace
-from romarionette.core.codegen import sync_generated
-from romarionette.core.skills import format_skill_sync_report, sync_agent_skills
-from romarionette.core.workspace import DoctorCheck, ready_workspace, run_doctor
+from romarionette.core.workspace.audit import audit_workspace
+from romarionette.core.workspace.codegen import sync_generated
+from romarionette.core.workspace.skills import format_skill_sync_report, sync_agent_skills
+from romarionette.core.workspace.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs._shared import load_optional_config
 
 TAB_ID = "control"

@@ -41,23 +41,25 @@ RoMarionette/
 │   ├── warehouse_python_client_sample/  # Default Python GCS client (MarionetteHttpClient)
 │   └── warehouse_client_sample/         # TypeScript GCS PWA (pure tsc ES modules)
 ├── src/romarionette/
-│   ├── core/          # schema, workspace, refs, skills, codegen, audit, sim_bridge,
-│   │                  # ros_backend, runner, harness, orchestrator, profiler, recorder,
-│   │                  # perception_eval, reporter, coverage, chaos, exporter, ledger,
-│   │                  # client_harness, client_sdk
+│   ├── core/
+│   │   ├── workspace/ # schema, workspace, audit, codegen, refs, skills, exporter
+│   │   ├── sim/       # bridge, ros_backend, harness, chaos, hil
+│   │   ├── testing/   # expectations, invariants, coverage, runner, orchestrator, compare, perception_eval
+│   │   ├── artifacts/ # recorder, reporter, profiler, ledger, evidence/{models,svg_sheet,raster,video}
+│   │   └── client/    # sdk, harness
 │   ├── agent/         # safety, mock_agent, ros_gateway (LiveRos2AgentGateway), protocol, server
 │   ├── pytest_plugin/ # plugin, markers (--marionette-tier/backend/progress/artifact-dir)
 │   ├── cli/main.py    # Thin Typer shell
-│   ├── tui/           # Optional Textual cockpit (Robot 5-tab + Client 4-tab)
+│   ├── tui/           # Optional Textual cockpit (app dispatcher, robot_app, client_app, client_tabs, theme, tabs/)
 │   └── assets/        # skills_core/<slug>/SKILL.md (12 skills) + Jinja2 templates/
-└── tests/             # Fast mocked unit tests + integration/
+└── tests/             # workspace/, sim/, testing/, artifacts/, agent/, cli/, tui/, e2e/, integration/
 ```
 
 ## 4. Client Contract & Multi-Language Design
 
 - `marionette-client.yaml` declares `role: client`, `language: python | typescript | generic` (default `python`), `generated_dir: "src/generated"`, and `contract_source`.
 - `romarionette sync` always emits universal **`marionette.contract.json`** (`config_sha256`, `topics`, `models`, `robots`, `subsystems`), plus `marionette.types.ts` + `marionette.client.ts` when `language == "typescript"`.
-- Python clients use the stdlib-only `MarionetteHttpClient` (`src/romarionette/core/client_sdk.py`).
+- Python clients use the stdlib-only `MarionetteHttpClient` (`src/romarionette/core/client/sdk.py`).
 - Web clients run strict TypeScript compiled directly with `tsc` into gitignored `dist/` ES modules.
 
 ## 5. Agent Safety & Live ROS 2 Gateway

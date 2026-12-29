@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from romarionette.core.audit import audit_workspace
-from romarionette.core.refs import INDEX_FILENAME, sync_refs
-from romarionette.core.skills import resolve_skills
+from romarionette.core.workspace.audit import audit_workspace
+from romarionette.core.workspace.refs import INDEX_FILENAME, sync_refs
+from romarionette.core.workspace.skills import resolve_skills
 from romarionette.tui.tabs._shared import load_optional_config
 from romarionette.tui.tabs.control import ActionResult
 
@@ -80,7 +80,7 @@ def list_skill_items(workspace_root: Path) -> list[SkillItem]:
 
 def run_refs_sync_action(workspace_root: Path) -> ActionResult:
     """Sync reference materials (ROS + ``refs.sources`` + self-refs) via ``core/refs.py``."""
-    from romarionette.core.refs import resolve_workspace_refs_context
+    from romarionette.core.workspace.refs import resolve_workspace_refs_context
 
     cli_cmd = "romarionette refs sync"
     try:

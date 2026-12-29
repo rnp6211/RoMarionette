@@ -11,9 +11,9 @@ import pytest
 from typer.testing import CliRunner
 
 from romarionette.cli.main import app
-from romarionette.core.client_sdk import MarionetteHttpClient
-from romarionette.core.codegen import check_client_generated_freshness
-from romarionette.core.schema import load_client_config
+from romarionette.core.client.sdk import MarionetteHttpClient
+from romarionette.core.workspace.codegen import check_client_generated_freshness
+from romarionette.core.workspace.schema import load_client_config
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 _FLEET_ROOT = _SAMPLE_ROOT.parent / "warehouse_fleet_sample"

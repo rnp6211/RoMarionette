@@ -11,11 +11,17 @@ from typer.testing import CliRunner
 
 from romarionette.agent.server import create_agent_app
 from romarionette.cli.main import app
-from romarionette.core.codegen import check_generated_freshness, compute_config_sha256
-from romarionette.core.ledger import BaselineDiff, BenchmarkLedger
-from romarionette.core.orchestrator import TestRunConfig, run_test_session
-from romarionette.core.profiler import TelemetrySample, evaluate_budgets
-from romarionette.core.schema import PerformanceBudgetsConfig, load_workspace_config
+from romarionette.core.artifacts.ledger import BaselineDiff, BenchmarkLedger
+from romarionette.core.artifacts.profiler import TelemetrySample, evaluate_budgets
+from romarionette.core.testing.orchestrator import TestRunConfig, run_test_session
+from romarionette.core.workspace.codegen import (
+    check_generated_freshness,
+    compute_config_sha256,
+)
+from romarionette.core.workspace.schema import (
+    PerformanceBudgetsConfig,
+    load_workspace_config,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FLEET_SAMPLE = _REPO_ROOT / "examples" / "warehouse_fleet_sample"
