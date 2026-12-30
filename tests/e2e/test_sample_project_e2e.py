@@ -17,7 +17,7 @@ from romarionette.core.workspace.codegen import (
     compute_config_sha256,
     generate_ts_bindings,
 )
-from romarionette.core.workspace.exporter import verify_model_sha256
+from romarionette.core.hardware.gates import verify_model_sha256
 from romarionette.core.workspace.schema import load_client_config, load_workspace_config
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]

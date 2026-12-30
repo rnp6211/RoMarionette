@@ -5,6 +5,22 @@ from romarionette.core.hardware.dds import (
     probe_dds_peers,
     render_dds_config,
 )
+from romarionette.core.hardware.deployer import (
+    DeployResult,
+    HardwareDeployReport,
+    build_deploy_plan,
+    deploy_robots,
+    execute_deploy,
+)
+from romarionette.core.hardware.gates import (
+    ExportGateCheck,
+    ExportGateError,
+    ExportGateReport,
+    resolve_calibration_file,
+    run_export_gates,
+    sha256_file,
+    verify_model_sha256,
+)
 from romarionette.core.hardware.isolation import (
     IsolationViolationError,
     ResolvedRobotPackages,
@@ -12,14 +28,36 @@ from romarionette.core.hardware.isolation import (
     parse_package_xml_deps,
     resolve_robot_packages,
 )
+from romarionette.core.hardware.packager import (
+    build_export_manifest,
+    generate_udev_rules,
+    write_export_bundle,
+    write_hardware_export,
+)
 
 __all__ = [
+    "DeployResult",
+    "ExportGateCheck",
+    "ExportGateError",
+    "ExportGateReport",
+    "HardwareDeployReport",
     "IsolationViolationError",
     "RenderedDdsConfig",
     "ResolvedRobotPackages",
     "audit_robot_isolation",
+    "build_deploy_plan",
+    "build_export_manifest",
+    "deploy_robots",
+    "execute_deploy",
+    "generate_udev_rules",
     "parse_package_xml_deps",
     "probe_dds_peers",
     "render_dds_config",
+    "resolve_calibration_file",
     "resolve_robot_packages",
+    "run_export_gates",
+    "sha256_file",
+    "verify_model_sha256",
+    "write_export_bundle",
+    "write_hardware_export",
 ]
