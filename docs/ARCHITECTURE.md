@@ -42,7 +42,8 @@ RoMarionette/
 │   └── warehouse_client_sample/         # TypeScript GCS PWA (pure tsc ES modules)
 ├── src/romarionette/
 │   ├── core/
-│   │   ├── workspace/ # schema, workspace, audit, codegen, refs, skills, exporter
+│   │   ├── workspace/ # schema, workspace, audit, codegen, refs, skills
+│   │   ├── hardware/  # isolation, dds, gates, packager, deployer, session, pipeline
 │   │   ├── sim/       # bridge, ros_backend, harness, chaos/ (engine, profiles, network, agent_chaos, perception, physics, actuation, process, environment, ros_relay), hil
 │   │   ├── testing/   # expectations, invariants, coverage, runner, orchestrator, compare, perception_eval
 │   │   ├── artifacts/ # recorder, reporter, profiler, ledger, evidence/{models,svg_sheet,raster,video}

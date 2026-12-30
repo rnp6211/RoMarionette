@@ -197,6 +197,40 @@ services:
         "hil",
         "--progress",
         "on",
+        "--output",
+        "examples/warehouse_fleet_sample/.marionette/artifacts/hil_latest",
+      ]
+
+  hw-export-e2e:
+    profiles: ["hw"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: dev
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    command:
+      [
+        "sh",
+        "-c",
+        "set -e; uv run romarionette sync --path examples/warehouse_fleet_sample; uv run romarionette export --path examples/warehouse_fleet_sample --all --format bundle --verify --output /tmp/hw_export_bundle; uv run romarionette export --path examples/warehouse_fleet_sample --all --format docker --verify --output /tmp/hw_export_docker; python3 -c \"import tarfile, json, pathlib; a=set(tarfile.open('/tmp/hw_export_bundle/rover_alpha/rover_alpha.tar.gz').getnames()); b=set(tarfile.open('/tmp/hw_export_bundle/rover_beta/rover_beta.tar.gz').getnames()); assert 'src/beacon_vision/package.xml' in a and 'src/fleet_common/package.xml' in a and not any('dock_control' in n or 'warehouse_sim' in n for n in a), a; assert 'src/dock_control/package.xml' in b and 'src/fleet_common/package.xml' in b and not any('beacon_vision' in n or 'warehouse_sim' in n for n in b), b; m=json.loads(pathlib.Path('/tmp/hw_export_docker/export-manifest.json').read_text()); assert sorted(m['robots'])==['rover_alpha','rover_beta']; print('HW_EXPORT_E2E_VERIFIED (HOST_ARCH_PARITY; arm64 requires docker buildx --platform linux/arm64)')\"",
+      ]
+
+  hw-pipeline-e2e:
+    profiles: ["hw"]
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: dev
+    volumes:
+      - ..:/workspace
+      - uv_cache:/opt/uv_cache
+    command:
+      [
+        "sh",
+        "-c",
+        "set -e; uv run romarionette ready --path examples/warehouse_fleet_sample --ci; uv run romarionette pipeline --path examples/warehouse_fleet_sample --stages preflight,hil,export,deploy --format docker --output /tmp/hw_pipeline_out; uv run romarionette pipeline --path examples/warehouse_fleet_sample --merge-bundles /tmp/hw_pipeline_out/hil/hil/rover_alpha --output /tmp/hw_merged_out; test -f /tmp/hw_pipeline_out/pipeline_report.json && test -f /tmp/hw_pipeline_out/pipeline_report.html && test -f /tmp/hw_pipeline_out/exports/export-manifest.json && test -f /tmp/hw_merged_out/hw_debug_report.json; echo 'HW_PIPELINE_E2E_VERIFIED'",
       ]
 
   client-ci:

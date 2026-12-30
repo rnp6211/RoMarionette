@@ -151,3 +151,12 @@ jobs:
 
       - name: Run Docker Compose E2E integration suite
         run: docker compose -f .docker/docker-compose.yml run --rm e2e
+
+      - name: Run Docker HIL loopback suite
+        run: docker compose -f .docker/docker-compose.yml --profile hil run --rm hil-e2e
+
+      - name: Run Docker isolated hardware export verification
+        run: docker compose -f .docker/docker-compose.yml --profile hw run --rm hw-export-e2e
+
+      - name: Run Docker continuous HW pipeline verification
+        run: docker compose -f .docker/docker-compose.yml --profile hw run --rm hw-pipeline-e2e
