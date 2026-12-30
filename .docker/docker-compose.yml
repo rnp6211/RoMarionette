@@ -175,7 +175,8 @@ services:
     profiles: ["hil"]
     build:
       context: ..
-      dockerfile: .docker/Dockerfile.dev
+      dockerfile: .docker/Dockerfile
+      target: dev
     volumes:
       - ..:/workspace
       - uv_cache:/opt/uv_cache
@@ -190,6 +191,8 @@ services:
         "test",
         "--path",
         "examples/warehouse_fleet_sample",
+        "--suite",
+        "hil_mcu",
         "--tier",
         "hil",
         "--progress",
