@@ -181,6 +181,8 @@ def test_cli_export_and_deploy_dry_run(tmp_path: Path) -> None:
     _write_manifest_with_robots(tmp_path)
     out_dir = tmp_path / "exports"
 
+    assert runner.invoke(app, ["sync", "--path", str(tmp_path)]).exit_code == 0
+
     export_result = runner.invoke(
         app,
         [
@@ -199,6 +201,22 @@ def test_cli_export_and_deploy_dry_run(tmp_path: Path) -> None:
     assert "marionette-manifest.json" in export_result.output
     assert "rover_1.tar.gz" in export_result.output
     assert (out_dir / "rover_1" / "rover_1.tar.gz").is_file()
+
+    export_all_result = runner.invoke(
+        app,
+        [
+            "export",
+            "--all",
+            "--format",
+            "bundle",
+            "--output",
+            str(out_dir / "all"),
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert export_all_result.exit_code == 0
+    assert "export-manifest.json" in export_all_result.output
 
     bad_export = runner.invoke(
         app,
@@ -222,7 +240,25 @@ def test_cli_export_and_deploy_dry_run(tmp_path: Path) -> None:
     )
     assert deploy_result.exit_code == 0
     assert "ssh rover@192.168.1.50" in deploy_result.output
-    assert "romarionette doctor --profile hw" in deploy_result.output
+    assert "romarionette doctor --profile hw --robot rover_1" in deploy_result.output
+
+    pipeline_result = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "--path",
+            str(tmp_path),
+            "--stages",
+            "export",
+            "--format",
+            "bundle",
+            "--output",
+            str(out_dir / "pipeline"),
+        ],
+    )
+    assert pipeline_result.exit_code == 0
+    assert "[PASSED] export" in pipeline_result.output
+    assert (out_dir / "pipeline" / "pipeline_report.json").is_file()
 
     bad_deploy = runner.invoke(
         app,

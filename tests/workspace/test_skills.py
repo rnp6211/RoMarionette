@@ -23,6 +23,7 @@ EXPECTED_CORE_SKILLS = [
     "marionette-control",
     "marionette-dev",
     "marionette-guide",
+    "marionette-hardware",
     "marionette-missions",
     "marionette-models-inspo",
     "marionette-movement",

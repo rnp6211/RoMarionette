@@ -45,6 +45,8 @@ _ROBOT_ACTION_META: dict[str, tuple[str, str]] = {
     "coverage": ("Coverage", "romarionette coverage"),
     "refs_sync": ("Refs Sync", "romarionette refs sync"),
     "skills_sync": ("Sync Skills", "romarionette skills sync"),
+    "export_hw": ("Export HW", "romarionette export --all --verify"),
+    "hw_pipeline": ("HW Pipeline", "romarionette pipeline --stages preflight,hil,export,deploy"),
     "test_dry": ("Test Dry-Run", "romarionette test --dry-run"),
     "test_changed": ("Test --changed", "romarionette test --changed"),
     "test_all": ("Test All", "romarionette test"),
@@ -119,6 +121,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             "#btn-doctor",
             "#btn-estop",
             "#btn-skills-sync",
+            "#btn-export-hw",
+            "#btn-hw-pipeline",
             "#btn-help",
         ),
         "tests": (
@@ -171,6 +175,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("p", "artifact_compare", "Compare", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
             Binding("k", "run_action('skills_sync')", "Skills", show=False),
+            Binding("w", "run_action('export_hw')", "Export HW", show=False),
+            Binding("u", "run_action('hw_pipeline')", "Pipeline", show=False),
             Binding("i", "show_index", "INDEX", show=False),
             Binding("o", "open_audit_violation", "Open", show=False),
             Binding("g", "toggle_auto_refresh", "Auto", show=False),
@@ -213,6 +219,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         yield _cmd_button("[d] Doctor", button_id="btn-doctor")
                         yield _cmd_button("[e] E-Stop", button_id="btn-estop", danger=True)
                         yield _cmd_button("[k] Sync Skills", button_id="btn-skills-sync")
+                        yield _cmd_button("[w] Export HW", button_id="btn-export-hw")
+                        yield _cmd_button("[u] Pipeline", button_id="btn-hw-pipeline")
                         yield _cmd_button("[?] Help", button_id="btn-help")
                     yield Static("Doctor Checks", classes="panel-title")
                     yield DataTable(id="control-table", cursor_type="row")
@@ -710,7 +718,16 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self._set_mirror_bar(cli_cmd)
             self._start_spinner(title)
             banner = f"▶ Starting {title} ($ {cli_cmd})..."
-            if action_name in {"ready", "sync", "audit", "doctor", "estop", "skills_sync"}:
+            if action_name in {
+                "ready",
+                "sync",
+                "audit",
+                "doctor",
+                "estop",
+                "skills_sync",
+                "export_hw",
+                "hw_pipeline",
+            }:
                 self.query_one("#control-log", RichLog).write(banner)
             elif action_name == "refs_sync":
                 self.query_one("#dev-activity", Static).update(banner)
@@ -725,7 +742,16 @@ def _build_robot_app(workspace_root: Path) -> Any:
             )
 
         def _execute_action_bg(self, action_name: str, *, chaos_profile: str | None = None) -> None:
-            if action_name in {"ready", "sync", "audit", "doctor", "estop", "skills_sync"}:
+            if action_name in {
+                "ready",
+                "sync",
+                "audit",
+                "doctor",
+                "estop",
+                "skills_sync",
+                "export_hw",
+                "hw_pipeline",
+            }:
                 result = control.run_control_action(self._workspace_root, action_name)
                 log_id = "#control-log"
                 dirty = {"control", "dev_refs"}
@@ -923,6 +949,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 "btn-doctor": "doctor",
                 "btn-estop": "estop",
                 "btn-skills-sync": "skills_sync",
+                "btn-export-hw": "export_hw",
+                "btn-hw-pipeline": "hw_pipeline",
                 "btn-coverage": "coverage",
                 "btn-refs-sync": "refs_sync",
                 "btn-test-dry": "test_dry",
