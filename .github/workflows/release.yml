@@ -92,10 +92,35 @@ jobs:
           git add CHANGELOG.md
           git commit -m "chore(release): update CHANGELOG.md for ${TAG}"
           git push --force-with-lease origin "$BRANCH"
-          if ! gh pr view "$BRANCH" >/dev/null 2>&1; then
+          cat <<EOF > /tmp/pr_body.md
+          ## Summary
+
+          Automated changelog update for release \`${TAG}\` generated from Conventional Commits by \`scripts/generate_changelog.py\` (zero emojis, grouped by category, latest release at the top).
+
+          ## Scope
+
+          - **Phase:** \`${TAG}\` Release
+          - **Subsystem / Module:** \`CHANGELOG.md\`
+          - **Out of Scope:** Code, tests, and package metadata changes.
+
+          ## Verification Evidence
+
+          | Command | Exit Code | Output / Summary |
+          | --- | --- | --- |
+          | \`scripts/generate_changelog.py --tag ${TAG} --update-changelog CHANGELOG.md\` | \`0\` | Prepended \`${TAG}\` entry above anchor |
+          | \`uv build\` | \`0\` | Built sdist and wheel assets for GitHub Release |
+
+          ## Checklist
+
+          - [x] Branched off \`main\` (\`${BRANCH}\`)
+          - [x] Squash-and-merge ready (\`chore(release): update CHANGELOG.md for ${TAG}\`)
+          EOF
+          if gh pr view "$BRANCH" >/dev/null 2>&1; then
+            gh pr edit "$BRANCH" --body-file /tmp/pr_body.md
+          else
             gh pr create \
               --base main \
               --head "$BRANCH" \
               --title "chore(release): update CHANGELOG.md for ${TAG}" \
-              --body "## Summary\n\nAutomated changelog update for release \`${TAG}\`.\n\n## Scope\n- \`CHANGELOG.md\`"
+              --body-file /tmp/pr_body.md
           fi
