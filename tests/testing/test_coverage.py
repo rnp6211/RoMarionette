@@ -17,7 +17,7 @@ from romarionette.core.workspace.schema import (
     SubsystemConfig,
     TargetConfig,
 )
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
 def _make_config(subsystems: dict[str, SubsystemConfig]) -> MarionetteConfig:
@@ -37,7 +37,7 @@ def _make_config(subsystems: dict[str, SubsystemConfig]) -> MarionetteConfig:
 def test_scan_covers_accepts_omitted_tier_and_wave_stage(tmp_path: Path) -> None:
     test_file = tmp_path / "test_ssot.py"
     test_file.write_text(
-        """@covers("vision", "occlusion_recovery", wave="readonly-parallel", stage="detect")
+        """@marionette_covers("vision", "occlusion_recovery", wave="readonly-parallel", stage="detect")
 def test_occlusion():
     pass
 """,
@@ -85,7 +85,7 @@ def test_no_pytest_collection_warnings_on_schema_and_orchestrator() -> None:
 
 
 def test_covers_returns_mark_with_normalized_priority() -> None:
-    default_mark = covers("localization", "loc.odom", 1)
+    default_mark = marionette_covers("localization", "loc.odom", 1)
     assert isinstance(default_mark, pytest.MarkDecorator)
     assert default_mark.mark.name == "marionette_covers"
     assert default_mark.mark.kwargs == {
@@ -97,7 +97,7 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
         "stage": None,
     }
 
-    p0_mark = covers("localization", "loc.odom", "unit", priority="p0")
+    p0_mark = marionette_covers("localization", "loc.odom", "unit", priority="p0")
     assert p0_mark.mark.kwargs == {
         "subsystem": "localization",
         "contract": "loc.odom",
@@ -107,7 +107,7 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
         "stage": None,
     }
 
-    int_mark = covers("navigation", "nav.goal", "hil", 25)
+    int_mark = marionette_covers("navigation", "nav.goal", "hil", 25)
     assert int_mark.mark.kwargs == {
         "subsystem": "navigation",
         "contract": "nav.goal",
@@ -121,7 +121,7 @@ def test_covers_returns_mark_with_normalized_priority() -> None:
 @pytest.mark.parametrize("bad_priority", [-1, "P9", "urgent", True, False])
 def test_covers_rejects_invalid_priority(bad_priority: int | str | bool) -> None:
     with pytest.raises(ValueError):
-        covers("localization", "loc.odom", 1, priority=bad_priority)  # type: ignore[arg-type]
+        marionette_covers("localization", "loc.odom", 1, priority=bad_priority)  # type: ignore[arg-type]
 
 
 def test_scan_covers_decorators_extracts_and_sorts(tmp_path: Path) -> None:
@@ -136,11 +136,11 @@ def test_scan_covers_decorators_extracts_and_sorts(tmp_path: Path) -> None:
 def test_odom():
     pass
 
-@covers("navigation", "nav.goal", 2)
+@marionette_covers("navigation", "nav.goal", 2)
 async def test_nav_default():
     pass
 
-@covers("localization", "loc.odom", 1, "P1")
+@marionette_covers("localization", "loc.odom", 1, "P1")
 def test_odom_second():
     pass
 """,
@@ -154,7 +154,7 @@ def test_odom_second():
     def test_detector(self):
         pass
 
-    @covers(subsystem="localization", contract="loc.bias", tier=1, priority=5)
+    @marionette_covers(subsystem="localization", contract="loc.bias", tier=1, priority=5)
     def test_bias(self):
         pass
 """,
@@ -220,11 +220,11 @@ def test_scan_covers_decorators_handles_missing_or_empty_dir(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "source",
     [
-        '@covers("loc", "c1", 1, priority="INVALID")\ndef test_bad(): pass\n',
-        '@covers("loc", "c1", True)\ndef test_bool_tier(): pass\n',
-        '@covers("loc", "c1", "unknown_tier")\ndef test_bad_tier(): pass\n',
-        '@covers(dynamic_var, "c1", 1)\ndef test_non_literal(): pass\n',
-        '@covers("loc")\ndef test_missing_contract(): pass\n',
+        '@marionette_covers("loc", "c1", 1, priority="INVALID")\ndef test_bad(): pass\n',
+        '@marionette_covers("loc", "c1", True)\ndef test_bool_tier(): pass\n',
+        '@marionette_covers("loc", "c1", "unknown_tier")\ndef test_bad_tier(): pass\n',
+        '@marionette_covers(dynamic_var, "c1", 1)\ndef test_non_literal(): pass\n',
+        '@marionette_covers("loc")\ndef test_missing_contract(): pass\n',
     ],
 )
 def test_scan_covers_decorators_rejects_invalid_decorators(tmp_path: Path, source: str) -> None:

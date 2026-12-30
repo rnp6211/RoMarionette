@@ -41,19 +41,19 @@ subsystems:
     test_file = tmp_path / "test_demo.py"
     test_file.write_text(
         """
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 ORDER = []
 
-@covers("vision", "long_drift")
+@marionette_covers("vision", "long_drift")
 def test_c_slow():
     ORDER.append("slow")
 
-@covers("vision", "occlusion_recovery")
+@marionette_covers("vision", "occlusion_recovery")
 def test_b_fast():
     ORDER.append("fast")
 
-@covers("vision", "stream_fresh")
+@marionette_covers("vision", "stream_fresh")
 def test_a_readonly():
     ORDER.append("readonly")
 """,
@@ -116,3 +116,25 @@ def test_marionette_assertions_extended_helpers() -> None:
     )
     assert pos_rmse < 0.05
     assert yaw_rmse is not None and yaw_rmse < 0.02
+
+
+def test_marionette_chaos_decorator_bare_and_with_profile() -> None:
+    from romarionette.pytest_plugin.markers import marionette_chaos, marionette_covers
+
+    @marionette_chaos
+    def fn_bare() -> None:
+        pass
+
+    @marionette_chaos("floor_slip")
+    def fn_profile() -> None:
+        pass
+
+    @marionette_covers("control", "hold_no_drift", tier=2)
+    def fn_covers() -> None:
+        pass
+
+    assert any(m.name == "marionette_chaos" for m in fn_bare.pytestmark)
+    prof_marks = [m for m in fn_profile.pytestmark if m.name == "marionette_chaos"]
+    assert len(prof_marks) == 1
+    assert prof_marks[0].kwargs.get("profile") == "floor_slip"
+    assert any(m.name == "marionette_covers" for m in fn_covers.pytestmark)

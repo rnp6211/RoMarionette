@@ -38,7 +38,7 @@ from romarionette.core.sim.chaos import (
     TimestampChaosMutator,
 )
 from romarionette.core.testing.perception_eval import BoundingBox
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_chaos, marionette_covers
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
@@ -83,8 +83,8 @@ def _apply_center_vertical_bar(
     return bytes(buf)
 
 
-@pytest.mark.chaos
-@covers("vision", "beacon_occlusion_resilience", tier=1)
+@marionette_chaos
+@marionette_covers("vision", "beacon_occlusion_resilience", tier=1)
 def test_chaos_image_occlusion_detector() -> None:
     width, height = 64, 48
     clean = _make_synthetic_beacon_rgb(width, height, box=(24, 16, 40, 32))
@@ -122,8 +122,8 @@ def test_chaos_image_occlusion_detector() -> None:
     assert engine.stats.counts.get("perception_image_mutated", 0) >= 1
 
 
-@pytest.mark.chaos
-@covers("vision", "beacon_tracker_chaos_stability", tier=1)
+@marionette_chaos
+@marionette_covers("vision", "beacon_tracker_chaos_stability", tier=1)
 def test_chaos_detection_split_tracker() -> None:
     engine = ChaosEngine(seed=7)
     split_mut = DetectionChaosMutator(
@@ -173,8 +173,8 @@ def test_chaos_detection_split_tracker() -> None:
     assert engine.stats.counts.get("perception_det_dropped", 0) >= 1
 
 
-@pytest.mark.chaos
-@covers("control", "sensor_slip_recovery", tier=1)
+@marionette_chaos
+@marionette_covers("control", "sensor_slip_recovery", tier=1)
 def test_chaos_odom_imu_lidar_slip_recovery() -> None:
     engine = ChaosEngine(seed=11)
     odom_mut = OdomSlipMutator(
@@ -250,8 +250,8 @@ def test_chaos_odom_imu_lidar_slip_recovery() -> None:
     assert engine.stats.counts.get("physics_laserscan_mutated", 0) >= 1
 
 
-@pytest.mark.chaos
-@covers("control", "actuation_brownout_tolerance", tier=1)
+@marionette_chaos
+@marionette_covers("control", "actuation_brownout_tolerance", tier=1)
 def test_chaos_cmd_vel_brownout_asymmetry() -> None:
     engine = ChaosEngine(seed=19)
     act_mut = CmdVelChaosMutator(
@@ -298,8 +298,8 @@ def test_chaos_cmd_vel_brownout_asymmetry() -> None:
     assert engine.stats.counts.get("actuation_mutated", 0) >= 1
 
 
-@pytest.mark.chaos
-@covers("mission", "process_compute_chaos_resilience", tier=1)
+@marionette_chaos
+@marionette_covers("mission", "process_compute_chaos_resilience", tier=1)
 def test_chaos_timestamp_tf_process_and_compute_stress(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -369,8 +369,8 @@ def test_chaos_timestamp_tf_process_and_compute_stress(
     assert engine.stats.counts.get("compute_stress_deactivated", 0) == 1
 
 
-@pytest.mark.chaos
-@covers("mission", "agent_link_reconnect_resilience", tier=1)
+@marionette_chaos
+@marionette_covers("mission", "agent_link_reconnect_resilience", tier=1)
 def test_chaos_agent_transport_reconnect() -> None:
     engine = ChaosEngine(seed=42)
     net = NetworkFaultEngine(

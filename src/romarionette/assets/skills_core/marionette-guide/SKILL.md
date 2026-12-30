@@ -11,7 +11,7 @@ Comprehensive reference for developers and LLM agents working in a Marionette-ma
 
 ## Trigger Scope
 - Setting up, configuring, or modifying `marionette.yaml` (including optional `chaos.profiles`) or `marionette-client.yaml`.
-- Writing or running Unit, Tier 1, Tier 2, Tier 3, or HIL tests with `romarionette` / `pytest` (route fault-injection and `@pytest.mark.chaos` tests to **`marionette-testing-chaos`**).
+- Writing or running Unit, Tier 1, Tier 2, Tier 3, or HIL tests with `romarionette` / `pytest` (route fault-injection and `@marionette_chaos` tests to **`marionette-testing-chaos`**).
 - Reading forensic artifacts, profiling budgets, or debugging simulation failures.
 - Adding new ROS 2 nodes, topics, contracts, or deployment targets in a 4-bucket workspace.
 
@@ -56,10 +56,10 @@ chaos:
 ### 2. Black-Box Tier 2/3 Test with `marionette_sim` & `marionette_topics`
 ```python
 from romarionette.core.sim_bridge import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers("control", "approach_dock_zone", tier=2)
+@marionette_covers("control", "approach_dock_zone", tier=2)
 def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     with marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}):

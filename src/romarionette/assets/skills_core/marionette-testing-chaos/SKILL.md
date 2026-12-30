@@ -4,7 +4,7 @@ description: >-
   Use when writing or running deterministic fault-injection chaos tests across
   all 6 chaos domains (network/agent-link, perception, physics/sensors,
   actuation, process/compute-stress, Gazebo environment), configuring
-  chaos.profiles, ROS 2 topic relays, @pytest.mark.chaos, --chaos, or
+  chaos.profiles, ROS 2 topic relays, @marionette_chaos, --chaos, or
   clean-vs-chaos compare
 ---
 
@@ -12,12 +12,12 @@ description: >-
 
 ## Trigger Scope
 
-Activate when configuring `chaos.profiles` in `marionette.yaml`, wiring ROS 2 chaos topic relays and launch remappings, writing `@pytest.mark.chaos` Tier 1/Tier 2/Client tests, running `romarionette test --chaos <profile> --chaos-seed <n>` or `romarionette agent --chaos`, or running clean-vs-chaos `romarionette compare --chaos-a none --chaos-b <profile>`.
+Activate when configuring `chaos.profiles` in `marionette.yaml`, wiring ROS 2 chaos topic relays and launch remappings, writing `@marionette_chaos` Tier 1/Tier 2/Client tests, running `romarionette test --chaos <profile> --chaos-seed <n>` or `romarionette agent --chaos`, or running clean-vs-chaos `romarionette compare --chaos-a none --chaos-b <profile>`.
 
 ## Hard Constraints (Do / Don't)
 
 - **Do** derive all randomness from `ChaosEngine(seed=..., epoch_s=...)` (`child_rng(base_seed, fault_id)`) and schedule time windows in `/clock` sim-time (`SimWindow(start_s, end_s, relative=True)`). Never use `time.sleep()` or wall-clock time.
-- **Do** tag chaos tests with `@pytest.mark.chaos` + `@covers(...)` and assert `marionette_expect.chaos_applied(session, min_events=...)` so a no-op profile never silently passes.
+- **Do** tag chaos tests with `@marionette_chaos` + `@marionette_covers(...)` and assert `marionette_expect.chaos_applied(session, min_events=...)` so a no-op profile never silently passes.
 - **Do** wrap Gazebo chaos inside `with marionette_sim.isolation_scope({...}), marionette_sim.chaos("<profile>") as session:` so obstacles, frozen PIDs, compute stress workers, and ROS 2 relays always clean up in `finally`.
 - **Do** include both required Gazebo SDF world plugins (`ignition-gazebo-user-commands-system` and `ignition-gazebo-apply-link-wrench-system`) whenever using `obstacles`, `skids`, or `wrenches`.
 - **Do** remap `input_topic` != `output_topic` in launch files when activating `relays:` so nodes never subscribe and publish on the same un-relayed topic.
@@ -196,11 +196,11 @@ relays:
 
 ## Reference Boilerplate
 
-### 1. Tier 1 Deterministic Chaos (`@pytest.mark.chaos`, zero Gazebo)
+### 1. Tier 1 Deterministic Chaos (`@marionette_chaos`, zero Gazebo)
 
 ```python
-@pytest.mark.chaos
-@covers("control", "actuation_brownout_tolerance", tier=1)
+@marionette_chaos
+@marionette_covers("control", "actuation_brownout_tolerance", tier=1)
 def test_chaos_network_and_actuation(marionette_expect) -> None:
     engine = ChaosEngine(seed=42)
     net = NetworkFaultEngine(
@@ -227,8 +227,8 @@ def test_chaos_network_and_actuation(marionette_expect) -> None:
 ### 2. Tier 2 Black-Box Gazebo Chaos (`isolation_scope` + `marionette_sim.chaos` + `chaos_applied`)
 
 ```python
-@pytest.mark.chaos
-@covers("control", "floor_slip_recovery", tier=2)
+@marionette_chaos
+@marionette_covers("control", "floor_slip_recovery", tier=2)
 def test_chaos_floor_slip_recovery(marionette_sim, marionette_expect, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)

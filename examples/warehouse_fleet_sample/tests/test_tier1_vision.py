@@ -9,7 +9,7 @@ from romarionette.core.artifacts.recorder import load_recorded_events
 from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
 from romarionette.core.sim.harness import MarionetteBagHelper
 from romarionette.core.testing.perception_eval import BoundingBox
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
@@ -19,7 +19,7 @@ from beacon_tracker import BeaconTracker
 from box_merger import merge_occluded_boxes
 
 
-@covers("vision", "beacon_occlusion_merge", tier=1)
+@marionette_covers("vision", "beacon_occlusion_merge", tier=1)
 def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
     merged = merge_occluded_boxes([(10, 10, 40, 80), (50, 10, 80, 80)], max_gap=15.0)
     assert merged == [(10, 10, 80, 80)]
@@ -60,7 +60,7 @@ def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
     marionette_assert.assert_in_range(0.95, 0.0, 1.0, label="confidence")
 
 
-@covers("vision", "beacon_tracker_stability", tier=1)
+@marionette_covers("vision", "beacon_tracker_stability", tier=1)
 def test_beacon_tracker_stability() -> None:
     tracker = BeaconTracker(max_lost_frames=3, decay=0.85)
     chaos = NetworkFaultEngine(

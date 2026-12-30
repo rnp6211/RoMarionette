@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import pytest
-
 from romarionette.core.sim.bridge import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_chaos, marionette_covers
 
 
-@pytest.mark.chaos
-@covers("control", "floor_slip_recovery", tier=2)
+@marionette_chaos
+@marionette_covers("control", "floor_slip_recovery", tier=2)
 def test_chaos_floor_slip_skid_and_wrench_recovery(
     marionette_sim,
     marionette_expect,
@@ -52,8 +50,8 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
                 marionette_expect.log_absent("FATAL")
 
 
-@pytest.mark.chaos
-@covers("control", "popup_obstacle_resilience", tier=2)
+@marionette_chaos
+@marionette_covers("control", "popup_obstacle_resilience", tier=2)
 def test_chaos_popup_obstacle_spawn_and_remove(
     marionette_sim,
     marionette_expect,
@@ -106,8 +104,8 @@ def test_chaos_popup_obstacle_spawn_and_remove(
             marionette_expect.log_absent("FATAL")
 
 
-@pytest.mark.chaos
-@covers("mission", "vision_occluder_resilience", tier=2)
+@marionette_chaos
+@marionette_covers("mission", "vision_occluder_resilience", tier=2)
 def test_chaos_3d_occluder_spawn_and_remove(
     marionette_sim,
     marionette_expect,
@@ -163,8 +161,8 @@ def test_chaos_3d_occluder_spawn_and_remove(
         assert session.active_map_shapes() == []
 
 
-@pytest.mark.chaos
-@covers("mission", "r1_manual_r2_auto_chaos_coexistence", tier=2)
+@marionette_chaos
+@marionette_covers("mission", "r1_manual_r2_auto_chaos_coexistence", tier=2)
 def test_chaos_r1_manual_teleop_and_r2_auto_dock_coexistence(
     marionette_sim,
     marionette_expect,
@@ -238,8 +236,8 @@ def test_chaos_r1_manual_teleop_and_r2_auto_dock_coexistence(
                 marionette_expect.log_absent("FATAL")
 
 
-@pytest.mark.chaos
-@covers("control", "motor_brownout_relay_resilience", tier=2)
+@marionette_chaos
+@marionette_covers("control", "motor_brownout_relay_resilience", tier=2)
 def test_chaos_motor_brownout_relay_teleop(
     marionette_sim,
     marionette_expect,
@@ -291,8 +289,8 @@ def test_chaos_motor_brownout_relay_teleop(
                 marionette_expect.log_absent("FATAL")
 
 
-@pytest.mark.chaos
-@covers("mission", "comms_and_compute_chaos_resilience", tier=2)
+@marionette_chaos
+@marionette_covers("mission", "comms_and_compute_chaos_resilience", tier=2)
 def test_chaos_comms_blackout_and_compute_stress_relays(
     marionette_sim,
     marionette_expect,
@@ -304,8 +302,7 @@ def test_chaos_comms_blackout_and_compute_stress_relays(
         marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
         marionette_sim.wait_until(
             lambda: (
-                (pb := marionette_sim._backend.pose("rover_beta")) is not None
-                and abs(pb.x) <= 0.15
+                (pb := marionette_sim._backend.pose("rover_beta")) is not None and abs(pb.x) <= 0.15
             ),
             sim_timeout_s=5.0,
             description="rover_beta reset near (0,0)",
@@ -313,17 +310,17 @@ def test_chaos_comms_blackout_and_compute_stress_relays(
         with (
             marionette_sim.chaos("comms_blackout"),
             marionette_sim.chaos("compute_stress") as cpu_sess,
+            marionette_sim.step("dock under comms blackout and compute stress"),
         ):
-            with marionette_sim.step("dock under comms blackout and compute stress"):
-                marionette_sim.wait_until(
-                    lambda: (
-                        (pb := marionette_sim._backend.pose("rover_beta")) is not None
-                        and abs(pb.x - 1.0) <= 0.03
-                    ),
-                    sim_timeout_s=12.0,
-                    description="rover_beta docked under comms_blackout + compute_stress",
-                    fail_log="FATAL",
-                )
-                marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
-                marionette_expect.chaos_applied(cpu_sess, min_events=1)
-                marionette_expect.log_absent("FATAL")
+            marionette_sim.wait_until(
+                lambda: (
+                    (pb := marionette_sim._backend.pose("rover_beta")) is not None
+                    and abs(pb.x - 1.0) <= 0.03
+                ),
+                sim_timeout_s=12.0,
+                description="rover_beta docked under comms_blackout + compute_stress",
+                fail_log="FATAL",
+            )
+            marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+            marionette_expect.chaos_applied(cpu_sess, min_events=1)
+            marionette_expect.log_absent("FATAL")

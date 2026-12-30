@@ -24,10 +24,10 @@ Activate when building multi-stage autonomous missions, behavior trees, state ma
 ```python
 from romarionette.core import PerformanceBudgetsConfig
 from romarionette.core.profiler import TelemetrySample, evaluate_budgets
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers(subsystem="missions", contract="mission.end_to_end", tier=3, priority="P2")
+@marionette_covers(subsystem="missions", contract="mission.end_to_end", tier=3, priority="P2")
 def test_mission_stage_budgets(marionette_sim) -> None:
     timings = (
         marionette_sim.sequence()

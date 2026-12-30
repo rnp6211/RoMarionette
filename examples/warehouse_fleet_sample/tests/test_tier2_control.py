@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from romarionette.core.sim.bridge import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers("control", "approach_dock_zone", tier=2)
+@marionette_covers("control", "approach_dock_zone", tier=2)
 def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)
@@ -50,7 +50,7 @@ def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
             marionette_sim.expect.latency_within(odom_topic, max_ms=50.0)
 
 
-@covers("control", "hold_no_drift", tier=2)
+@marionette_covers("control", "hold_no_drift", tier=2)
 def test_hold_no_drift(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)

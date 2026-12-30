@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from romarionette.core.sim.bridge import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers("mission", "full_docking_mission", tier=3)
+@marionette_covers("mission", "full_docking_mission", tier=3)
 def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     beacons_topic = marionette_topics["beacons"]

@@ -23,10 +23,10 @@ Activate when registering ML model artifacts in `marionette.yaml`, evaluating de
 
 ```python
 from romarionette.core.perception_eval import BoundingBox, evaluate_detections
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers(subsystem="perception", contract="perc.model_eval", tier=1, priority="P1")
+@marionette_covers(subsystem="perception", contract="perc.model_eval", tier=1, priority="P1")
 def test_detector_precision_recall() -> None:
     gt = [BoundingBox(10.0, 10.0, 50.0, 50.0, cls="cone", track_id=1)]
     pred = [BoundingBox(12.0, 11.0, 49.0, 49.0, cls="cone", score=0.95, track_id=1)]

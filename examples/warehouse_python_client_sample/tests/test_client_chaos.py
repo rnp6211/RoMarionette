@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from romarionette.agent.protocol import AgentProtocolHandler
 from romarionette.core.sim.chaos import (
     AgentLinkChaosConfig,
@@ -11,6 +9,7 @@ from romarionette.core.sim.chaos import (
     ChaosEngine,
     SimWindow,
 )
+from romarionette.pytest_plugin.markers import marionette_chaos
 
 
 def _run_disconnect_scenario(seed: int) -> tuple[list[str], dict[str, int]]:
@@ -62,7 +61,7 @@ def _run_disconnect_scenario(seed: int) -> tuple[list[str], dict[str, int]]:
     return [ev.action for ev in engine.events], dict(engine.stats.counts)
 
 
-@pytest.mark.chaos
+@marionette_chaos
 def test_client_recovers_after_agent_disconnect_window() -> None:
     actions_a, counts_a = _run_disconnect_scenario(seed=42)
     actions_b, counts_b = _run_disconnect_scenario(seed=42)
@@ -71,7 +70,7 @@ def test_client_recovers_after_agent_disconnect_window() -> None:
     assert counts_a["agent_disconnected"] == 1
 
 
-@pytest.mark.chaos
+@marionette_chaos
 def test_client_deadman_trips_on_heartbeat_drops_and_recovers() -> None:
     handler = AgentProtocolHandler(deadman_timeout_s=0.2)
     engine = ChaosEngine(seed=7)

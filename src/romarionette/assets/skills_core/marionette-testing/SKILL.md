@@ -10,12 +10,12 @@ description: >-
 
 ## Trigger Scope
 
-Activate when writing, organizing, or debugging any Marionette test under the wave scheduler and `@covers(subsystem=..., contract=..., tier=..., priority=...)`: pure-Python/C++ unit tests, bag/mock Tier 1 tests, perception Tier 1 tests, warm-Gazebo Tier 2 tests, full-stack Tier 3 missions, or Hardware-in-the-Loop (HIL) bench replays. For fault-injection, `chaos.profiles`, `@pytest.mark.chaos`, `--chaos`, and clean-vs-chaos `compare`, see the dedicated **`marionette-testing-chaos`** skill.
+Activate when writing, organizing, or debugging any Marionette test under the wave scheduler and `@marionette_covers(subsystem=..., contract=..., tier=..., priority=...)`: pure-Python/C++ unit tests, bag/mock Tier 1 tests, perception Tier 1 tests, warm-Gazebo Tier 2 tests, full-stack Tier 3 missions, or Hardware-in-the-Loop (HIL) bench replays. For fault-injection, `chaos.profiles`, `@marionette_chaos`, `--chaos`, and clean-vs-chaos `compare`, see the dedicated **`marionette-testing-chaos`** skill.
 
 ## Hard Constraints (Do / Don't)
 
 - **Do** write a failing test first before implementing new behavior or bug fixes.
-- **Do** bind every test with `@covers(subsystem=..., contract=..., tier=..., priority=...)` (e.g. `priority="P1"` or `10`; orders within a wave only, never filters).
+- **Do** bind every test with `@marionette_covers(subsystem=..., contract=..., tier=..., priority=...)` (e.g. `priority="P1"` or `10`; orders within a wave only, never filters).
 - **Do** assert concrete **expectations** (`marionette_sim.expect.*` or `marionette_expect.*`), not just "did not raise" (`testing.require_expectations: warn|error`).
 - **Do** wrap every Tier 2 and Tier 3 test in `with marionette_sim.isolation_scope({...}):` so robots teleport to deterministic start poses with zeroed velocity and clean trajectory history—keep one scenario per test so `evidence.mp4`, `expectations.json`, and `steps.json` stay unambiguous.
 - **Do** wrap every sim phase in `with marionette_sim.step("label"):` (with `set_total_steps(N)`) or execute multi-stage missions via `marionette_sim.run_sequence(seq)`—this drives post-step invariants, 10 Hz motion capture, smooth non-blocking transition ribbons, and per-step evidence attribution.
@@ -42,7 +42,7 @@ Activate when writing, organizing, or debugging any Marionette test under the wa
 Test pure algorithms, state machines, and math with zero ROS/Gazebo and explicit expected values:
 
 ```python
-@covers("control", "hold_no_drift", tier="unit", priority="P0")
+@marionette_covers("control", "hold_no_drift", tier="unit", priority="P0")
 def test_unit_dock_controller_estop_zeros_output(marionette_expect) -> None:
     ctrl = DockMissionController(target_xy=(1.0, 0.0))
     ctrl.estop()
@@ -58,7 +58,7 @@ Replay deterministic recorded clips and inject network faults with `NetworkFault
 from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
 
 
-@covers("localization", "odom_bag_replay", tier=1, priority="P0")
+@marionette_covers("localization", "odom_bag_replay", tier=1, priority="P0")
 def test_odom_bag_replay(marionette_assert, marionette_expect) -> None:
     bag = MarionetteBagHelper(load_recorded_events(clip_path))
     marionette_expect.metric_in_range("sim_duration_s", bag.sim_duration_s(), 1.0, 60.0, unit="s")
@@ -84,7 +84,7 @@ def test_odom_bag_replay(marionette_assert, marionette_expect) -> None:
 Use `marionette_expect.perception_detections(...)` to verify Precision, Recall, IoU, and ID switches **and** emit the visual Perception Inspector (boxes + metrics panel):
 
 ```python
-@covers("vision", "beacon_occlusion_merge", tier=1, priority="P1")
+@marionette_covers("vision", "beacon_occlusion_merge", tier=1, priority="P1")
 def test_beacon_occlusion_merge(marionette_expect) -> None:
     frames = [
         (
@@ -116,7 +116,7 @@ def test_beacon_occlusion_merge(marionette_expect) -> None:
 Isolate one behavior per test, set step count upfront, wait for post-teleport reset and fresh samples (never stale pre-teleport poses), and assert expectations inside each `step()`:
 
 ```python
-@covers("control", "approach_dock_zone", tier=2, priority="P1")
+@marionette_covers("control", "approach_dock_zone", tier=2, priority="P1")
 def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)
@@ -162,7 +162,7 @@ def test_approach_dock_zone(marionette_sim, marionette_topics) -> None:
 Isolate **all** participating robots, define explicit stages and steps on `marionette_sim.sequence()`, and run via `marionette_sim.run_sequence(seq)` so every step gets transition ribbons, motion capture, and stage timings:
 
 ```python
-@covers("mission", "full_docking_mission", tier=3, priority="P2")
+@marionette_covers("mission", "full_docking_mission", tier=3, priority="P2")
 def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     with marionette_sim.isolation_scope(
@@ -210,7 +210,7 @@ def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
 Run physical UART (`SerialHilTransport`) or desk loopback (`UdpHilTransport`) replays strictly under `--tier hil`, always closing the transport in `try / finally`. Use `FakeHilTransport` only for offline protocol tests and disclose it explicitly:
 
 ```python
-@covers("firmware", "mcu_command_latency", tier="hil", priority="P0")
+@marionette_covers("firmware", "mcu_command_latency", tier="hil", priority="P0")
 def test_hil_mcu_latency_bounds(marionette_expect) -> None:
     events = load_recorded_events(clip_path)
     transport = SerialHilTransport(

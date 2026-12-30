@@ -342,7 +342,7 @@ def pytest_configure(config: Any) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "chaos: marks tests that exercise fault injection via the Chaos Engine",
+        "marionette_chaos(profile=None): marks tests that exercise fault injection via the Chaos Engine",
     )
 
 

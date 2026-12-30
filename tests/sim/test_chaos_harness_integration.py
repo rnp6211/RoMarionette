@@ -226,8 +226,9 @@ chaos:
     test_file.write_text(
         """
 import pytest
+from romarionette.pytest_plugin.markers import marionette_chaos
 
-@pytest.mark.chaos
+@marionette_chaos
 def test_chaos_fixture_state(marionette_sim, marionette_chaos):
     import os
     expect_active = os.environ.get("EXPECT_CLI_CHAOS") == "1"

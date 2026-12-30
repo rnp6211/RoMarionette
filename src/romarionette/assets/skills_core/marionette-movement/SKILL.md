@@ -23,10 +23,10 @@ Activate when modifying chassis kinematics, wheel/joint odometry, `cmd_vel` subs
 
 ```python
 from romarionette.core import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers(subsystem="movement", contract="move.cmd_vel_bounds", tier=2, priority="P1")
+@marionette_covers(subsystem="movement", contract="move.cmd_vel_bounds", tier=2, priority="P1")
 def test_straight_drive_displacement(marionette_sim, marionette_assert) -> None:
     assert marionette_sim.teleport("rover", Pose(x=0.0, y=0.0, yaw=0.0))
     marionette_sim.wait_until(lambda: marionette_sim.sim_time() >= 1.0, sim_timeout_s=5.0)
