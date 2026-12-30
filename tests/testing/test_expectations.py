@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from romarionette.core.sim.bridge import Pose
 from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim.bridge import Pose
 from romarionette.core.testing.expectations import (
     ExpectationFacade,
     ExpectationFailure,

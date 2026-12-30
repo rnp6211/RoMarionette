@@ -22,6 +22,7 @@ from romarionette.core.artifacts.reporter import (
     format_root_cause_card,
     write_artifact_bundle,
 )
+from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.sim.bridge import Pose
 from romarionette.core.sim.chaos import (
     ChaosProfile,
@@ -30,7 +31,6 @@ from romarionette.core.sim.chaos import (
     ProcessFaultSpec,
     SimWindow,
 )
-from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.testing.expectations import ExpectationFailure
 from romarionette.core.testing.invariants import PostStepInvariantAuditor
 from romarionette.core.workspace.schema import TestingInvariantsConfig

@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 from romarionette.core.artifacts.recorder import MARKER_TOPIC, RecordedEvent
-from romarionette.core.sim.bridge import Pose
 from romarionette.core.sim import (
     AttachedSimSession,
     FakeSimBackend,
@@ -19,6 +18,7 @@ from romarionette.core.sim import (
     MarionetteSimHelper,
     SimBackend,
 )
+from romarionette.core.sim.bridge import Pose
 from romarionette.core.testing.runner import ScenarioSequence
 
 
