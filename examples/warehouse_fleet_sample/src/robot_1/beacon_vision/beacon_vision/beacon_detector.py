@@ -221,10 +221,24 @@ def estimate_pinhole_range_x(
     return cam_offset_x + math.sqrt(horiz_sq)
 
 
+def smooth_range_ema(
+    prev: float | None,
+    sample: float,
+    *,
+    alpha: float = 0.35,
+    jump_reset_m: float = 0.5,
+) -> float:
+    """Low-pass filter pinhole range estimates while snapping immediately on large jumps."""
+    if prev is None or abs(sample - prev) > jump_reset_m:
+        return float(sample)
+    return float(alpha * sample + (1.0 - alpha) * prev)
+
+
 __all__ = [
     "INPUT_TOPIC",
     "OUTPUT_TOPIC",
     "BeaconDetection",
     "BeaconDetector",
     "estimate_pinhole_range_x",
+    "smooth_range_ema",
 ]

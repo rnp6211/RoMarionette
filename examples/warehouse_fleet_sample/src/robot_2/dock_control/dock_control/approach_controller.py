@@ -101,6 +101,8 @@ def compute_dock_recovery_vx(
     arrival_tol_m: float = 0.03,
     beacon_rel_x: float | None = None,
     beacon_expected_offset_x: float = 1.0,
+    currently_docked: bool = False,
+    reengage_tol_m: float = 0.06,
 ) -> float:
     """Compute signed forward velocity ``vx`` fusing fresh beacon range to cancel odom slip."""
     odom_err_x = target_x - odom_x
@@ -113,7 +115,8 @@ def compute_dock_recovery_vx(
     else:
         err_x = odom_err_x
 
-    if abs(err_x) <= arrival_tol_m:
+    stop_tol = reengage_tol_m if currently_docked else arrival_tol_m
+    if abs(err_x) <= stop_tol:
         return 0.0
     speed = min(0.5, max(0.05, abs(err_x) * 0.8))
     return math.copysign(speed, err_x)

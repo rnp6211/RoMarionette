@@ -8,7 +8,11 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-from beacon_vision.beacon_detector import BeaconDetector, estimate_pinhole_range_x
+from beacon_vision.beacon_detector import (
+    BeaconDetector,
+    estimate_pinhole_range_x,
+    smooth_range_ema,
+)
 from beacon_vision.beacon_tracker import BeaconTracker
 
 
@@ -26,9 +30,11 @@ class BeaconVisionNode(Node):
         self.declare_parameter("beacon_diameter_m", 0.20)
         self.declare_parameter("cam_offset_x", 0.20)
         self.declare_parameter("cam_dz", 0.30)
+        self.declare_parameter("range_ema_alpha", 0.35)
 
         self._detector = BeaconDetector(max_merge_gap=14.0, min_fragment_pixels=2)
         self._tracker = BeaconTracker(max_lost_frames=5, decay=0.85)
+        self._smoothed_rel_x: float | None = None
         self._beacon_pub = self.create_publisher(PointStamped, "/vision/beacons", 10)
         self._debug_pub = self.create_publisher(PointStamped, "/vision/beacons/debug", 10)
         self.create_subscription(
@@ -70,6 +76,9 @@ class BeaconVisionNode(Node):
                 cam_offset_x=cam_x,
                 cam_dz=cam_dz,
             )
+            ema_alpha = float(self.get_parameter("range_ema_alpha").value)
+            rel_x = smooth_range_ema(self._smoothed_rel_x, rel_x, alpha=ema_alpha)
+            self._smoothed_rel_x = rel_x
             obs = (rel_x, 0.0, cam_dz)
 
         tracked = self._tracker.update(obs, dt=1.0 / 15.0)

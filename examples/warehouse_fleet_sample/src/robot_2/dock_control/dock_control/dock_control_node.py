@@ -19,11 +19,13 @@ class DockControlNode(Node):
         self.declare_parameter("target_x", 1.0)
         self.declare_parameter("target_y", 0.0)
         self.declare_parameter("arrival_tol_m", 0.03)
+        self.declare_parameter("reengage_tol_m", 0.06)
         self.declare_parameter("beacon_expected_offset_x", 1.0)
         self.declare_parameter("beacon_fresh_s", 0.4)
 
         self._beacon_x: float | None = None
         self._last_beacon_t: float | None = None
+        self._docked: bool = False
 
         self._cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self.create_subscription(
@@ -51,6 +53,7 @@ class DockControlNode(Node):
         now = self._now_sim_s()
         target_x = float(self.get_parameter("target_x").value)
         tol = float(self.get_parameter("arrival_tol_m").value)
+        reengage_tol = float(self.get_parameter("reengage_tol_m").value)
         beacon_offset_x = float(self.get_parameter("beacon_expected_offset_x").value)
 
         odom_x = float(msg.pose.pose.position.x)
@@ -63,7 +66,10 @@ class DockControlNode(Node):
             arrival_tol_m=tol,
             beacon_rel_x=beacon_rel_x,
             beacon_expected_offset_x=beacon_offset_x,
+            currently_docked=self._docked,
+            reengage_tol_m=reengage_tol,
         )
+        self._docked = twist.linear.x == 0.0
         self._cmd_pub.publish(twist)
 
 
