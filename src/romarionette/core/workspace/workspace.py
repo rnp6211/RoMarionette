@@ -39,10 +39,12 @@ CLAUDE_START = "<!-- MARIONETTE:START -->"
 CLAUDE_END = "<!-- MARIONETTE:END -->"
 
 _GITIGNORE_ENTRIES: tuple[str, ...] = (
+    ".marionette/",
     ".marionette/refs/",
     ".marionette/generated/",
     ".marionette/artifacts/",
     ".marionette/client_dist/",
+    ".marionette/exports/",
     ".marionette/skills_manifest.json",
     ".agents/skills/marionette-*/",
     ".claude/skills/marionette-*/",

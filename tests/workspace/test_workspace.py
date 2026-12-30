@@ -114,10 +114,12 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     assert GITIGNORE_START in gi_text
     assert GITIGNORE_END in gi_text
     for entry in (
+        ".marionette/",
         ".marionette/refs/",
         ".marionette/generated/",
         ".marionette/artifacts/",
         ".marionette/client_dist/",
+        ".marionette/exports/",
         ".marionette/skills_manifest.json",
         ".agents/skills/marionette-*/",
         ".claude/skills/marionette-*/",
