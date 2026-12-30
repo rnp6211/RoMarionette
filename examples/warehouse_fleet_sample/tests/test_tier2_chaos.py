@@ -236,3 +236,94 @@ def test_chaos_r1_manual_teleop_and_r2_auto_dock_coexistence(
                 marionette_sim.assert_separation("rover_alpha", "rover_beta", min_dist_m=0.5)
                 marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
                 marionette_expect.log_absent("FATAL")
+
+
+@pytest.mark.chaos
+@covers("control", "motor_brownout_relay_resilience", tier=2)
+def test_chaos_motor_brownout_relay_teleop(
+    marionette_sim,
+    marionette_expect,
+    marionette_topics,
+) -> None:
+    odom_topic = marionette_topics["odom"]
+    raw_cmd_topic = marionette_topics["rover_alpha_cmd_vel_raw"]
+    alpha_cmd_topic = marionette_topics["rover_alpha_cmd_vel"]
+    marionette_sim.set_total_steps(2)
+    with marionette_sim.isolation_scope(
+        {
+            "rover_alpha": Pose(0.0, 1.0, 0.15, 0.0),
+            "rover_beta": Pose(0.0, 0.0, 0.15, 0.0),
+        }
+    ):
+        marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+        marionette_sim.wait_until(
+            lambda: (
+                (pa := marionette_sim._backend.pose("rover_alpha")) is not None
+                and abs(pa.x) <= 0.15
+                and abs(pa.y - 1.0) <= 0.15
+            ),
+            sim_timeout_s=5.0,
+            description="rover_alpha reset to upper lane start",
+        )
+        with marionette_sim.chaos("motor_brownout") as session:
+            with marionette_sim.step("teleop R1 through motor_brownout relay"):
+                deadline = marionette_sim.sim_time() + 8.0
+                while marionette_sim.sim_time() < deadline:
+                    marionette_sim.publish_cmd_vel(0.4, 0.0, 0.0, topic=raw_cmd_topic)
+                    marionette_sim.wait_sim(0.2)
+                    pa = marionette_sim._backend.pose("rover_alpha")
+                    if pa is not None and pa.x >= 0.30:
+                        break
+                marionette_sim.zero_cmd_vel(topic=raw_cmd_topic)
+                marionette_sim.zero_cmd_vel(topic=alpha_cmd_topic)
+                pa_end = marionette_sim._backend.pose("rover_alpha")
+                marionette_expect.that(
+                    "r1_brownout_moved",
+                    pa_end is not None and pa_end.x >= 0.25,
+                    expected="rover_alpha.x >= 0.25",
+                    actual=f"{pa_end.x:.2f}" if pa_end is not None else "None",
+                )
+            with marionette_sim.step("verify brownout survival and separation"):
+                marionette_sim.wait_sim(0.3)
+                marionette_sim.assert_separation("rover_alpha", "rover_beta", min_dist_m=0.5)
+                if session.stats.backend_info.get("relays") == "ros2_active":
+                    marionette_expect.chaos_applied(session, min_events=1)
+                marionette_expect.log_absent("FATAL")
+
+
+@pytest.mark.chaos
+@covers("mission", "comms_and_compute_chaos_resilience", tier=2)
+def test_chaos_comms_blackout_and_compute_stress_relays(
+    marionette_sim,
+    marionette_expect,
+    marionette_topics,
+) -> None:
+    odom_topic = marionette_topics["odom"]
+    marionette_sim.set_total_steps(1)
+    with marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}):
+        marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+        marionette_sim.wait_until(
+            lambda: (
+                (pb := marionette_sim._backend.pose("rover_beta")) is not None
+                and abs(pb.x) <= 0.15
+            ),
+            sim_timeout_s=5.0,
+            description="rover_beta reset near (0,0)",
+        )
+        with (
+            marionette_sim.chaos("comms_blackout"),
+            marionette_sim.chaos("compute_stress") as cpu_sess,
+        ):
+            with marionette_sim.step("dock under comms blackout and compute stress"):
+                marionette_sim.wait_until(
+                    lambda: (
+                        (pb := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(pb.x - 1.0) <= 0.03
+                    ),
+                    sim_timeout_s=12.0,
+                    description="rover_beta docked under comms_blackout + compute_stress",
+                    fail_log="FATAL",
+                )
+                marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+                marionette_expect.chaos_applied(cpu_sess, min_events=1)
+                marionette_expect.log_absent("FATAL")

@@ -59,6 +59,10 @@ class WarehouseSimBackend(FakeSimBackend):
         if topic == "/rover_alpha/cmd_vel":
             self._alpha_cmd = (float(vx), float(vy), float(wz))
             return super().publish_cmd_vel(vx, vy, wz, topic=topic)
+        if topic == "/rover_alpha/cmd_vel_raw":
+            scaled_vx = min(0.25, float(vx) * 0.5)
+            self._alpha_cmd = (scaled_vx, float(vy), float(wz))
+            return super().publish_cmd_vel(vx, vy, wz, topic=topic)
         self._cmd_zeroed = vx == 0.0 and vy == 0.0 and wz == 0.0
         return super().publish_cmd_vel(vx, vy, wz, topic=topic)
 
