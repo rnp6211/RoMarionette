@@ -61,12 +61,12 @@ docker compose -f .docker/docker-compose.yml run --rm dev uv run ruff format --c
 docker compose -f .docker/docker-compose.yml run --rm dev uv run pytest
 ```
 
-### Phase Gate Policy
+### Versioning & Release Policy (`0.x` Zero-Versioning)
 
-Work progresses strictly through Phases `0`–`7`. Before advancing to the next phase:
-1. All tasks and acceptance criteria for the current phase are complete and merged.
-2. `ruff check`, `ruff format --check`, and `pytest` pass cleanly with no skipped phase-critical assertions.
-3. Core domain logic remains isolated in `core/` without unapproved runtime dependencies.
+RoMarionette is pre-1.0 (`0.1.0`):
+- **Minor bumps (`0.x.0`):** Breaking API, CLI, or module-layout changes are permitted while preparing for `1.0`.
+- **Patch bumps (`0.x.y`):** Backwards-compatible fixes and non-breaking additions only.
+- **Verification Gate:** Before merging any PR to `main`, run `./scripts/verify.sh` (integrity check, `ruff check`/`format --check`, audit, full `pytest`, fleet sample offline tests, hardware export, and continuous pipeline checks) plus `romarionette skills check` across all 3 examples.
 
 ## Cross-Agent Skills
 

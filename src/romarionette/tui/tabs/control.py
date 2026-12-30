@@ -7,7 +7,11 @@ from pathlib import Path
 
 from romarionette.core.workspace.audit import audit_workspace
 from romarionette.core.workspace.codegen import sync_generated
-from romarionette.core.workspace.skills import format_skill_sync_report, sync_agent_skills
+from romarionette.core.workspace.skills import (
+    check_agent_skills_freshness,
+    format_skill_sync_report,
+    sync_agent_skills,
+)
 from romarionette.core.workspace.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs._shared import load_optional_config
 
@@ -50,7 +54,14 @@ def load_control_snapshot(workspace_root: Path) -> ControlSnapshot:
     )
 
 
-def run_control_action(workspace_root: Path, action: str) -> ActionResult:
+def run_control_action(
+    workspace_root: Path,
+    action: str,
+    *,
+    ci: bool = False,
+    changed: bool = False,
+    agent_url: str | None = None,
+) -> ActionResult:
     """Execute a Control tab action by delegating strictly to ``romarionette.core``."""
     if action == "doctor":
         checks = run_doctor(workspace_root)
@@ -63,12 +74,13 @@ def run_control_action(workspace_root: Path, action: str) -> ActionResult:
             output="\n".join(lines),
         )
     if action == "ready":
+        cmd = "romarionette ready --ci" if ci else "romarionette ready"
         try:
-            checks = ready_workspace(workspace_root)
+            checks = ready_workspace(workspace_root, ci=ci)
         except Exception as exc:  # noqa: BLE001
             return ActionResult(
                 ok=False,
-                cli_command="romarionette ready",
+                cli_command=cmd,
                 title="Ready",
                 output=f"Error: {exc}",
             )
@@ -76,9 +88,17 @@ def run_control_action(workspace_root: Path, action: str) -> ActionResult:
         lines = [f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks]
         return ActionResult(
             ok=ok,
-            cli_command="romarionette ready",
+            cli_command=cmd,
             title="Ready",
             output="\n".join(lines),
+        )
+    if action == "skills_check":
+        fresh, issues = check_agent_skills_freshness(workspace_root)
+        return ActionResult(
+            ok=fresh,
+            cli_command="romarionette skills check",
+            title="Skills Check",
+            output="Skills are up to date." if fresh else "\n".join(issues),
         )
     if action == "sync":
         config, error = load_optional_config(workspace_root)
@@ -177,29 +197,50 @@ def run_control_action(workspace_root: Path, action: str) -> ActionResult:
             output="\n".join(lines),
         )
     if action == "audit":
+        cmd = "romarionette audit --changed" if changed else "romarionette audit"
         config, error = load_optional_config(workspace_root)
         if config is None:
             return ActionResult(
                 ok=False,
-                cli_command="romarionette audit",
+                cli_command=cmd,
                 title="Audit",
                 output=f"Error: {error or 'Missing marionette.yaml'}",
             )
-        violations = audit_workspace(workspace_root, config)
+        violations = audit_workspace(workspace_root, config, changed_only=changed)
         if not violations:
             return ActionResult(
                 ok=True,
-                cli_command="romarionette audit",
+                cli_command=cmd,
                 title="Audit",
                 output="Audit passed: 0 violations.",
             )
         return ActionResult(
             ok=False,
-            cli_command="romarionette audit",
+            cli_command=cmd,
             title="Audit",
             output="\n".join(v.format() for v in violations),
         )
     if action == "estop":
+        if agent_url:
+            import urllib.request
+
+            target = agent_url.rstrip("/") + "/estop"
+            try:
+                req = urllib.request.Request(target, data=b"{}", method="POST")
+                with urllib.request.urlopen(req, timeout=2.0) as resp:
+                    return ActionResult(
+                        ok=200 <= resp.status < 300,
+                        cli_command=f"POST {target}",
+                        title="Soft E-Stop",
+                        output=f"SOFT E-STOP sent to {target} (HTTP {resp.status}).",
+                    )
+            except OSError as exc:
+                return ActionResult(
+                    ok=False,
+                    cli_command=f"POST {target}",
+                    title="Soft E-Stop",
+                    output=f"Failed to send SOFT E-STOP to {target}: {exc}",
+                )
         return ActionResult(
             ok=True,
             cli_command="romarionette agent --profile sim",

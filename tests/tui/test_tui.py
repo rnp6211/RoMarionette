@@ -11,28 +11,29 @@ import pytest
 
 from romarionette.core.workspace.workspace import init_workspace
 from romarionette.tui import TABS, launch_tui, mirror_command
-from romarionette.tui.tabs import artifacts, control, dev_refs, profiler, tests
+from romarionette.tui.tabs import artifacts, control, dev_refs, hardware, profiler, tests
 
 EXPECTED_TABS: list[tuple[str, str, str]] = [
     ("control", "Control", "romarionette doctor"),
     ("tests", "Tests", "romarionette test --dry-run"),
     ("profiler", "Profiler", "romarionette test --profile deep"),
     ("artifacts", "Artifacts", "romarionette replay <artifact.mcap>"),
+    ("hardware", "Hardware", "romarionette export --all --verify"),
     ("dev_refs", "Dev & Refs", "romarionette refs sync"),
 ]
 
 
 def test_tabs_exist_in_order_with_unique_metadata() -> None:
-    assert TABS == (control, tests, profiler, artifacts, dev_refs)
-    assert len(TABS) == 5
+    assert TABS == (control, tests, profiler, artifacts, hardware, dev_refs)
+    assert len(TABS) == 6
 
     tab_ids = [tab.TAB_ID for tab in TABS]
     tab_titles = [tab.TAB_TITLE for tab in TABS]
     cli_commands = [tab.DEFAULT_CLI_COMMAND for tab in TABS]
 
-    assert len(set(tab_ids)) == 5
-    assert len(set(tab_titles)) == 5
-    assert len(set(cli_commands)) == 5
+    assert len(set(tab_ids)) == 6
+    assert len(set(tab_titles)) == 6
+    assert len(set(cli_commands)) == 6
 
     observed = [(tab.TAB_ID, tab.TAB_TITLE, tab.DEFAULT_CLI_COMMAND) for tab in TABS]
     assert observed == EXPECTED_TABS

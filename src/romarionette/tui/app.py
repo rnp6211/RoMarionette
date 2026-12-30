@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from romarionette.core.workspace.workspace import detect_workspace_role
 from romarionette.tui import client_tabs
-from romarionette.tui.tabs import artifacts, control, dev_refs, profiler, tests
+from romarionette.tui.tabs import artifacts, control, dev_refs, hardware, profiler, tests
 
 
 class TabViewModel(Protocol):
@@ -21,7 +21,7 @@ class TabViewModel(Protocol):
         """Render the tab's text summary for ``workspace_root``."""
 
 
-TABS: tuple[TabViewModel, ...] = (control, tests, profiler, artifacts, dev_refs)
+TABS: tuple[TabViewModel, ...] = (control, tests, profiler, artifacts, hardware, dev_refs)
 _TAB_BY_ID: dict[str, TabViewModel] = {tab.TAB_ID: tab for tab in TABS}
 _TAB_IDS: tuple[str, ...] = tuple(tab.TAB_ID for tab in TABS)
 

@@ -180,6 +180,56 @@ HelpScreen, ClientHelpScreen {{
     text-style: bold;
     margin-bottom: 1;
 }}
+TestOptionsModal, HardwareOptionsModal {{
+    align: center middle;
+    background: rgba(2, 6, 23, 0.85);
+}}
+.opt-dialog {{
+    width: 92;
+    height: auto;
+    border: round {accent};
+    background: {SURFACE_BG};
+    padding: 1 2;
+}}
+#modal-title {{
+    color: {accent};
+    text-style: bold;
+    margin-bottom: 1;
+}}
+.opt-row {{
+    height: auto;
+    margin-bottom: 1;
+    align: left middle;
+}}
+.opt-row Label {{
+    width: 9;
+    color: {TEXT_MUTED};
+    padding-top: 1;
+}}
+.opt-row Select, .opt-row Input {{
+    width: 1fr;
+    margin-right: 1;
+}}
+.opt-row Checkbox {{
+    width: auto;
+    margin-right: 2;
+}}
+#modal-preview {{
+    background: {LOG_BG};
+    color: {accent};
+    border: round {BORDER_IDLE};
+    padding: 0 1;
+    margin: 0 0 1 0;
+}}
+#modal-error {{
+    color: {DANGER_FG};
+    height: auto;
+}}
+.opt-actions {{
+    height: auto;
+    align: right middle;
+    margin-top: 1;
+}}
 """
 
 

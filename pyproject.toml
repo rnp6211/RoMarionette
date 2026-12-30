@@ -56,6 +56,23 @@ romarionette = "romarionette.pytest_plugin.plugin"
 [tool.hatch.build.targets.wheel]
 packages = ["src/romarionette"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [
+    ".marionette",
+    ".agents",
+    ".claude",
+    ".idea",
+    ".venv",
+    "examples/**/node_modules",
+    "examples/**/dist",
+    "examples/**/build",
+    "examples/**/install",
+    "examples/**/log",
+    "examples/**/.marionette",
+    "examples/**/.agents",
+    "examples/**/.claude",
+]
+
 [tool.hatch.build.targets.wheel.force-include]
 ".docker/Dockerfile" = "romarionette/_bundled_docker/Dockerfile"
 ".docker/Dockerfile.ros" = "romarionette/_bundled_docker/Dockerfile.ros"
