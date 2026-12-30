@@ -88,7 +88,7 @@ def test_unit_pinhole_beacon_range_estimate() -> None:
         y1=34,
         x2=95,
         y2=65,
-        pixel_count=700,
+        pixel_count=804,
         confidence=0.8,
         fragment_count=1,
     )
