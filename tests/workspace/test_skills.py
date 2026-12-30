@@ -18,6 +18,7 @@ from romarionette.core.workspace.skills import (
 
 EXPECTED_CORE_SKILLS = [
     "marionette-artifact-debugging",
+    "marionette-audit-diff",
     "marionette-client-web",
     "marionette-control",
     "marionette-dev",
@@ -29,6 +30,7 @@ EXPECTED_CORE_SKILLS = [
     "marionette-refs-lookup",
     "marionette-testing",
     "marionette-testing-chaos",
+    "marionette-update-tests",
     "marionette-vision",
 ]
 REQUIRED_HEADINGS = [
