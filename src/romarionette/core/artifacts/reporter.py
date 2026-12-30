@@ -89,7 +89,11 @@ def diagnose_run(
             categories.append("HIL_DEADLINE_MISSED")
         if "config_sha256" in lower and "mismatch" in lower:
             categories.append("HIL_CONFIG_MISMATCH")
-        if "missing symlink" in lower or "missing video device" in lower or "/dev/marionette_" in lower:
+        if (
+            "missing symlink" in lower
+            or "missing video device" in lower
+            or "/dev/marionette_" in lower
+        ):
             categories.append("HW_DEVICE_MISSING")
         if "export blocked" in lower or "export gate" in lower:
             categories.append("EXPORT_GATE_FAILED")

@@ -888,7 +888,7 @@ class MarionetteHilFixture:
 @pytest.fixture
 def marionette_hil(request: pytest.FixtureRequest) -> MarionetteHilFixture:
     """Provide manifest-wired HIL replay helper persisting forensic artifacts."""
-    manifest = _load_manifest(request.config)
+    manifest = _load_optional_manifest(request.config)
     raw_dir = request.config.getoption("--marionette-artifact-dir", default=None)
     artifact_dir = Path(str(raw_dir)).resolve() if raw_dir else None
     return MarionetteHilFixture(manifest, artifact_dir)

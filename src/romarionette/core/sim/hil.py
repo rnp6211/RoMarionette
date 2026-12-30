@@ -136,9 +136,7 @@ class HilSessionConfig:
         env_port_raw = str(env_map.get("MARIONETTE_MCU_PORT", "") or "").strip()
         host = env_host or (hil_cfg.host if hil_cfg is not None else None)
         port = (
-            int(env_port_raw)
-            if env_port_raw
-            else (hil_cfg.port if hil_cfg is not None else 9000)
+            int(env_port_raw) if env_port_raw else (hil_cfg.port if hil_cfg is not None else 9000)
         )
         first_dev = robot.devices[0] if robot.devices else None
         device = (
@@ -153,10 +151,7 @@ class HilSessionConfig:
         )
         max_latency_ms = hil_cfg.max_latency_ms if hil_cfg is not None else 50.0
         verify_sha = hil_cfg.verify_config_sha256 if hil_cfg is not None else False
-        is_loopback = (
-            transport == "fake"
-            or host in (None, "", "127.0.0.1", "localhost", "::1")
-        )
+        is_loopback = transport == "fake" or host in (None, "", "127.0.0.1", "localhost", "::1")
         return cls(
             robot_id=robot_id,
             transport=transport,

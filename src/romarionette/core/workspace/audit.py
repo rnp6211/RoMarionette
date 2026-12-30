@@ -565,9 +565,7 @@ def audit_workspace(
         from romarionette.core.hardware.isolation import audit_robot_isolation
 
         for file_path, rule, message in audit_robot_isolation(workspace_root, config):
-            violations.append(
-                AuditViolation(file=file_path, line=0, rule=rule, message=message)
-            )
+            violations.append(AuditViolation(file=file_path, line=0, rule=rule, message=message))
 
     for py_file in python_files:
         violations.extend(audit_python_file(py_file, config))

@@ -219,9 +219,7 @@ def run_export_gates(
 
     # 6. Non-blocking udev stability warning.
     unstable_devs = [
-        dev.path
-        for dev in robot.devices
-        if dev.symlink and not (dev.vendor_id and dev.product_id)
+        dev.path for dev in robot.devices if dev.symlink and not (dev.vendor_id and dev.product_id)
     ]
     checks.append(
         ExportGateCheck(

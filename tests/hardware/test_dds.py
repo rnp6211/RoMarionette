@@ -67,9 +67,10 @@ def test_dds_mode_unicast_peers_cyclonedds_and_fastdds_valid_xml() -> None:
     assert peer_addrs == ["192.168.10.11", "192.168.10.12"]
     assert cyclone.env_vars["RMW_IMPLEMENTATION"] == "rmw_cyclonedds_cpp"
     assert cyclone.env_vars["ROS_DOMAIN_ID"] == "42"
-    assert "file:///home/rover/marionette/current/dds/cyclonedds.xml" in cyclone.env_vars[
-        "CYCLONEDDS_URI"
-    ]
+    assert (
+        "file:///home/rover/marionette/current/dds/cyclonedds.xml"
+        in cyclone.env_vars["CYCLONEDDS_URI"]
+    )
 
     fastdds = render_dds_config(
         "r1",

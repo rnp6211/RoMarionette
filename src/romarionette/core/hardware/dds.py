@@ -36,11 +36,7 @@ def _render_cyclonedds_xml(peers: Sequence[str], interface: str | None) -> str:
     discovery_block = ""
     if peer_lines:
         discovery_block = (
-            "\n    <Discovery>\n"
-            "      <Peers>\n"
-            f"{peer_lines}\n"
-            "      </Peers>\n"
-            "    </Discovery>"
+            f"\n    <Discovery>\n      <Peers>\n{peer_lines}\n      </Peers>\n    </Discovery>"
         )
     return (
         '<?xml version="1.0" encoding="UTF-8" ?>\n'

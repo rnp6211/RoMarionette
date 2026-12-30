@@ -105,13 +105,19 @@ def render_physical_evidence_svg(
         return px, py
 
     elements: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="{width}" height="{height}">',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+            f'width="{width}" height="{height}">'
+        ),
         f'<rect width="{width}" height="{height}" fill="#0f172a"/>',
-        f'<text x="20" y="28" fill="#e2e8f0" font-family="monospace" font-size="15" font-weight="bold">'
-        f"Hardware Evidence Sheet</text>",
-        f'<text x="20" y="48" fill="#94a3b8" font-family="monospace" font-size="11">'
-        f"{html.escape(mode_badge)}</text>",
+        (
+            '<text x="20" y="28" fill="#e2e8f0" font-family="monospace" font-size="15" font-weight="bold">'
+            "Hardware Evidence Sheet</text>"
+        ),
+        (
+            f'<text x="20" y="48" fill="#94a3b8" font-family="monospace" font-size="11">'
+            f"{html.escape(mode_badge)}</text>"
+        ),
     ]
 
     # 1 m metric grid.
@@ -164,9 +170,7 @@ def render_physical_evidence_svg(
             last_xy = _extract_xy(poses[-1])
             if last_xy is not None:
                 lx, ly = _to_px(last_xy[0], last_xy[1])
-                elements.append(
-                    f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="5.5" fill="{color}"/>'
-                )
+                elements.append(f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="5.5" fill="{color}"/>')
         elements.append(
             f'<text x="{width - 190}" y="{28 + idx * 18}" fill="{color}" '
             f'font-family="monospace" font-size="12">{html.escape(rid)} ({len(poses)} pts)</text>'
@@ -196,8 +200,8 @@ def _write_debug_outputs(
             f"<td>{html.escape(cats)}</td><td>{html.escape(str(reason))}</td></tr>"
         )
     svg_embed = (
-        f'<div style="margin-top:16px"><img src="hw_evidence_sheet.svg" '
-        f'style="max-width:100%;border:1px solid #334155"/></div>'
+        '<div style="margin-top:16px"><img src="hw_evidence_sheet.svg" '
+        'style="max-width:100%;border:1px solid #334155"/></div>'
         if report.evidence_svg
         else ""
     )
@@ -240,13 +244,9 @@ def merge_robot_bundles(
         map_path = bdir / "recorded_map.json"
 
         summary = (
-            json.loads(summary_path.read_text(encoding="utf-8"))
-            if summary_path.is_file()
-            else {}
+            json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
         )
-        diag = (
-            json.loads(diag_path.read_text(encoding="utf-8")) if diag_path.is_file() else {}
-        )
+        diag = json.loads(diag_path.read_text(encoding="utf-8")) if diag_path.is_file() else {}
         suite_name = str(summary.get("suite") or bdir.name)
         rid = suite_name.split(":", 1)[1] if ":" in suite_name else bdir.name
         passed = bool(summary.get("passed", diag.get("status") == "PASSED"))
@@ -293,7 +293,7 @@ def merge_robot_bundles(
 
 
 def _default_http_get(url: str) -> dict[str, Any]:
-    with urllib.request.urlopen(url, timeout=2.0) as resp:  # noqa: S310
+    with urllib.request.urlopen(url, timeout=2.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

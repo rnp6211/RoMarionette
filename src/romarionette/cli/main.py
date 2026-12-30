@@ -32,15 +32,6 @@ from romarionette.core import (
 from romarionette.core.artifacts.evidence import render_bundle_media
 from romarionette.core.artifacts.recorder import load_mcap_events
 from romarionette.core.artifacts.reporter import harvest_anomalies
-from romarionette.core.sim.chaos import resolve_agent_chaos_config
-from romarionette.core.testing.compare import compare_artifact_bundles, run_ab_comparison
-from romarionette.core.testing.orchestrator import (
-    TestRunConfig,
-    compare_baseline_only,
-    format_trend_report,
-    run_test_session,
-    validate_chaos_profile,
-)
 from romarionette.core.hardware import (
     ExportGateError,
     build_deploy_plan,
@@ -50,6 +41,15 @@ from romarionette.core.hardware import (
     run_hardware_pipeline,
     write_export_bundle,
     write_hardware_export,
+)
+from romarionette.core.sim.chaos import resolve_agent_chaos_config
+from romarionette.core.testing.compare import compare_artifact_bundles, run_ab_comparison
+from romarionette.core.testing.orchestrator import (
+    TestRunConfig,
+    compare_baseline_only,
+    format_trend_report,
+    run_test_session,
+    validate_chaos_profile,
 )
 from romarionette.core.workspace.codegen import sync_workspace
 from romarionette.tui import launch_tui

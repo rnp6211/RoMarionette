@@ -181,7 +181,7 @@ def _render_start_script(
             [
                 f"({robot.hw_launch_cmd}) &",
                 "HW_PID=$!",
-                'trap \'kill "${HW_PID}" 2>/dev/null || true\' EXIT INT TERM',
+                "trap 'kill \"${HW_PID}\" 2>/dev/null || true' EXIT INT TERM",
             ]
         )
     lines.append(f"exec romarionette agent --profile hw --port {robot.agent_port}")
@@ -264,7 +264,9 @@ def _render_dockerfile_hw(
     if has_models:
         lines.append("COPY models /opt/marionette/models")
     if has_calibration:
-        lines.append(f"COPY calibrations/{robot_id}.yaml /opt/marionette/calibrations/{robot_id}.yaml")
+        lines.append(
+            f"COPY calibrations/{robot_id}.yaml /opt/marionette/calibrations/{robot_id}.yaml"
+        )
     if has_dds:
         lines.append("COPY dds /opt/marionette/dds")
     lines.extend(
@@ -585,7 +587,11 @@ def write_hardware_export(
         if fmt == "docker":
             dds_rendered = render_dds_config(rid, config, remote_dds_dir="/opt/marionette/dds")
             compose_services[rid] = _build_compose_service(
-                rid, config, config.robots[rid], build_context=f"./{rid}", dds_env=dds_rendered.env_vars
+                rid,
+                config,
+                config.robots[rid],
+                build_context=f"./{rid}",
+                dds_env=dds_rendered.env_vars,
             )
 
     manifest_path = output_dir / "export-manifest.json"

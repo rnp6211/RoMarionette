@@ -89,14 +89,17 @@ def _run_pytest_stage(
     backend: str | None = None,
     cmd_runner: Callable[..., Any] | None = None,
 ) -> tuple[bool, str]:
-    stage_dir.mkdir(parents=True, exist_ok=True)
+    ws_abs = workspace_root.resolve()
+    manifest_abs = manifest_path.resolve()
+    stage_abs = stage_dir.resolve()
+    stage_abs.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
         "-m",
         "pytest",
-        str(workspace_root / "tests"),
-        f"--marionette-manifest={manifest_path}",
-        f"--marionette-artifact-dir={stage_dir}",
+        str(ws_abs / "tests"),
+        f"--marionette-manifest={manifest_abs}",
+        f"--marionette-artifact-dir={stage_abs}",
     ]
     if tier:
         cmd.append(f"--marionette-tier={tier}")
@@ -107,7 +110,7 @@ def _run_pytest_stage(
     cmd.append("-q")
 
     runner = cmd_runner if callable(cmd_runner) else subprocess.run
-    proc = runner(cmd, cwd=workspace_root, capture_output=True, text=True, check=False)
+    proc = runner(cmd, cwd=ws_abs, capture_output=True, text=True, check=False)
     rc = getattr(proc, "returncode", 1)
     tail = (str(getattr(proc, "stdout", "") or "") + str(getattr(proc, "stderr", "") or "")).strip()
     summary_line = tail.splitlines()[-1] if tail else f"exit code {rc}"

@@ -41,11 +41,7 @@ def _udp_loopback_mcu(config_sha256: str | None = None):
                 parsed = json.loads(data.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 parsed = None
-            if (
-                config_sha256
-                and isinstance(parsed, dict)
-                and parsed.get("cmd") == "config_hash"
-            ):
+            if config_sha256 and isinstance(parsed, dict) and parsed.get("cmd") == "config_hash":
                 reply = json.dumps({"config_sha256": config_sha256}).encode("utf-8")
                 sock.sendto(reply, addr)
             else:

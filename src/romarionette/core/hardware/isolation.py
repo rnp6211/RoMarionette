@@ -71,7 +71,9 @@ def _index_workspace_packages(
         rel_dir = pkg_xml.parent.relative_to(src_dir)
         try:
             name_elem = ET.parse(pkg_xml).getroot().find("name")
-            pkg_name = (name_elem.text or "").strip() if name_elem is not None else pkg_xml.parent.name
+            pkg_name = (
+                (name_elem.text or "").strip() if name_elem is not None else pkg_xml.parent.name
+            )
         except ET.ParseError:
             violations.append((pkg_xml, "hw_bucket_layout", f"Invalid XML in {pkg_xml}."))
             continue
@@ -125,11 +127,7 @@ def _resolve_for_robot(
     if robot.packages:
         seeds = list(robot.packages)
     else:
-        seeds = [
-            pkg.name
-            for pkg in index.values()
-            if pkg.bucket == own_bucket
-        ]
+        seeds = [pkg.name for pkg in index.values() if pkg.bucket == own_bucket]
 
     visited: set[str] = set()
     excluded: set[str] = set()
@@ -152,7 +150,9 @@ def _resolve_for_robot(
             src = f"'{parent_name}' -> " if parent_name else ""
             dep_violations.append(
                 (
-                    index[parent_name].pkg_xml if parent_name and parent_name in index else entry.pkg_xml,
+                    index[parent_name].pkg_xml
+                    if parent_name and parent_name in index
+                    else entry.pkg_xml,
                     "hw_robot_isolation",
                     (
                         f"Robot '{robot_id}' depends on sim package {src}'{pkg_name}' "
@@ -166,7 +166,9 @@ def _resolve_for_robot(
             src = f"'{parent_name}' -> " if parent_name else ""
             dep_violations.append(
                 (
-                    index[parent_name].pkg_xml if parent_name and parent_name in index else entry.pkg_xml,
+                    index[parent_name].pkg_xml
+                    if parent_name and parent_name in index
+                    else entry.pkg_xml,
                     "hw_robot_isolation",
                     (
                         f"Robot '{robot_id}' (bucket '{own_bucket}') leaked dependency "

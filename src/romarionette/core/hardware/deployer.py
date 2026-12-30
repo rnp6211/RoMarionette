@@ -90,8 +90,8 @@ def build_deploy_plan(
     bundle_dir: Path | None = None,
 ) -> list[str]:
     """Build deterministic atomic SSH symlink-swap deploy and robot-scoped doctor steps."""
-    target_host, _root, release_dir, current_link, next_link, archive_name = (
-        _resolve_release_info(robot_id, host, config, workspace_root)
+    target_host, _root, release_dir, current_link, next_link, archive_name = _resolve_release_info(
+        robot_id, host, config, workspace_root
     )
     quoted_host = shlex.quote(target_host)
     local_archive = (
@@ -127,8 +127,8 @@ def execute_deploy(
     cmd_runner: Callable[..., Any] | None = None,
 ) -> DeployResult:
     """Execute (or dry-run) an atomic SSH deploy with automatic symlink rollback on failure."""
-    target_host, root, release_dir, current_link, next_link, archive_name = (
-        _resolve_release_info(robot_id, host, config, workspace_root)
+    target_host, root, release_dir, current_link, next_link, archive_name = _resolve_release_info(
+        robot_id, host, config, workspace_root
     )
     quoted_host = shlex.quote(target_host)
     local_archive = (bundle_dir / robot_id / archive_name).as_posix()

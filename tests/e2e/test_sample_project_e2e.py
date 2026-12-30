@@ -12,12 +12,12 @@ from typer.testing import CliRunner
 from romarionette.agent.mock_agent import MockAgent
 from romarionette.agent.safety import SafetyState
 from romarionette.cli.main import app
+from romarionette.core.hardware.gates import verify_model_sha256
 from romarionette.core.workspace.codegen import (
     check_generated_freshness,
     compute_config_sha256,
     generate_ts_bindings,
 )
-from romarionette.core.hardware.gates import verify_model_sha256
 from romarionette.core.workspace.schema import load_client_config, load_workspace_config
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
