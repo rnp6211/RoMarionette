@@ -118,17 +118,16 @@ def test_chaos_3d_occluder_spawn_and_remove(
             "rover_beta": Pose(0.0, 0.0, 0.15, 0.0),
         }
     ):
+        marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+        marionette_sim.wait_until(
+            lambda: (
+                (p := marionette_sim._backend.pose("rover_beta")) is not None and abs(p.x) <= 0.15
+            ),
+            sim_timeout_s=5.0,
+            description="rover_beta reset near (0,0)",
+        )
         with marionette_sim.chaos("vision_occlusion") as session:
             with marionette_sim.step("spawn 3d occluder"):
-                marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
-                marionette_sim.wait_until(
-                    lambda: (
-                        (p := marionette_sim._backend.pose("rover_beta")) is not None
-                        and abs(p.x) <= 0.15
-                    ),
-                    sim_timeout_s=5.0,
-                    description="rover_beta reset near (0,0)",
-                )
                 spawned = session.spawn_obstacle(
                     "beacon_occluder",
                     Pose(1.5, 0.0, 0.55, 0.0),
