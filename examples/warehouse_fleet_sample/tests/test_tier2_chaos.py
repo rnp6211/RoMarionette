@@ -59,49 +59,48 @@ def test_chaos_popup_obstacle_spawn_and_remove(
 ) -> None:
     odom_topic = marionette_topics["odom"]
     marionette_sim.set_total_steps(2)
-    with (
-        marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}),
-        marionette_sim.chaos("popup_obstacle") as session,
-    ):
-        with marionette_sim.step("spawn popup obstacle"):
-            marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
-            marionette_sim.wait_until(
-                lambda: (
-                    (p := marionette_sim._backend.pose("rover_beta")) is not None
-                    and abs(p.x) <= 0.15
-                ),
-                sim_timeout_s=5.0,
-                description="rover_beta reset near (0,0)",
-            )
-            marionette_sim.wait_until(
-                lambda: any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
-                sim_timeout_s=2.0,
-                description="chaos_popup_box spawned",
-            )
-            marionette_expect.that(
-                "popup_obstacle_present",
-                any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
-                expected="chaos_popup_box in active_map_shapes",
-                actual=str([s.name for s in session.active_map_shapes()]),
-            )
-        with marionette_sim.step("remove popup obstacle and dock"):
-            marionette_sim.wait_until(
-                lambda: not any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
-                sim_timeout_s=3.0,
-                description="chaos_popup_box removed",
-            )
-            marionette_sim.wait_until(
-                lambda: (
-                    (p := marionette_sim._backend.pose("rover_beta")) is not None
-                    and abs(p.x - 1.0) <= 0.03
-                ),
-                sim_timeout_s=12.0,
-                description="rover_beta reaching dock zone after popup cleared",
-                fail_log="FATAL",
-            )
-            marionette_expect.chaos_applied(session, min_events=2)
-            marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
-            marionette_expect.log_absent("FATAL")
+    with marionette_sim.isolation_scope({"rover_beta": Pose(0.0, 0.0, 0.15, 0.0)}):
+        marionette_sim.wait_for_topic(odom_topic, timeout_s=5.0)
+        marionette_sim.wait_until(
+            lambda: (
+                (p := marionette_sim._backend.pose("rover_beta")) is not None and abs(p.x) <= 0.15
+            ),
+            sim_timeout_s=5.0,
+            description="rover_beta reset near (0,0)",
+        )
+        with marionette_sim.chaos("popup_obstacle") as session:
+            with marionette_sim.step("spawn popup obstacle"):
+                marionette_sim.wait_until(
+                    lambda: any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
+                    sim_timeout_s=2.0,
+                    description="chaos_popup_box spawned",
+                )
+                marionette_expect.that(
+                    "popup_obstacle_present",
+                    any(s.name == "chaos_popup_box" for s in session.active_map_shapes()),
+                    expected="chaos_popup_box in active_map_shapes",
+                    actual=str([s.name for s in session.active_map_shapes()]),
+                )
+            with marionette_sim.step("remove popup obstacle and dock"):
+                marionette_sim.wait_until(
+                    lambda: (
+                        not any(s.name == "chaos_popup_box" for s in session.active_map_shapes())
+                    ),
+                    sim_timeout_s=3.0,
+                    description="chaos_popup_box removed",
+                )
+                marionette_sim.wait_until(
+                    lambda: (
+                        (p := marionette_sim._backend.pose("rover_beta")) is not None
+                        and abs(p.x - 1.0) <= 0.03
+                    ),
+                    sim_timeout_s=12.0,
+                    description="rover_beta reaching dock zone after popup cleared",
+                    fail_log="FATAL",
+                )
+                marionette_expect.chaos_applied(session, min_events=2)
+                marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
+                marionette_expect.log_absent("FATAL")
 
 
 @marionette_chaos
