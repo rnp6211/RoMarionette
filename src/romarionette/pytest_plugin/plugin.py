@@ -814,3 +814,81 @@ def marionette_bag() -> MarionetteBagHelper:
 def marionette_assert() -> MarionetteAssertions:
     """Provide lightweight spatial and contract assertion helpers for tests."""
     return MarionetteAssertions()
+
+
+class MarionetteHilFixture:
+    """Manifest-wired HIL session helper exposed via the ``marionette_hil`` fixture."""
+
+    def __init__(self, manifest: MarionetteConfig | None, artifact_dir: Path | None) -> None:
+        self.manifest = manifest
+        self.artifact_dir = artifact_dir
+        self.reports: list[dict[str, Any]] = []
+
+    def config_for(self, robot_id: str) -> Any:
+        from romarionette.core.sim.hil import HilSessionConfig
+
+        if self.manifest is None:
+            raise pytest.UsageError("marionette_hil requires a valid marionette.yaml manifest.")
+        return HilSessionConfig.from_robot(robot_id, self.manifest)
+
+    def run_session(
+        self,
+        robot_id: str,
+        transport: Any,
+        events: Sequence[RecordedEvent],
+        *,
+        max_response_latency_ms: float | None = None,
+        is_loopback: bool = True,
+        verify_config_sha256: bool | None = None,
+        network_chaos: Any = None,
+    ) -> tuple[Any, Any]:
+        from romarionette.core.sim.hil import HilReplaySession, write_hil_artifact_bundle
+        from romarionette.core.workspace.codegen import compute_config_sha256
+
+        cfg_sha: str | None = None
+        latency = max_response_latency_ms
+        do_handshake = verify_config_sha256
+        if self.manifest is not None and robot_id in self.manifest.robots:
+            cfg_sha = compute_config_sha256(self.manifest)
+            hcfg = self.config_for(robot_id)
+            if latency is None:
+                latency = hcfg.max_latency_ms
+            if do_handshake is None:
+                do_handshake = hcfg.verify_config_sha256
+        session = HilReplaySession(
+            transport,
+            events,
+            max_response_latency_ms=latency if latency is not None else 50.0,
+            network_chaos=network_chaos,
+        )
+        handshake = None
+        if do_handshake and cfg_sha is not None:
+            handshake = session.verify_config_sha256(cfg_sha)
+        report = session.run()
+        self.reports.append(
+            {
+                "robot_id": robot_id,
+                "is_loopback": is_loopback,
+                "report": asdict(report),
+                "handshake": asdict(handshake) if handshake is not None else None,
+            }
+        )
+        if self.artifact_dir is not None:
+            write_hil_artifact_bundle(
+                self.artifact_dir / "hil" / robot_id,
+                robot_id,
+                report,
+                is_loopback=is_loopback,
+                handshake=handshake,
+                config_sha256=cfg_sha,
+            )
+        return report, handshake
+
+
+@pytest.fixture
+def marionette_hil(request: pytest.FixtureRequest) -> MarionetteHilFixture:
+    """Provide manifest-wired HIL replay helper persisting forensic artifacts."""
+    manifest = _load_manifest(request.config)
+    raw_dir = request.config.getoption("--marionette-artifact-dir", default=None)
+    artifact_dir = Path(str(raw_dir)).resolve() if raw_dir else None
+    return MarionetteHilFixture(manifest, artifact_dir)

@@ -85,6 +85,14 @@ def diagnose_run(
             categories.append("DRIFT_EXCEEDED")
         if "xy error" in lower or "converg" in lower:
             categories.append("POSE_CONVERGENCE")
+        if "hil" in lower and ("deadline" in lower or "latency" in lower or "missed" in lower):
+            categories.append("HIL_DEADLINE_MISSED")
+        if "config_sha256" in lower and "mismatch" in lower:
+            categories.append("HIL_CONFIG_MISMATCH")
+        if "missing symlink" in lower or "missing video device" in lower or "/dev/marionette_" in lower:
+            categories.append("HW_DEVICE_MISSING")
+        if "export blocked" in lower or "export gate" in lower:
+            categories.append("EXPORT_GATE_FAILED")
         if budget_breaches:
             categories.append("BUDGET_BREACH")
         if any("[FATAL]" in line or "[ERROR]" in line for line in warn_lines):
