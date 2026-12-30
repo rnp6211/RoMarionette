@@ -228,3 +228,69 @@ def test_svg_and_raster_move_skid_wrench_to_top_left_and_legend_to_top_right() -
     assert "<polygon points=" in svg
     # Confirm bottom legend no longer sits at bottom edge near PASS/FAIL card.
     assert "odom err:" in svg
+
+
+def test_chaos_session_estimated_poses_grows_for_moving_robots_and_decouples_on_skid() -> None:
+    from romarionette.core.sim.bridge import Pose
+    from romarionette.core.sim.chaos import ChaosProfile, OdomSlipConfig, SkidChaosSpec
+    from romarionette.core.sim.harness import ChaosSession, FakeSimBackend, _BackendBridgeAdapter
+
+    profile = ChaosProfile(
+        name="floor_slip",
+        seed=42,
+        odom_slip=OdomSlipConfig(
+            linear_scale=0.7,
+            angular_scale=0.85,
+            skid_offset_xy_yaw=(-0.25, 0.1, 0.08),
+            drift_std_per_m=0.0,
+            seed=42,
+        ),
+        skids=(SkidChaosSpec(entity="rover_beta", dx=-0.3, dy=0.0, dyaw=0.0, trigger_s=1.0),),
+    )
+    poses = {
+        "rover_alpha": Pose(0.0, 1.0, 0.15, 0.0),
+        "rover_beta": Pose(0.0, 0.0, 0.15, 0.0),
+    }
+    backend = FakeSimBackend(sim_t=0.0, poses=poses)
+    session = ChaosSession(
+        profile,
+        bridge=_BackendBridgeAdapter(backend),
+        pose_lookup=backend.pose,
+        epoch_s=0.0,
+    )
+
+    # 1. Stationary at spawn -> zero error, no ghost boxes.
+    assert session.estimated_poses(poses, sim_time_s=0.0) == {}
+
+    # 2. Only rover_beta drives -> rover_alpha stays clean, rover_beta lags by 0.7x.
+    poses = {
+        "rover_alpha": Pose(0.0, 1.0, 0.15, 0.0),
+        "rover_beta": Pose(0.5, 0.0, 0.15, 0.0),
+    }
+    backend.poses.update(poses)
+    est = session.estimated_poses(poses, sim_time_s=0.5)
+    assert "rover_alpha" not in est
+    assert est["rover_beta"].x == pytest.approx(0.35, abs=0.01)
+
+    # 3. rover_alpha also drives -> BOTH moving robots show realistic lag.
+    poses = {
+        "rover_alpha": Pose(0.4, 1.0, 0.15, 0.0),
+        "rover_beta": Pose(0.5, 0.0, 0.15, 0.0),
+    }
+    backend.poses.update(poses)
+    est = session.estimated_poses(poses, sim_time_s=0.8)
+    assert est["rover_alpha"].x == pytest.approx(0.28, abs=0.01)
+    assert est["rover_beta"].x == pytest.approx(0.35, abs=0.01)
+
+    # 4. Physical skid fires on rover_beta -> encoders miss -0.30m jump, pick up 0.08 rad yaw slip.
+    session.tick(1.0)
+    poses["rover_beta"] = Pose(0.2, 0.0, 0.15, 0.0)
+    backend.poses["rover_beta"] = poses["rover_beta"]
+    est = session.estimated_poses(poses, sim_time_s=1.0)
+    assert est["rover_beta"].x == pytest.approx(0.35, abs=0.01)
+    assert est["rover_beta"].yaw == pytest.approx(0.08, abs=0.01)
+
+    # 5. Non-skid teleport reset (> 0.5m) re-anchors rover_beta cleanly at 0.00m error.
+    poses["rover_beta"] = Pose(1.0, 0.0, 0.15, 0.0)
+    est = session.estimated_poses(poses, sim_time_s=1.2)
+    assert "rover_beta" not in est

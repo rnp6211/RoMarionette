@@ -325,10 +325,15 @@ class ChaosSession:
         self._warned_unresolved_procs: set[str] = set()
         self._visual_vectors: list[tuple[float, dict[str, Any]]] = []
         self._last_seen_event_count = 0
+        self._odom_est_rng = self._engine.rng("visual_odom_est")
+        self._odom_est_poses: dict[str, Pose] = {}
+        self._odom_prev_actual: dict[str, Pose] = {}
+        self._pending_skid_entities: set[str] = set()
 
         def _on_skid(entity: str, new_pose: Pose) -> None:
             if self._auditor is not None:
                 self._auditor.exempt_next_pose_jump(entity)
+            self._pending_skid_entities.add(entity)
             sim_t = float(self._sim_time_fn())
             pre = self._pose_lookup(entity)
             from_pose = pre if pre is not None else new_pose
@@ -619,7 +624,7 @@ class ChaosSession:
         *,
         sim_time_s: float | None = None,
     ) -> dict[str, Pose]:
-        """Return preview chaos-corrupted odometry poses when ``odom_slip`` is active."""
+        """Return realistic incremental wheel-slip odometry poses for moving/skidded robots."""
         slip = self._profile.odom_slip
         if self._cleaned_up or slip is None:
             return {}
@@ -627,18 +632,56 @@ class ChaosSession:
         epoch = self._engine.epoch_s
         if slip.slip_windows and not any(w.is_active(now, epoch) for w in slip.slip_windows):
             return {}
-        dx, dy, dyaw = slip.skid_offset_xy_yaw
-        if abs(dx) < 1e-9 and abs(dy) < 1e-9 and abs(dyaw) < 1e-9:
-            return {}
-        est: dict[str, Pose] = {}
-        for entity, pose in actual_poses.items():
-            est[entity] = Pose(
-                x=pose.x + dx,
-                y=pose.y + dy,
-                z=pose.z,
-                yaw=pose.yaw + dyaw,
+
+        est_out: dict[str, Pose] = {}
+        for entity, actual in actual_poses.items():
+            prev = self._odom_prev_actual.get(entity)
+            est = self._odom_est_poses.get(entity)
+            if prev is None or est is None:
+                self._odom_prev_actual[entity] = actual
+                self._odom_est_poses[entity] = actual
+                continue
+
+            dx = actual.x - prev.x
+            dy = actual.y - prev.y
+            dyaw = math.atan2(math.sin(actual.yaw - prev.yaw), math.cos(actual.yaw - prev.yaw))
+            step_dist = math.hypot(dx, dy)
+
+            if entity in self._pending_skid_entities:
+                self._pending_skid_entities.discard(entity)
+                est = Pose(
+                    x=est.x,
+                    y=est.y,
+                    z=actual.z,
+                    yaw=est.yaw + slip.skid_offset_xy_yaw[2],
+                )
+            elif step_dist > 0.5:
+                # Non-skid teleport (e.g. isolation_scope reset) re-anchors the encoder pose.
+                est = actual
+            elif step_dist > 1e-6 or abs(dyaw) > 1e-6:
+                drift_x = 0.0
+                drift_y = 0.0
+                if slip.drift_std_per_m > 0.0 and step_dist > 1e-6:
+                    sigma = slip.drift_std_per_m * step_dist
+                    drift_x = self._odom_est_rng.gauss(0.0, sigma)
+                    drift_y = self._odom_est_rng.gauss(0.0, sigma)
+                est = Pose(
+                    x=est.x + dx * slip.linear_scale + drift_x,
+                    y=est.y + dy * slip.linear_scale + drift_y,
+                    z=actual.z,
+                    yaw=est.yaw + dyaw * slip.angular_scale,
+                )
+
+            self._odom_prev_actual[entity] = actual
+            self._odom_est_poses[entity] = est
+
+            pos_err = math.hypot(est.x - actual.x, est.y - actual.y)
+            yaw_err = abs(
+                math.atan2(math.sin(est.yaw - actual.yaw), math.cos(est.yaw - actual.yaw))
             )
-        return est
+            if pos_err >= 0.005 or yaw_err >= 0.005:
+                est_out[entity] = est
+        return est_out
 
     def tick(self, sim_time_s: float) -> list[str]:
         """Advance all sim-time chaos controllers to ``sim_time_s``."""

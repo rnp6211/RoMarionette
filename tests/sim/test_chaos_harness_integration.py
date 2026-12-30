@@ -672,11 +672,15 @@ def test_chaos_session_emits_estimated_poses_when_odom_slip_active() -> None:
         ),
     )
     with helper.chaos(profile) as session:
+        # Stationary at anchor -> zero error (no redundant ghost box).
+        assert session.estimated_poses(backend.poses) == {}
+        # Move rover_beta 0.4m forward -> encoder lags at 0.7x (1.0 + 0.28 = 1.28m).
+        backend.poses["rover_beta"] = Pose(1.4, 0.0, 0.15, 0.0)
         est = session.estimated_poses(backend.poses)
         assert "rover_beta" in est
-        assert est["rover_beta"].x == pytest.approx(0.75)
-        assert est["rover_beta"].y == pytest.approx(0.1)
+        assert est["rover_beta"].x == pytest.approx(1.28)
+        assert est["rover_beta"].y == pytest.approx(0.0)
         helper.capture_evidence_frame(caption="dual pose")
     recorded = helper.evidence_recorder.frames[-1]
     assert "rover_beta" in recorded.estimated_poses
-    assert recorded.estimated_poses["rover_beta"].x == pytest.approx(0.75)
+    assert recorded.estimated_poses["rover_beta"].x == pytest.approx(1.28)
