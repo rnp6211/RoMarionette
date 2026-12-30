@@ -589,7 +589,6 @@ def test_doctor_validates_chaos_profiles_and_relay_topics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`run_doctor` emits `chaos_profiles_valid` covering empty, valid, bad relay, and hydration errors."""
-    from romarionette.core.workspace import workspace as ws_mod
     from romarionette.core.workspace.workspace import init_workspace, run_doctor
 
     init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
@@ -701,7 +700,9 @@ chaos:
     def _boom(_name: str, _cfg: object) -> object:
         raise ValueError("synthetic hydration failure")
 
-    monkeypatch.setattr(ws_mod, "hydrate_chaos_profile", _boom)
+    from romarionette.core.workspace import doctor as doctor_mod
+
+    monkeypatch.setattr(doctor_mod, "hydrate_chaos_profile", _boom)
     runtime_checks = {c.name: c for c in run_doctor(tmp_path)}
     assert runtime_checks["chaos_profiles_valid"].ok is False
     assert "synthetic hydration failure" in runtime_checks["chaos_profiles_valid"].detail

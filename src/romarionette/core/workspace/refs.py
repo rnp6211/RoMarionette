@@ -77,7 +77,17 @@ def build_index_markdown(
         relative_files = []
 
     dep_files = [p for p in relative_files if p.startswith("deps/")]
-    self_files = [p for p in relative_files if p.startswith("romarionette/")]
+    example_files = [
+        p
+        for p in relative_files
+        if p.startswith(("romarionette/docker/", "romarionette/examples/"))
+    ]
+    self_files = [
+        p
+        for p in relative_files
+        if p.startswith("romarionette/")
+        and not p.startswith(("romarionette/docker/", "romarionette/examples/"))
+    ]
     ros_files = [p for p in relative_files if not p.startswith(("deps/", "romarionette/"))]
 
     lines = [
@@ -113,11 +123,26 @@ def build_index_markdown(
     if not dep_files and not dep_warnings:
         lines.append("_No project dependency repositories configured in `refs.sources`._")
 
-    lines.extend(["", "## RoMarionette API Refs (`romarionette/`)", ""])
+    lines.extend(["", "## RoMarionette CLI & API Refs (`romarionette/`)", ""])
     if self_files:
-        lines.extend(f"- `{rel_path}`" for rel_path in self_files)
+        cli_ref = "romarionette/CLI_REFERENCE.md"
+        if cli_ref in self_files:
+            lines.append(f"- **`{cli_ref}`** _(generated full CLI command & flag reference)_")
+        lines.extend(f"- `{rel_path}`" for rel_path in self_files if rel_path != cli_ref)
     else:
         lines.append("_No RoMarionette API refs synced._")
+
+    lines.extend(
+        [
+            "",
+            "## RoMarionette Docker & Example Blueprints (`romarionette/docker/`, `romarionette/examples/`)",
+            "",
+        ]
+    )
+    if example_files:
+        lines.extend(f"- `{rel_path}`" for rel_path in example_files)
+    else:
+        lines.append("_No Docker or example blueprints synced._")
 
     lines.append("")
     return "\n".join(lines)
@@ -178,8 +203,129 @@ def _copy_source_files(source_dir: Path, refs_dir: Path) -> None:
         shutil.copy2(src_file, dest_file)
 
 
+_EXAMPLE_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".marionette",
+        ".agents",
+        ".claude",
+        ".venv",
+        ".pytest_cache",
+        "__pycache__",
+        "build",
+        "install",
+        "log",
+        "dist",
+        "node_modules",
+    }
+)
+_REF_EXAMPLES = (
+    "warehouse_fleet_sample",
+    "warehouse_python_client_sample",
+    "warehouse_client_sample",
+)
+
+
+def _resolve_asset_dir(pkg_root: Path, bundled_name: str, repo_subdir: str) -> Path | None:
+    """Resolve bundled wheel directory first, falling back to repo root for editable installs."""
+    bundled = pkg_root / bundled_name
+    if bundled.is_dir():
+        return bundled
+    if len(pkg_root.parents) >= 2:
+        repo_candidate = pkg_root.parents[1] / repo_subdir
+        if repo_candidate.is_dir():
+            return repo_candidate
+    return None
+
+
+def _copy_clean_tree(src_root: Path, dest_root: Path) -> None:
+    """Copy files from ``src_root`` into ``dest_root`` pruning generated/cache directories."""
+    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in _EXAMPLE_SKIP_DIRS)
+        current = Path(dirpath)
+        rel_dir = current.relative_to(src_root)
+        for name in sorted(filenames):
+            src_file = current / name
+            if src_file.is_symlink() or not src_file.is_file():
+                continue
+            target = dest_root / rel_dir / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, target)
+
+
+def generate_cli_reference_markdown() -> str:
+    """Introspect the Typer CLI app and emit a deterministic Markdown command reference."""
+    import typer.main
+
+    from romarionette.cli.main import app
+
+    root_cmd = typer.main.get_command(app)
+    lines = [
+        "# RoMarionette CLI Reference",
+        "",
+        "Auto-generated from `romarionette.cli.main:app` during `romarionette refs sync`.",
+        "",
+    ]
+
+    def _emit_command(prefix: str, cmd: object) -> None:
+        raw_help = str(getattr(cmd, "help", "") or "").strip()
+        help_text = raw_help.splitlines()[0] if raw_help else ""
+        lines.append(f"## `{prefix}`")
+        lines.append("")
+        if help_text:
+            lines.append(help_text)
+            lines.append("")
+        params = list(getattr(cmd, "params", ()))
+        opts = [
+            p
+            for p in params
+            if getattr(p, "param_type_name", None) == "option"
+            and getattr(p, "name", None) != "help"
+        ]
+        args = [p for p in params if getattr(p, "param_type_name", None) == "argument"]
+        if args:
+            lines.append("Arguments:")
+            for arg in args:
+                req = " (required)" if getattr(arg, "required", False) else ""
+                lines.append(f"- `{getattr(arg, 'name', '')}`{req}")
+            lines.append("")
+        if opts:
+            lines.append("| Option | Type | Default | Description |")
+            lines.append("| --- | --- | --- | --- |")
+            for opt in opts:
+                all_opts = (*getattr(opt, "opts", ()), *getattr(opt, "secondary_opts", ()))
+                flags = ", ".join(f"`{f}`" for f in all_opts)
+                opt_default = getattr(opt, "default", None)
+                default = f"`{opt_default}`" if opt_default is not None else "—"
+                desc = (
+                    str(getattr(opt, "help", "") or "")
+                    .replace("|", "\\|")
+                    .replace("\n", " ")
+                    .strip()
+                )
+                opt_type = getattr(opt, "type", None)
+                type_name = (
+                    str(getattr(opt_type, "name", "text")) if opt_type is not None else "text"
+                )
+                lines.append(f"| {flags} | `{type_name}` | {default} | {desc} |")
+            lines.append("")
+
+    if hasattr(root_cmd, "commands"):
+        commands = getattr(root_cmd, "commands", {})
+        for name in sorted(commands):
+            sub = commands[name]
+            if hasattr(sub, "commands"):
+                sub_commands = getattr(sub, "commands", {})
+                for sub_name in sorted(sub_commands):
+                    _emit_command(f"romarionette {name} {sub_name}", sub_commands[sub_name])
+            else:
+                _emit_command(f"romarionette {name}", sub)
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def sync_marionette_self_refs(refs_dir: Path) -> Path:
-    """Mirror installed ``romarionette`` API modules (``core/``, ``agent/``, ``pytest_plugin/``)."""
+    """Mirror installed ``romarionette`` API modules, CLI reference, Docker, and 3 examples."""
     import romarionette
 
     pkg_root = Path(romarionette.__file__).resolve().parent
@@ -187,7 +333,7 @@ def sync_marionette_self_refs(refs_dir: Path) -> Path:
     if dest_root.exists():
         _clear_directory(dest_root)
     dest_root.mkdir(parents=True, exist_ok=True)
-    for subdir_name in ("core", "agent", "pytest_plugin"):
+    for subdir_name in ("core", "agent", "pytest_plugin", "cli"):
         src_sub = pkg_root / subdir_name
         if not src_sub.is_dir():
             continue
@@ -198,6 +344,23 @@ def sync_marionette_self_refs(refs_dir: Path) -> Path:
             target = dest_root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(py_file, target)
+
+    (dest_root / "CLI_REFERENCE.md").write_text(
+        generate_cli_reference_markdown(),
+        encoding="utf-8",
+    )
+
+    docker_src = _resolve_asset_dir(pkg_root, "_bundled_docker", ".docker")
+    if docker_src is not None:
+        _copy_clean_tree(docker_src, dest_root / "docker")
+
+    examples_src = _resolve_asset_dir(pkg_root, "_bundled_examples", "examples")
+    if examples_src is not None:
+        for example_name in _REF_EXAMPLES:
+            src_example = examples_src / example_name
+            if src_example.is_dir():
+                _copy_clean_tree(src_example, dest_root / "examples" / example_name)
+
     return dest_root
 
 
@@ -382,6 +545,7 @@ __all__ = [
     "TARGET_PROFILES",
     "TargetProfileSpec",
     "build_index_markdown",
+    "generate_cli_reference_markdown",
     "get_target_profile",
     "resolve_workspace_refs_context",
     "sync_marionette_self_refs",

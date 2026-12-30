@@ -317,8 +317,8 @@ target:
     )
 
     with (
-        patch("romarionette.cli.main.create_agent_app") as mock_create,
-        patch("romarionette.cli.main.serve_agent"),
+        patch("romarionette.cli.agent.create_agent_app") as mock_create,
+        patch("romarionette.cli.agent.serve_agent"),
     ):
         result = CliRunner().invoke(
             cli_app,

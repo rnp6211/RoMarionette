@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 from romarionette.core.artifacts.recorder import load_recorded_events
+from romarionette.core.sim import MarionetteBagHelper
 from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
-from romarionette.core.sim.harness import MarionetteBagHelper
 from romarionette.core.testing.perception_eval import BoundingBox
 from romarionette.pytest_plugin.markers import marionette_covers
 

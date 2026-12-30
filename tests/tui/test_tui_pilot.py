@@ -28,7 +28,8 @@ def test_pilot_composes_all_5_tabs_and_switches_with_keys_1_to_5(tmp_path: Path)
                 ("2", "tests"),
                 ("3", "profiler"),
                 ("4", "artifacts"),
-                ("5", "dev_refs"),
+                ("5", "hardware"),
+                ("6", "dev_refs"),
                 ("1", "control"),
             ]:
                 await pilot.press(key)
@@ -152,7 +153,7 @@ def test_pilot_viewing_marionette_testing_skill_does_not_raise_markup_error(
     async def _run() -> None:
         app = build_tui_app(tmp_path)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.press("5")
+            await pilot.press("6")
             await pilot.pause(0.4)
             tbl = app.query_one("#dev-skills-table", DataTable)
             for idx, skill in enumerate(app._skills):
@@ -306,7 +307,7 @@ def test_pilot_dev_refs_buttons_and_audit_jump_to_line(
     async def _run() -> None:
         app = build_tui_app(tmp_path)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.press("5")
+            await pilot.press("6")
             await pilot.pause(0.5)
             tbl = app.query_one("#dev-audit-table", DataTable)
             assert tbl.row_count >= 1
@@ -564,5 +565,108 @@ chaos:
             await pilot.click("#btn-test-all")
             await pilot.pause(0.3)
             assert str(app.query_one("#worker-status", Static).render()).strip() != ""
+
+    asyncio.run(_run())
+
+
+def test_pilot_six_tabs_hardware_and_options_modals(tmp_path: Path) -> None:
+    """Verify 6th Hardware tab, TestOptionsModal, HardwareOptionsModal, and Client additions."""
+    fleet = Path("examples/warehouse_fleet_sample")
+
+    async def _run() -> None:
+        app = build_tui_app(fleet)
+        async with app.run_test(size=(130, 44)) as pilot:
+            tabs = app.query_one(TabbedContent)
+            await pilot.press("5")
+            await pilot.pause()
+            assert tabs.active == "hardware"
+            hw_table = app.query_one("#hardware-table", DataTable)
+            assert hw_table.row_count >= 2
+
+            # Open Hardware Options modal and close with Esc.
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # Switch to Tests tab, open TestOptionsModal, verify live invalid seed error guard.
+            await pilot.press("2")
+            await pilot.pause()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            seed_input = app.screen.query_one("#opt-seed", Input)
+            seed_input.value = "not-an-int"
+            await pilot.pause()
+            err_text = str(app.screen.query_one("#modal-error", Static).render())
+            assert "integer" in err_text.lower()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # Switch to Dev & Refs via key 6.
+            await pilot.press("6")
+            await pilot.pause()
+            assert tabs.active == "dev_refs"
+
+    asyncio.run(_run())
+
+
+def test_pilot_agent_modal_compare_modal_and_estop_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify AgentOptionsModal, CompareOptionsModal, invalid input guards, and exit cleanup."""
+    from romarionette.tui.tabs import control as control_mod
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    estop_urls: list[str | None] = []
+    orig_run_control = control_mod.run_control_action
+
+    def _spy_control(ws: Path, action: str, **kwargs: object) -> object:
+        if action == "estop":
+            estop_urls.append(kwargs.get("agent_url"))  # type: ignore[arg-type]
+        return orig_run_control(ws, action, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(control_mod, "run_control_action", _spy_control)
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(130, 44)) as pilot:
+            # 1. Control tab: open AgentOptionsModal via Ctrl+O, test invalid port guard.
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            port_input = app.screen.query_one("#ag-port", Input)
+            port_input.value = "99999"
+            await pilot.pause()
+            err = str(app.screen.query_one("#modal-error", Static).render())
+            assert "port" in err.lower()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # 2. Artifacts tab (empty workspace): open CompareOptionsModal, test invalid rounds.
+            await pilot.press("4")
+            await pilot.pause()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            rounds_input = app.screen.query_one("#cmp-rounds", Input)
+            rounds_input.value = "0"
+            await pilot.pause()
+            err = str(app.screen.query_one("#modal-error", Static).render())
+            assert "rounds" in err.lower()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # 3. Trigger E-Stop with no agent running -> passes agent_url=None cleanly.
+            await pilot.press("1")
+            await pilot.pause()
+            await pilot.press("e")
+            await pilot.pause(0.3)
+            assert estop_urls == [None]
 
     asyncio.run(_run())

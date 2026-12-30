@@ -1352,6 +1352,23 @@ agent = [
     { name = "websockets", version = "16.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "websockets", version = "17.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+all = [
+    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "fastapi", version = "0.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "httpx" },
+    { name = "mcap" },
+    { name = "msgpack" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "psutil" },
+    { name = "qrcode" },
+    { name = "rich" },
+    { name = "textual" },
+    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "uvicorn", version = "0.58.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "websockets", version = "16.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "websockets", version = "17.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
 dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1382,25 +1399,36 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", marker = "extra == 'agent'", specifier = ">=0.111.0" },
+    { name = "fastapi", marker = "extra == 'all'", specifier = ">=0.111.0" },
     { name = "httpx", marker = "extra == 'agent'", specifier = ">=0.27.0" },
+    { name = "httpx", marker = "extra == 'all'", specifier = ">=0.27.0" },
     { name = "jinja2", specifier = ">=3.1.4" },
+    { name = "mcap", marker = "extra == 'all'", specifier = ">=1.1" },
     { name = "mcap", marker = "extra == 'mcap'", specifier = ">=1.1" },
     { name = "msgpack", marker = "extra == 'agent'", specifier = ">=1.0.8" },
+    { name = "msgpack", marker = "extra == 'all'", specifier = ">=1.0.8" },
+    { name = "pillow", marker = "extra == 'all'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'media'", specifier = ">=10.0.0" },
+    { name = "psutil", marker = "extra == 'all'", specifier = ">=6.0.0" },
     { name = "psutil", marker = "extra == 'profiler'", specifier = ">=6.0.0" },
     { name = "pydantic", specifier = ">=2.7.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
     { name = "qrcode", marker = "extra == 'agent'", specifier = ">=7.4.2" },
+    { name = "qrcode", marker = "extra == 'all'", specifier = ">=7.4.2" },
+    { name = "rich", marker = "extra == 'all'", specifier = ">=13.7.0" },
     { name = "rich", marker = "extra == 'tui'", specifier = ">=13.7.0" },
     { name = "ruamel-yaml", specifier = ">=0.18.6" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5.0" },
+    { name = "textual", marker = "extra == 'all'", specifier = ">=0.70.0" },
     { name = "textual", marker = "extra == 'tui'", specifier = ">=0.70.0" },
     { name = "typer", specifier = ">=0.12.0" },
     { name = "uvicorn", marker = "extra == 'agent'", specifier = ">=0.30.0" },
+    { name = "uvicorn", marker = "extra == 'all'", specifier = ">=0.30.0" },
     { name = "websockets", marker = "extra == 'agent'", specifier = ">=12.0" },
+    { name = "websockets", marker = "extra == 'all'", specifier = ">=12.0" },
 ]
-provides-extras = ["tui", "profiler", "mcap", "media", "agent", "dev"]
+provides-extras = ["tui", "profiler", "mcap", "media", "agent", "all", "dev"]
 
 [package.metadata.requires-dev]
 dev = [

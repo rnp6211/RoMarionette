@@ -25,6 +25,8 @@ EXPECTED_COMMANDS = [
     "skills",
     "audit",
     "test",
+    "compare",
+    "render",
     "coverage",
     "replay",
     "harvest",
@@ -33,7 +35,34 @@ EXPECTED_COMMANDS = [
     "client",
     "export",
     "deploy",
+    "pipeline",
+    "guard-hook",
 ]
+
+
+def test_pyproject_has_only_romarionette_script() -> None:
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    scripts = data["project"]["scripts"]
+    assert list(scripts.keys()) == ["romarionette"]
+
+
+def test_pyproject_has_all_optional_extra() -> None:
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    extras = data["project"]["optional-dependencies"]
+    assert "all" in extras
+    all_deps = set(extras["all"])
+    for extra_name in ("tui", "profiler", "mcap", "media", "agent"):
+        assert set(extras[extra_name]).issubset(all_deps)
 
 
 def test_cli_help_lists_all_subcommands() -> None:
@@ -138,7 +167,9 @@ def test_cli_agent_dry_run_and_runtime_error(
     def _raise_missing(workspace_root: Path, *, profile: str = "sim") -> object:
         raise RuntimeError("Install optional dependency: pip install 'romarionette[agent]'")
 
-    monkeypatch.setattr(cli_main, "create_agent_app", _raise_missing)
+    import romarionette.cli.agent as cli_agent
+
+    monkeypatch.setattr(cli_agent, "create_agent_app", _raise_missing)
     err_result = runner.invoke(app, ["agent", "--path", str(tmp_path)])
     assert err_result.exit_code == 1
     assert "Error: Install optional dependency" in err_result.output
@@ -384,7 +415,7 @@ def test_pytest_plugin_fixtures_work_without_gazebo(
     marionette_assert: object,
 ) -> None:
     from romarionette.core import Pose
-    from romarionette.core.sim.harness import MarionetteBagHelper, MarionetteSimHelper
+    from romarionette.core.sim import MarionetteBagHelper, MarionetteSimHelper
 
     assert isinstance(marionette_sim, MarionetteSimHelper)
     assert isinstance(marionette_bag, MarionetteBagHelper)

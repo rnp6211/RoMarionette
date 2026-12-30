@@ -12,7 +12,7 @@
 | **Brand** | **Marionette** | Control plane, verification harness, profiler, and hardware exporter for ROS 2 robotics |
 | **Repository** | `RoMarionette` | Apache-2.0, public |
 | **Python Package** | `romarionette` | `src/romarionette/` |
-| **CLI Binary** | `romarionette` (alias `rmar`) | Thin Typer shell |
+| **CLI Binary** | `romarionette` | Thin Typer shell |
 | **Robot Manifest** | `marionette.yaml` | Committed in robot workspace root |
 | **Client Manifest** | `marionette-client.yaml` | Committed in client workspace root (`role: client`, `language: python \| typescript \| generic`) |
 | **Hidden Workspace State** | `.marionette/` | Refs, skills manifest, generated outputs, artifacts, ledger (gitignored) |
@@ -26,8 +26,9 @@
 2. **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; all temporal coordination binds to `/clock` sim-time (with wall-clock watchdogs only as deadlock safety nets).
 3. **Zero-Rewrite Pluggability:** Integration via `marionette.yaml` / `marionette-client.yaml` and idempotent managed-block patching (`.gitignore`, `AGENTS.md`).
 4. **Thin Views, Shared Core:** All domain logic lives in `src/romarionette/core/`. `cli/`, `tui/`, `agent/`, and `pytest_plugin/` are thin presentation/transport shells.
-5. **Potato-Friendly Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs (`textual`, `fastapi`, `uvicorn`, `websockets`, `msgpack`, `qrcode`, `psutil`, `mcap`, `py-spy`, `memray`) live strictly in optional extras.
+5. **Potato-Friendly Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs (`textual`, `fastapi`, `uvicorn`, `websockets`, `msgpack`, `qrcode`, `psutil`, `mcap`, `py-spy`, `memray`) live strictly in optional extras (incl. `[all]`).
 6. **Honest Evidence & Anti-False-Positive Policy:** Never label mocked/offline tests as Tier 2/3 or live Gazebo/hardware verification. Never weaken, skip, or hide failing checks.
+7. **`0.x` Zero-Versioning:** Pre-1.0 releases keep `0.1.0` until the first tagged release; minor bumps (`0.x.0`) may introduce breaking API/layout changes; patch bumps (`0.x.y`) stay backwards-compatible.
 
 ---
 
@@ -51,7 +52,7 @@
 | --- | --- | --- |
 | `marionette.yaml` & `marionette-client.yaml` strict Pydantic schemas | **DONE** | `extra="forbid"`, P0–P3 priority aliases, `refs.sources` (robot & client) |
 | `init --role robot\|client --lang python\|typescript\|generic --ready/--no-ready` | **DONE** | Default `--no-ready`; auto-detects ROS packages & worlds |
-| `ready` refreshes `.gitignore`, `AGENTS.md`, `CLAUDE.md`, and all 13 bundled `marionette-*` skills in `.agents/skills/` + `.claude/skills/` | **DONE** | Works for both robot and client workspaces; `--ci` skips refs only |
+| `ready` refreshes `.gitignore`, `AGENTS.md`, `CLAUDE.md`, and all 16 bundled `marionette-*` skills in `.agents/skills/` + `.claude/skills/` | **DONE** | Works for both robot and client workspaces; `--ci` skips refs only |
 | `sync` SSoT codegen (ROS 2 YAMLs, `marionette_config.h`, `marionette.contract.json`, `marionette.types.ts`, `marionette.client.ts`) | **DONE** | Freshness verified by `doctor` |
 | `doctor --profile sim` | **DONE** | Manifest, Python, managed blocks, SSoT freshness |
 | `doctor --profile hw` | **DONE** | `/dev/marionette_*`, `/dev/video*`, `latency_timer`, `chronyc`/`timedatectl` |
@@ -62,9 +63,9 @@
 | Capability | Status | Details |
 | --- | --- | --- |
 | 3 LTS Target Profiles (`humble-fortress`, `jazzy-harmonic`, `lyrical-jetty`) | **DONE** | Canonical Ubuntu/ROS/Gazebo/EOL table |
-| Read-only `.marionette/refs/` mirror + `INDEX.md` (3 sections + honest `NOT SYNCED` / `FAILED` status) | **DONE** | Auto-extracts `/opt/ros/$ROS_DISTRO` when present + `romarionette/` self-refs |
-| Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | Clients inherit `contract_source` `refs.sources`; graceful offline fallback |
-| 13 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-refs-lookup`, `marionette-testing-chaos`) | **DONE** | Frontmatter `name`/`description` is the SSoT; `marionette-*` folders are always overwritten and pruned when unbundled |
+| Read-only `.marionette/refs/` mirror + 4-section `INDEX.md` (ROS/Gazebo, `deps/`, `romarionette/` API + `CLI_REFERENCE.md`, Docker & 3 example blueprints) | **DONE** | Auto-extracts `/opt/ros/$ROS_DISTRO` when present + wheel-bundled Docker/examples |
+| Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | `warehouse_fleet_sample` declares `ros2_common_interfaces` (incl. `sensor_msgs/msg`), `ros2_rclpy`, and `ros_gz`; clients inherit via `contract_source` |
+| 16 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-hardware`, `marionette-audit-diff`, `marionette-update-tests`) | **DONE** | Frontmatter & Python import integrity verified by unit tests |
 | Cross-agent skill discovery: user skills in `.agents/skills/`, manifest-tracked mirrors in `.claude/skills/`, `CLAUDE.md` `@AGENTS.md` import, `romarionette skills list\|sync\|check`, doctor freshness checks, TUI `[k] Sync Skills` | **DONE** | No opt-out list; conflicts with hand-written `.claude` skills are reported, never overwritten |
 | Reproducible `repos.json` ref-corpus lockfile & multi-repo ROS mirror presets | **PLANNED (M4)** | Pin exact commit SHAs for full ROS 2 / Nav2 / Gazebo / TF2 reference corpora |
 
@@ -109,7 +110,7 @@
 
 | Capability | Status | Details |
 | --- | --- | --- |
-| Dual Robot (5-tab) & Client (4-tab) Textual cockpits + 100% keyboard nav + CLI mirror bar + Docker/CLion configs | **DONE** | Standalone `tui` compose services in root + all 3 examples |
+| Dual Robot (6-tab incl. `Hardware`) & Client (4-tab) Textual cockpits + `[Ctrl+O]` CLI-option modals + 100% keyboard nav + CLI mirror bar + Docker/CLion configs | **DONE** | Standalone `tui` compose services in root + all 3 examples |
 | Immediate action clarity across ALL tabs (live spinner + elapsed timer + active-tab activity strip + toast + Dev & Refs visible output) | **DONE** | Eliminates silent/off-tab button feedback |
 | Live 2s Profiler refresh timer (auto-pause off-tab + `Text` `[g]` badge) & Dev & Refs `Enter`/`o` audit jump-to-line | **DONE** | Covered by headless Textual pilot tests |
 
@@ -139,6 +140,6 @@
 
 | Milestone | Scope | Exit Gate |
 | --- | --- | --- |
-| **Current Branch (`feat/cross-agent-skills-discovery`)** | Cross-agent skill discovery (`.agents/skills/`, `.claude/skills/` mirrors, `CLAUDE.md`, `romarionette skills`, doctor/TUI freshness) + legacy flat-skill cleanup | Full non-selective verification across ruff, pytest, integration, TUI pilot, all 3 examples, and all Docker profiles |
-| **Milestone 4 (Post-PR)** | `--attach --observe`, rich `MarionetteSimHelper` evaluation primitives & dynamic obstacles, startup-noise log classification, `romarionette configure` wizard, `repos.json` lockfile | Full TDD + live Gazebo `ros-e2e` proof |
-| **Milestone 5 (Post-PR)** | `--repeats` / paired A/B statistical runner, Agent `request_id` + `expected_revision` + LAN pairing/TLS, multi-PC CycloneDDS export/doctor, multi-camera 3D perception eval | Full TDD + multi-robot Gazebo & client E2E proof |
+| **Current Branch (`refactor/modernize-v0.1`)** | Pre-`v0.1.0` modernization: remove `rmar`, add `[all]` extra, split bloated core/CLI/plugin/TUI modules, 16 verified skills, 4-section refs (CLI ref, Docker, 3 examples), expanded fleet `refs.sources`, 6-tab Robot TUI + option modals, refreshed docs & `0.x` versioning | `./scripts/verify.sh`, TUI pilot, all 3 examples, wheel build check, Docker config checks |
+| **Milestone 4 (Post-`v0.1.0`)** | `--attach --observe`, extra `MarionetteSimHelper` convenience primitives, `romarionette configure` wizard, `repos.json` lockfile | Full TDD + live Gazebo `ros-e2e` proof |
+| **Milestone 5 (Post-`v0.1.0`)** | Agent `request_id` + `expected_revision` + LAN pairing/TLS, multi-camera 3D perception eval | Full TDD + multi-robot Gazebo & client E2E proof |

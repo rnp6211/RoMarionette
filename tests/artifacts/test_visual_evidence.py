@@ -20,8 +20,8 @@ from romarionette.core.artifacts.evidence import (
     sample_evidence_frames,
     stitch_comparison_video,
 )
+from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.sim.bridge import Pose
-from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
 
 def _sample_frame(
@@ -362,8 +362,8 @@ def test_step_ribbon_overlay_preserves_center_arena_when_pillow_present() -> Non
 
 
 def test_evidence_frame_omits_empty_pose_history_and_helper_skips_duplication() -> None:
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.sim.bridge import Pose
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
     backend = FakeSimBackend()
     backend.poses["rover"] = Pose(0.0, 0.0, 0.0, 0.0)

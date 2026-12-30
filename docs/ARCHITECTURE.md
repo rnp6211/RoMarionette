@@ -9,7 +9,7 @@
 | **Brand** | **Marionette** |
 | **Repository** | `RoMarionette` |
 | **Python Package** | `romarionette` (`src/romarionette/`) |
-| **CLI Binary** | `romarionette` (alias `rmar`) |
+| **CLI Binary** | `romarionette` |
 | **Robot Manifest** | `marionette.yaml` (committed in robot workspace root) |
 | **Client Manifest** | `marionette-client.yaml` (committed in client workspace root) |
 | **Hidden Workspace State** | `.marionette/` (refs, skills manifest, generated outputs, artifacts — gitignored) |
@@ -42,17 +42,17 @@ RoMarionette/
 │   └── warehouse_client_sample/         # TypeScript GCS PWA (pure tsc ES modules)
 ├── src/romarionette/
 │   ├── core/
-│   │   ├── workspace/ # schema, workspace, audit, codegen, refs, skills
-│   │   ├── hardware/  # isolation, dds, gates, packager, deployer, session, pipeline
-│   │   ├── sim/       # bridge, ros_backend, harness, chaos/ (engine, profiles, network, agent_chaos, perception, physics, actuation, process, environment, ros_relay), hil
-│   │   ├── testing/   # expectations, invariants, coverage, runner, orchestrator, compare, perception_eval
-│   │   ├── artifacts/ # recorder, reporter, profiler, ledger, evidence/{models,svg_sheet,raster,video}
+│   │   ├── workspace/ # schema, patching, doctor, workspace, audit_ast, audit_rules, audit, codegen, refs, skills, integrity_hook
+│   │   ├── hardware/  # isolation, dds, gates, packager, deployer, session, arm64_parity, pipeline
+│   │   ├── sim/       # bridge, ros_backend, backends, chaos_session, sim_helper, sessions, chaos/, hil
+│   │   ├── testing/   # expectation_models, expectations, invariants, coverage, runner, orchestrator, compare_stats, compare, perception_eval
+│   │   ├── artifacts/ # recorder, reporter, profiler, ledger, evidence/{models,svg_perception,svg_sheet,raster_perception,raster,video}
 │   │   └── client/    # sdk, harness
 │   ├── agent/         # safety, mock_agent, ros_gateway (LiveRos2AgentGateway), protocol, server
-│   ├── pytest_plugin/ # plugin, markers (--marionette-tier/backend/progress/artifact-dir)
-│   ├── cli/main.py    # Thin Typer shell
-│   ├── tui/           # Optional Textual cockpit (app dispatcher, robot_app, client_app, client_tabs, theme, tabs/)
-│   └── assets/        # skills_core/<slug>/SKILL.md (13 skills) + Jinja2 templates/
+│   ├── pytest_plugin/ # plugin, assertions, markers (--marionette-tier/backend/progress/artifact-dir)
+│   ├── cli/           # Thin Typer shell: main, common, workspace, testing, agent, hardware
+│   ├── tui/           # Optional Textual cockpit (app, modals, robot_app, client_app, client_tabs, theme, tabs/{control,tests,profiler,artifacts,hardware,dev_refs})
+│   └── assets/        # skills_core/<slug>/SKILL.md (16 skills) + Jinja2 templates/
 └── tests/             # workspace/, sim/, testing/, artifacts/, agent/, cli/, tui/, e2e/, integration/
 ```
 
@@ -90,7 +90,7 @@ Every bundled skill lives in `src/romarionette/assets/skills_core/marionette-<to
 frontmatter (`name` must equal the folder name, `description` says when to use it). On `romarionette ready`,
 `romarionette sync`, and `romarionette skills sync`:
 
-- All 13 bundled `marionette-*` folders are written to `.agents/skills/` (read by Antigravity, Codex, Cursor,
+- All 16 bundled `marionette-*` folders are written to `.agents/skills/` (read by Antigravity, Codex, Cursor,
   Copilot, Gemini CLI) and overwritten on every sync; unbundled `marionette-*` folders are pruned.
 - User skills live in `.agents/skills/<slug>/SKILL.md` (any name without the `marionette-` prefix) and are never
   deleted by Marionette.
@@ -102,6 +102,7 @@ frontmatter (`name` must equal the folder name, `description` says when to use i
 - `romarionette skills list|sync|check`, `doctor` (`skills_agent_freshness`, `claude_md_managed`), and the TUI
   (`[k] Sync Skills`) report or repair drift.
 
-Bundled skills: `marionette-artifact-debugging`, `marionette-client-web`, `marionette-control`, `marionette-dev`,
-`marionette-guide`, `marionette-missions`, `marionette-models-inspo`, `marionette-movement`, `marionette-navigation`,
-`marionette-refs-lookup`, `marionette-testing`, `marionette-testing-chaos`, `marionette-vision`.
+Bundled skills (16): `marionette-artifact-debugging`, `marionette-audit-diff`, `marionette-client-web`,
+`marionette-control`, `marionette-dev`, `marionette-guide`, `marionette-hardware`, `marionette-missions`,
+`marionette-models-inspo`, `marionette-movement`, `marionette-navigation`, `marionette-refs-lookup`,
+`marionette-testing`, `marionette-testing-chaos`, `marionette-update-tests`, `marionette-vision`.

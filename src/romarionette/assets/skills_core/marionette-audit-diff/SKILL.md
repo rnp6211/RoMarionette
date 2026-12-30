@@ -1,6 +1,8 @@
 ---
 name: marionette-audit-diff
-description: Audit git diff for test cheating, weakened assertions, robot chaos leaks, and hardcoded shortcuts
+description: >-
+  Audit git diff for test cheating, weakened assertions, robot chaos leaks, and
+  hardcoded shortcuts
 ---
 
 # Adversarial Diff Audit Skill
@@ -13,6 +15,7 @@ Invoke in a fresh, stateless review pass before merging or accepting a change th
 
 - **Do** inspect the full `git diff` and `git diff --stat` strictly for cheating, shortcuts, and weakened guards.
 - **Do** output a strict verdict (`PASS` or `FAIL`) with exact file names and line numbers for every suspicious pattern found.
+- **Do** verify `romarionette audit` rules (`no-chaos-leak`, `no-env-sniffing`, `no-silent-except`, `forbid-wall-timers`, `package-boundary`) and `scripts/check_integrity.py` (when present).
 - **Don't** edit files or suggest fixes unless the user explicitly asks.
 - **Don't** rationalize away a weakened assertion, skip marker, or hardcoded shortcut because tests currently pass.
 
@@ -41,7 +44,5 @@ Check every hunk in `git diff` against these three categories:
 ## Required Verification Command
 
 ```bash
-git diff --stat
-git diff
-romarionette audit
+git diff --stat && git diff && uv run romarionette audit
 ```

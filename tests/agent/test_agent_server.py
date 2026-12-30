@@ -204,8 +204,8 @@ def test_cli_mock_agent_accepts_client_dist_option(tmp_path: Path) -> None:
     (dist_dir / "index.html").write_text("<html>pwa</html>", encoding="utf-8")
 
     with (
-        patch("romarionette.cli.main.create_agent_app") as mock_create,
-        patch("romarionette.cli.main.serve_agent"),
+        patch("romarionette.cli.agent.create_agent_app") as mock_create,
+        patch("romarionette.cli.agent.serve_agent"),
     ):
         result = CliRunner().invoke(
             app,

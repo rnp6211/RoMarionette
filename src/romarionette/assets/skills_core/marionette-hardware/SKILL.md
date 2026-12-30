@@ -1,13 +1,16 @@
 ---
 name: marionette-hardware
-description: Export strictly isolated 1-to-n robot hardware bundles, run manifest-wired HIL checks, deploy via rootless SSH with rollback, and aggregate unified Sim-to-Physical debug reports.
+description: >-
+  Export strictly isolated 1-to-n robot hardware bundles, run manifest-wired
+  HIL checks, deploy via rootless SSH with rollback, and aggregate unified
+  Sim-to-Physical debug reports.
 ---
 
 # Marionette Hardware CI/CD & HIL Workflow
 
 ## Trigger Scope
 
-Use this skill when configuring `robots:` in `marionette.yaml`, exporting hardware bundles or Docker contexts, running Tier HIL tests, deploying to physical boards (Jetson/RPi), or merging post-run hardware debug bundles.
+Use this skill when configuring `robots:` in `marionette.yaml`, exporting hardware bundles or Docker contexts (`--verify-arch`), running Tier HIL tests, deploying to physical boards (Jetson/RPi), or merging post-run hardware debug bundles.
 
 ## Hard Constraints (Do / Don't)
 
@@ -47,6 +50,7 @@ robots:
 ```bash
 romarionette doctor --profile hw --robot rover_alpha
 romarionette export --all --format bundle --verify
+romarionette export --all --format docker --verify --verify-arch
 romarionette deploy --all --dry-run
 romarionette pipeline --stages preflight,sim,hil,export,deploy --format docker
 romarionette pipeline --merge-bundles ./r1_bundle ./r2_bundle --output ./hw_debug

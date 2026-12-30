@@ -120,8 +120,8 @@ def test_evidence_frame_roundtrip_estimated_poses_and_chaos_overlays() -> None:
 
 
 def test_auto_detect_kinematic_recovery_after_skid() -> None:
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.sim.chaos.profiles import ChaosProfile
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
     backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
     helper = MarionetteSimHelper(backend)
@@ -148,9 +148,9 @@ def test_auto_detect_kinematic_recovery_after_skid() -> None:
 
 
 def test_auto_detect_counter_steer_recovery_under_brownout() -> None:
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.sim.chaos.actuation import ActuationChaosConfig
     from romarionette.core.sim.chaos.profiles import ChaosProfile
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
     backend = FakeSimBackend(poses={"rover_alpha": Pose(0.0, 1.0, 0.15, 0.0)})
     helper = MarionetteSimHelper(backend)
@@ -165,10 +165,10 @@ def test_auto_detect_counter_steer_recovery_under_brownout() -> None:
 
 
 def test_auto_detect_obstacle_resumed_and_link_restored() -> None:
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.sim.chaos.network import NetworkFaultConfig
     from romarionette.core.sim.chaos.profiles import ChaosProfile
     from romarionette.core.sim.chaos.ros_relay import Ros2ChaosRelay, TopicRelaySpec
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
 
     backend = FakeSimBackend(poses={"rover_beta": Pose(0.1, 0.0, 0.15, 0.0)})
     helper = MarionetteSimHelper(backend)
@@ -222,7 +222,7 @@ def test_auto_detect_obstacle_resumed_and_link_restored() -> None:
 
 
 def test_note_recovery_optional_semantic_overlay_and_isolation_cleanup() -> None:
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 
     backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
     helper = MarionetteSimHelper(backend)
@@ -251,8 +251,8 @@ def test_note_recovery_optional_semantic_overlay_and_isolation_cleanup() -> None
 
 
 def test_chaos_recovered_expectation_api() -> None:
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.sim.chaos.profiles import ChaosProfile
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.testing.expectations import ExpectationFailure
 
     backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
@@ -462,9 +462,10 @@ def test_svg_and_raster_move_skid_wrench_to_top_left_and_legend_to_top_right() -
 
 
 def test_chaos_session_estimated_poses_grows_for_moving_robots_and_decouples_on_skid() -> None:
+    from romarionette.core.sim.backends import FakeSimBackend, _BackendBridgeAdapter
     from romarionette.core.sim.bridge import Pose
     from romarionette.core.sim.chaos import ChaosProfile, OdomSlipConfig, SkidChaosSpec
-    from romarionette.core.sim.harness import ChaosSession, FakeSimBackend, _BackendBridgeAdapter
+    from romarionette.core.sim.chaos_session import ChaosSession
 
     profile = ChaosProfile(
         name="floor_slip",

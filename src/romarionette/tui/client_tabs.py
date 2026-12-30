@@ -15,7 +15,11 @@ from romarionette.core.workspace.codegen import (
     sync_client_generated,
 )
 from romarionette.core.workspace.schema import load_client_config
-from romarionette.core.workspace.skills import format_skill_sync_report, sync_agent_skills
+from romarionette.core.workspace.skills import (
+    check_agent_skills_freshness,
+    format_skill_sync_report,
+    sync_agent_skills,
+)
 from romarionette.core.workspace.workspace import DoctorCheck, ready_workspace, run_doctor
 from romarionette.tui.tabs.control import ActionResult
 from romarionette.tui.tabs.dev_refs import SkillItem, list_skill_items
@@ -140,6 +144,33 @@ def run_client_action(workspace_root: Path, action: str) -> ActionResult:
             title="Client Ready",
             output="\n".join(f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks),
         )
+    if action == "skills_check":
+        fresh, issues = check_agent_skills_freshness(workspace_root)
+        return ActionResult(
+            ok=fresh,
+            cli_command="romarionette skills check",
+            title="Skills Check",
+            output="Skills are up to date." if fresh else "\n".join(issues),
+        )
+    if action == "refs_sync":
+        from romarionette.core.workspace.refs import resolve_workspace_refs_context, sync_refs
+
+        try:
+            profile, ref_sources = resolve_workspace_refs_context(workspace_root)
+            refs_dir = sync_refs(workspace_root, profile, ref_sources=ref_sources)
+            return ActionResult(
+                ok=True,
+                cli_command="romarionette refs sync",
+                title="Refs Sync",
+                output=f"Synced refs to {refs_dir}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette refs sync",
+                title="Refs Sync",
+                output=f"Error: {exc}",
+            )
     if action == "skills_sync":
         try:
             skill_report = sync_agent_skills(workspace_root)

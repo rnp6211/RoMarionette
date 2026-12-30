@@ -37,7 +37,15 @@ Fast, structured triage guide for diagnosing failing or slow Marionette simulati
 - **`CLOCK_STALL`:** Confirm Gazebo is running (`-r` unpaused) and `/clock` is bridged; check `ros_backend.sync_clock()`.
 - **`DRIFT_EXCEEDED`:** Inspect `pose_history` and `last_cmd_vel` in `forensics.json` to see if residual momentum or un-zeroed commands moved the chassis.
 - **`POSE_CONVERGENCE`:** Check `stage_timings["approach"]` and `pose_history` to see whether the robot stalled, overshot, or moved in the wrong direction.
-- **`BUDGET_BREACH`:** Open `profiles/rss_cpu_timeline.svg` and `profiles/heap_summary.json` for RTF dips or memory growth; open `profiles/cpu_flamegraph.svg` for hot functions.
+- **`BUDGET_BREACH`:** Open `profiles/rss_cpu_timeline.svg`, `profiles/heap_summary.json`, and `profiles/deep_profile_status.json` for RTF dips or memory growth; open `profiles/cpu_flamegraph.svg` for hot functions.
+- **Chaos Recovery Verification:** Look for emerald `RECOVER` badges on `evidence_sheet.svg`/`.png` and `recovery_events` in `forensics.json`.
+
+### 3. Replay, Render & A/B Regression Triage
+```bash
+romarionette replay .marionette/artifacts/<run>/failure_clip.jsonl --limit 30
+romarionette render .marionette/artifacts/<run> --format all
+romarionette compare --base-dir <base_run> --cand-dir <cand_run>
+```
 
 ## Required Verification Command
 ```bash

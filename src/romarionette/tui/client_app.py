@@ -19,7 +19,9 @@ _CLIENT_ACTION_META: dict[str, tuple[str, str]] = {
     "ready": ("Ready", "romarionette ready"),
     "sync": ("Sync TS", "romarionette sync"),
     "doctor": ("Doctor", "romarionette doctor"),
+    "refs_sync": ("Refs Sync", "romarionette refs sync"),
     "skills_sync": ("Sync Skills", "romarionette skills sync"),
+    "skills_check": ("Skills Check", "romarionette skills check"),
 }
 
 _CLIENT_HELP_TEXT = (
@@ -179,9 +181,13 @@ def _build_client_app(workspace_root: Path) -> Any:
 
                 with TabPane("Dev & Skills", id="client_dev"):
                     yield Static(
-                        "Client skills & guidelines  •  Enter Preview",
+                        "Client refs, skills & guidelines  •  Enter Preview",
                         classes="tab-hint",
                     )
+                    with Horizontal(classes="toolbar"):
+                        yield _cmd_button("Refs Sync", button_id="btn-c-refs-sync")
+                        yield _cmd_button("Skills Check", button_id="btn-c-skills-check")
+                        yield _cmd_button("INDEX.md", button_id="btn-c-show-index")
                     yield DataTable(id="c-skills-table", cursor_type="row")
                     yield Static("Skill Preview", classes="panel-title")
                     with VerticalScroll(id="c-skill-preview-scroll", classes="preview-box"):
@@ -415,6 +421,15 @@ def _build_client_app(workspace_root: Path) -> Any:
                 self.action_run_action("doctor")
             elif bid == "btn-c-skills-sync":
                 self.action_run_action("skills_sync")
+            elif bid == "btn-c-refs-sync":
+                self.action_run_action("refs_sync")
+            elif bid == "btn-c-skills-check":
+                self.action_run_action("skills_check")
+            elif bid == "btn-c-show-index":
+                index_path = self._workspace_root / ".marionette" / "refs" / "INDEX.md"
+                self.query_one("#c-skill-preview", Static).update(
+                    client_tabs.read_text_preview(index_path, max_lines=160)
+                )
             elif bid == "btn-c-probe":
                 self.action_probe_endpoints()
             elif bid == "btn-c-help":

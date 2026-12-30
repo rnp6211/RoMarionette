@@ -7,7 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from romarionette.core.testing.coverage import scan_covers_decorators, verify_coverage
-from romarionette.core.testing.orchestrator import TestRunConfig, run_test_session
+from romarionette.core.testing.orchestrator import (
+    TestRunConfig,
+    format_trend_report,
+    run_test_session,
+)
 from romarionette.core.testing.runner import (
     WAVE_ORDER,
     TestCaseSpec,
@@ -147,38 +151,98 @@ def format_chaos_button_label(chaos_profile: str | None) -> str:
 
 def build_tests_cli_command(
     *,
+    tier: str | None = None,
+    stage: str | None = None,
     changed: bool = False,
+    attach: bool = False,
+    fail_fast: bool = False,
+    retries: int = 0,
     dry_run: bool = False,
+    render_media: bool = False,
+    profile: str | None = None,
+    backend: str | None = None,
+    require_expectations: str | None = None,
     suite: str | None = None,
     chaos_profile: str | None = None,
+    chaos_seed: int | None = None,
 ) -> str:
     """Build the canonical ``romarionette test`` CLI command string."""
     parts = ["romarionette", "test"]
+    if tier:
+        parts.extend(["--tier", tier])
     if suite:
         parts.extend(["--suite", suite])
+    if stage:
+        parts.extend(["--stage", stage])
+    if backend:
+        parts.extend(["--backend", backend])
     if changed:
         parts.append("--changed")
+    if attach:
+        parts.append("--attach")
+    if fail_fast:
+        parts.append("--fail-fast")
+    if retries > 0:
+        parts.extend(["--retries", str(retries)])
     if dry_run:
         parts.append("--dry-run")
+    if render_media:
+        parts.append("--render-media")
+    if profile:
+        parts.extend(["--profile", profile])
+    if require_expectations:
+        parts.extend(["--require-expectations", require_expectations])
     if chaos_profile:
         parts.extend(["--chaos", chaos_profile])
+    if chaos_seed is not None:
+        parts.extend(["--chaos-seed", str(chaos_seed)])
     return " ".join(parts)
+
+
+def run_trend_action(workspace_root: Path) -> ActionResult:
+    """Render recent benchmark ledger trends via ``core/orchestrator.py``."""
+    return ActionResult(
+        ok=True,
+        cli_command="romarionette test --trend",
+        title="Benchmark Trend",
+        output=format_trend_report(workspace_root),
+    )
 
 
 def run_tests_action(
     workspace_root: Path,
     *,
+    tier: str | None = None,
+    stage: str | None = None,
     changed: bool = False,
+    attach: bool = False,
+    fail_fast: bool = False,
+    retries: int = 0,
     dry_run: bool = False,
+    render_media: bool = False,
+    profile: str | None = None,
+    backend: str | None = None,
+    require_expectations: str | None = None,
     suite: str | None = None,
     chaos_profile: str | None = None,
+    chaos_seed: int | None = None,
 ) -> ActionResult:
     """Execute or dry-run tests via ``core/orchestrator.py``."""
     cli_cmd = build_tests_cli_command(
+        tier=tier,
+        stage=stage,
         changed=changed,
+        attach=attach,
+        fail_fast=fail_fast,
+        retries=retries,
         dry_run=dry_run,
+        render_media=render_media,
+        profile=profile,
+        backend=backend,
+        require_expectations=require_expectations,
         suite=suite,
         chaos_profile=chaos_profile,
+        chaos_seed=chaos_seed,
     )
 
     config, error = load_optional_config(workspace_root)
@@ -189,15 +253,28 @@ def run_tests_action(
             title="Test Run",
             output=f"Error: {error or 'Missing marionette.yaml'}",
         )
+    parsed_tier: int | str | None = None
+    if tier is not None:
+        parsed_tier = int(tier) if tier in {"1", "2", "3"} else tier
     try:
         outcome = run_test_session(
             workspace_root,
             config,
             TestRunConfig(
                 suite=suite,
+                tier=parsed_tier,
+                stage=stage,
                 changed=changed,
+                attach=attach,
+                fail_fast=fail_fast,
+                retries=retries,
+                profile=profile,
+                backend=backend,
+                render_media=render_media,
+                require_expectations=require_expectations,
                 dry_run=dry_run,
                 chaos_profile=chaos_profile or None,
+                chaos_seed=chaos_seed,
             ),
         )
     except Exception as exc:  # noqa: BLE001

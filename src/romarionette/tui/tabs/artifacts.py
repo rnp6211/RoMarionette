@@ -186,3 +186,42 @@ def build_summary(workspace_root: Path) -> str:
         lines.append(f"Benchmark ledger entries: {entry_count}")
 
     return "\n".join(lines)
+
+
+def read_bundle_preview(run_dir: Path, filename: str) -> str:
+    """Read a JSON or text artifact file from ``run_dir`` safely for preview."""
+    target = run_dir / filename
+    if not target.is_file():
+        return f"{filename} not found in {run_dir.name}."
+    try:
+        raw = target.read_text(encoding="utf-8", errors="replace")
+        if filename.endswith(".json"):
+            return json.dumps(json.loads(raw), indent=2)
+        return raw
+    except (OSError, ValueError) as exc:
+        return f"Unable to read {filename}: {exc}"
+
+
+def run_harvest_action(workspace_root: Path, run_dir: Path) -> str:
+    """Harvest unique anomaly snapshots from ``run_dir`` into ``.marionette/harvest``."""
+    from romarionette.core.artifacts.reporter import harvest_anomalies
+
+    dest = workspace_root / ".marionette" / "harvest"
+    copied = harvest_anomalies(run_dir, dest)
+    if not copied:
+        return f"No new anomaly snapshots in {run_dir.name}."
+    return f"Harvested {len(copied)} snapshot(s) to {dest}:\n" + "\n".join(str(p) for p in copied)
+
+
+def run_replay_action(run_dir: Path, *, limit: int = 20) -> str:
+    """Replay recorded events from ``failure_clip.mcap``/``.jsonl`` or ``timeline.jsonl``."""
+    from romarionette.core.artifacts.recorder import load_mcap_events
+
+    for candidate in ("failure_clip.mcap", "failure_clip.jsonl", "timeline.jsonl"):
+        rec = run_dir / candidate
+        if rec.is_file():
+            events = load_mcap_events(rec)
+            return "\n".join(
+                f"[{ev.sim_time:.3f}] {ev.topic} {json.dumps(ev.payload)}" for ev in events[:limit]
+            )
+    return f"No replayable recording found in {run_dir.name}."
