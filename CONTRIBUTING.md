@@ -67,6 +67,7 @@ RoMarionette is pre-1.0 (`0.1.0`):
 - **Minor bumps (`0.x.0`):** Breaking API, CLI, or module-layout changes are permitted while preparing for `1.0`.
 - **Patch bumps (`0.x.y`):** Backwards-compatible fixes and non-breaking additions only.
 - **Verification Gate:** Before merging any PR to `main`, run `./scripts/verify.sh` (integrity check, `ruff check`/`format --check`, audit, full `pytest`, fleet sample offline tests, hardware export, and continuous pipeline checks) plus `romarionette skills check` across all 3 examples.
+- **Tag Releases:** Pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds `.whl`/`.tar.gz`, generates release notes via `scripts/generate_changelog.py`, publishes the GitHub Release, and opens a `chore/changelog-<tag>` PR updating `CHANGELOG.md` (latest release at the top).
 
 ## Cross-Agent Skills
 

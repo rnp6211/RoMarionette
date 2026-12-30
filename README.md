@@ -168,6 +168,7 @@ RoMarionette/
 ## Documentation & Policies
 
 - Master plan & capability matrix: [docs/MASTER_PLAN.md](docs/MASTER_PLAN.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Architecture overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Contribution workflow, branching & `0.x` versioning: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Agent operating guidelines: [AGENTS.md](AGENTS.md)

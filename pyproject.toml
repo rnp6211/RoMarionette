@@ -77,12 +77,31 @@ exclude = [
 ".docker/Dockerfile" = "romarionette/_bundled_docker/Dockerfile"
 ".docker/Dockerfile.ros" = "romarionette/_bundled_docker/Dockerfile.ros"
 ".docker/docker-compose.yml" = "romarionette/_bundled_docker/docker-compose.yml"
+# warehouse_fleet_sample (full clean source)
 "examples/warehouse_fleet_sample/marionette.yaml" = "romarionette/_bundled_examples/warehouse_fleet_sample/marionette.yaml"
 "examples/warehouse_fleet_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_fleet_sample/docker-compose.yml"
+"examples/warehouse_fleet_sample/README.md" = "romarionette/_bundled_examples/warehouse_fleet_sample/README.md"
+"examples/warehouse_fleet_sample/src" = "romarionette/_bundled_examples/warehouse_fleet_sample/src"
+"examples/warehouse_fleet_sample/tests" = "romarionette/_bundled_examples/warehouse_fleet_sample/tests"
+"examples/warehouse_fleet_sample/baselines" = "romarionette/_bundled_examples/warehouse_fleet_sample/baselines"
+"examples/warehouse_fleet_sample/recordings" = "romarionette/_bundled_examples/warehouse_fleet_sample/recordings"
+"examples/warehouse_fleet_sample/models" = "romarionette/_bundled_examples/warehouse_fleet_sample/models"
+# warehouse_python_client_sample (full clean source)
 "examples/warehouse_python_client_sample/marionette-client.yaml" = "romarionette/_bundled_examples/warehouse_python_client_sample/marionette-client.yaml"
 "examples/warehouse_python_client_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_python_client_sample/docker-compose.yml"
+"examples/warehouse_python_client_sample/src" = "romarionette/_bundled_examples/warehouse_python_client_sample/src"
+"examples/warehouse_python_client_sample/tests" = "romarionette/_bundled_examples/warehouse_python_client_sample/tests"
+# warehouse_client_sample (full clean source)
 "examples/warehouse_client_sample/marionette-client.yaml" = "romarionette/_bundled_examples/warehouse_client_sample/marionette-client.yaml"
 "examples/warehouse_client_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_client_sample/docker-compose.yml"
+"examples/warehouse_client_sample/README.md" = "romarionette/_bundled_examples/warehouse_client_sample/README.md"
+"examples/warehouse_client_sample/index.html" = "romarionette/_bundled_examples/warehouse_client_sample/index.html"
+"examples/warehouse_client_sample/package.json" = "romarionette/_bundled_examples/warehouse_client_sample/package.json"
+"examples/warehouse_client_sample/package-lock.json" = "romarionette/_bundled_examples/warehouse_client_sample/package-lock.json"
+"examples/warehouse_client_sample/tsconfig.json" = "romarionette/_bundled_examples/warehouse_client_sample/tsconfig.json"
+"examples/warehouse_client_sample/public" = "romarionette/_bundled_examples/warehouse_client_sample/public"
+"examples/warehouse_client_sample/src" = "romarionette/_bundled_examples/warehouse_client_sample/src"
+"examples/warehouse_client_sample/tests" = "romarionette/_bundled_examples/warehouse_client_sample/tests"
 
 [tool.ruff]
 line-length = 100

@@ -255,7 +255,6 @@ def _copy_clean_tree(src_root: Path, dest_root: Path) -> None:
 
 def generate_cli_reference_markdown() -> str:
     """Introspect the Typer CLI app and emit a deterministic Markdown command reference."""
-    import click
     import typer.main
 
     from romarionette.cli.main import app
@@ -268,37 +267,54 @@ def generate_cli_reference_markdown() -> str:
         "",
     ]
 
-    def _emit_command(prefix: str, cmd: click.Command) -> None:
-        help_text = (cmd.help or "").strip().splitlines()[0] if cmd.help else ""
+    def _emit_command(prefix: str, cmd: object) -> None:
+        raw_help = str(getattr(cmd, "help", "") or "").strip()
+        help_text = raw_help.splitlines()[0] if raw_help else ""
         lines.append(f"## `{prefix}`")
         lines.append("")
         if help_text:
             lines.append(help_text)
             lines.append("")
-        opts = [p for p in cmd.params if isinstance(p, click.Option) and p.name != "help"]
-        args = [p for p in cmd.params if isinstance(p, click.Argument)]
+        params = list(getattr(cmd, "params", ()))
+        opts = [
+            p
+            for p in params
+            if getattr(p, "param_type_name", None) == "option"
+            and getattr(p, "name", None) != "help"
+        ]
+        args = [p for p in params if getattr(p, "param_type_name", None) == "argument"]
         if args:
             lines.append("Arguments:")
             for arg in args:
-                req = " (required)" if arg.required else ""
-                lines.append(f"- `{arg.name}`{req}")
+                req = " (required)" if getattr(arg, "required", False) else ""
+                lines.append(f"- `{getattr(arg, 'name', '')}`{req}")
             lines.append("")
         if opts:
             lines.append("| Option | Type | Default | Description |")
             lines.append("| --- | --- | --- | --- |")
             for opt in opts:
-                flags = ", ".join(f"`{f}`" for f in (*opt.opts, *opt.secondary_opts))
-                default = f"`{opt.default}`" if opt.default is not None else "—"
-                desc = (opt.help or "").replace("|", "\\|").replace("\n", " ").strip()
-                type_name = opt.type.name if opt.type is not None else "text"
+                all_opts = (*getattr(opt, "opts", ()), *getattr(opt, "secondary_opts", ()))
+                flags = ", ".join(f"`{f}`" for f in all_opts)
+                opt_default = getattr(opt, "default", None)
+                default = f"`{opt_default}`" if opt_default is not None else "—"
+                desc = (
+                    str(getattr(opt, "help", "") or "")
+                    .replace("|", "\\|")
+                    .replace("\n", " ")
+                    .strip()
+                )
+                opt_type = getattr(opt, "type", None)
+                type_name = (
+                    str(getattr(opt_type, "name", "text")) if opt_type is not None else "text"
+                )
                 lines.append(f"| {flags} | `{type_name}` | {default} | {desc} |")
             lines.append("")
 
-    if isinstance(root_cmd, click.Group) or hasattr(root_cmd, "commands"):
+    if hasattr(root_cmd, "commands"):
         commands = getattr(root_cmd, "commands", {})
         for name in sorted(commands):
             sub = commands[name]
-            if isinstance(sub, click.Group) or hasattr(sub, "commands"):
+            if hasattr(sub, "commands"):
                 sub_commands = getattr(sub, "commands", {})
                 for sub_name in sorted(sub_commands):
                     _emit_command(f"romarionette {name} {sub_name}", sub_commands[sub_name])
