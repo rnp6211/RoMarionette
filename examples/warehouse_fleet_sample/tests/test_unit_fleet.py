@@ -12,7 +12,11 @@ sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
 
-from beacon_vision.beacon_detector import BeaconDetection, estimate_pinhole_range_x
+from beacon_vision.beacon_detector import (
+    BeaconDetection,
+    estimate_pinhole_range_x,
+    smooth_range_ema,
+)
 from beacon_vision.beacon_tracker import BeaconTracker
 from dock_control.approach_controller import compute_dock_recovery_vx
 from dock_control.mission_controller import DockMissionController
@@ -67,7 +71,7 @@ def test_unit_pinhole_beacon_range_estimate() -> None:
         y1=43,
         x2=87,
         y2=57,
-        pixel_count=160,
+        pixel_count=177,
         confidence=0.8,
         fragment_count=1,
     )
@@ -119,3 +123,26 @@ def test_unit_pinhole_beacon_range_estimate() -> None:
         cam_dz=0.30,
     )
     assert abs(occ_x - near_x) <= 0.02
+
+
+@marionette_covers("control", "hold_no_drift", tier="unit")
+def test_unit_ema_range_filter_and_dock_hysteresis() -> None:
+    assert smooth_range_ema(None, 2.0) == 2.0
+    damped = smooth_range_ema(1.00, 1.04, alpha=0.35)
+    assert 1.01 <= damped <= 1.02
+    assert smooth_range_ema(1.00, 2.00, alpha=0.35, jump_reset_m=0.5) == 2.00
+
+    # Once docked, +/-4cm quantization chatter keeps vx == 0.0.
+    assert (
+        compute_dock_recovery_vx(
+            0.96, beacon_rel_x=1.04, currently_docked=True, reengage_tol_m=0.06
+        )
+        == 0.0
+    )
+    # Real disturbance (>= 0.06m, e.g. skid/wrench) immediately re-engages drive.
+    assert (
+        compute_dock_recovery_vx(
+            0.70, beacon_rel_x=1.30, currently_docked=True, reengage_tol_m=0.06
+        )
+        > 0.0
+    )
