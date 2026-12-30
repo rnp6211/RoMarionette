@@ -40,7 +40,7 @@ def test_cli_test_invokes_run_test_session_and_propagates_exit_code(tmp_path: Pa
         artifact_dir=tmp_path / ".marionette" / "artifacts" / "run1",
         root_cause_card="ROOT CAUSE: mock assertion failure",
     )
-    with patch("romarionette.cli.main.run_test_session", return_value=fake_outcome) as mock_run:
+    with patch("romarionette.cli.testing.run_test_session", return_value=fake_outcome) as mock_run:
         result = runner.invoke(
             app,
             ["test", "--path", str(tmp_path), "--suite", "unit", "--retries", "1"],
@@ -65,7 +65,7 @@ def test_cli_test_dry_run_and_trend_flags(tmp_path: Path) -> None:
         artifact_dir=None,
         root_cause_card=None,
     )
-    with patch("romarionette.cli.main.run_test_session", return_value=fake_outcome) as mock_run:
+    with patch("romarionette.cli.testing.run_test_session", return_value=fake_outcome) as mock_run:
         result = runner.invoke(app, ["test", "--path", str(tmp_path), "--dry-run"])
     assert result.exit_code == 0
     assert mock_run.call_args.args[2].dry_run is True

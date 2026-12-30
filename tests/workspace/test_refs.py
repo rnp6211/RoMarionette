@@ -177,3 +177,54 @@ def test_sync_refs_dry_run_does_not_modify_disk(tmp_path: Path) -> None:
     target_dry = sync_refs(workspace, "jazzy-harmonic", dry_run=True)
     assert target_dry == target
     assert (target / "INDEX.md").read_text(encoding="utf-8") == before_index
+
+
+def test_sync_refs_includes_cli_reference_docker_and_three_examples(tmp_path: Path) -> None:
+    from romarionette.core.workspace.refs import (
+        resolve_workspace_refs_context,
+        sync_marionette_self_refs,
+    )
+
+    refs_dir = tmp_path / ".marionette" / "refs"
+    dest = sync_marionette_self_refs(refs_dir)
+
+    cli_ref = dest / "CLI_REFERENCE.md"
+    assert cli_ref.is_file()
+    cli_text = cli_ref.read_text(encoding="utf-8")
+    for cmd in ("test", "compare", "export", "deploy", "pipeline", "refs", "skills", "guard-hook"):
+        assert f"romarionette {cmd}" in cli_text
+
+    assert (dest / "cli" / "main.py").is_file()
+    assert (dest / "docker" / "Dockerfile").is_file()
+    assert (dest / "docker" / "Dockerfile.ros").is_file()
+    assert (dest / "docker" / "docker-compose.yml").is_file()
+
+    for example_name in (
+        "warehouse_fleet_sample",
+        "warehouse_python_client_sample",
+        "warehouse_client_sample",
+    ):
+        ex_dir = dest / "examples" / example_name
+        assert ex_dir.is_dir(), f"Missing example {example_name} in refs"
+        assert not (ex_dir / ".marionette").exists()
+        assert not (ex_dir / ".agents").exists()
+        assert not (ex_dir / ".claude").exists()
+        assert not list(ex_dir.rglob("__pycache__"))
+
+    spec = get_target_profile("humble-fortress")
+    index_md = build_index_markdown(refs_dir, spec)
+    assert "## RoMarionette CLI & API Refs (`romarionette/`)" in index_md
+    assert "## RoMarionette Docker & Example Blueprints" in index_md
+    assert "CLI_REFERENCE.md" in index_md
+    assert "warehouse_fleet_sample" in index_md
+    assert "warehouse_python_client_sample" in index_md
+    assert "warehouse_client_sample" in index_md
+
+    fleet_root = Path("examples/warehouse_fleet_sample")
+    _profile, fleet_sources = resolve_workspace_refs_context(fleet_root)
+    source_names = [s.name for s in fleet_sources]
+    assert "ros2_common_interfaces" in source_names
+    assert "ros2_rclpy" in source_names
+    assert "ros_gz" in source_names
+    common = next(s for s in fleet_sources if s.name == "ros2_common_interfaces")
+    assert "sensor_msgs/msg" in common.sparse_paths

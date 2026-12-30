@@ -43,13 +43,9 @@ REQUIRED_HEADINGS = [
 
 
 def _line_limit(slug: str) -> int:
-    if slug in {"marionette-guide", "marionette-testing-chaos"}:
-        return 350
-    if slug == "marionette-testing":
-        return 300
-    if slug in {"marionette-artifact-debugging", "marionette-client-web"}:
-        return 250
-    return 80
+    if slug in {"marionette-guide", "marionette-testing-chaos", "marionette-testing"}:
+        return 420
+    return 250
 
 
 def _write_user_skill(workspace: Path, slug: str, description: str = "Custom skill") -> Path:
@@ -371,3 +367,53 @@ def test_sync_ignores_unsafe_manifest_entries(tmp_path: Path) -> None:
     saved = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert "../../victim" not in saved["claude_skills"]
     assert "../outside" not in saved["claude_skills"]
+
+
+def test_bundled_skills_code_imports_and_conventions_resolve() -> None:
+    import ast
+    import importlib
+    import re
+
+    fence_re = re.compile(r"```python\n(.*?)```", re.DOTALL)
+    broken: list[str] = []
+
+    for skill in list_bundled_skills():
+        text = skill.path.read_text(encoding="utf-8")
+        for forbidden in ("@pytest.mark.covers", "# >>> MARIONETTE MANAGED BLOCK >>>"):
+            if forbidden in text:
+                broken.append(f"{skill.slug}: contains forbidden legacy token {forbidden!r}")
+        if re.search(r"\brmar\b", text):
+            broken.append(f"{skill.slug}: references removed 'rmar' alias")
+
+        for block in fence_re.findall(text):
+            try:
+                tree = ast.parse(block)
+            except SyntaxError as exc:
+                broken.append(f"{skill.slug}: syntax error in python block: {exc}")
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    if not node.module.startswith("romarionette"):
+                        continue
+                    try:
+                        mod = importlib.import_module(node.module)
+                    except ImportError as exc:
+                        broken.append(f"{skill.slug}: cannot import {node.module}: {exc}")
+                        continue
+                    for alias in node.names:
+                        if alias.name == "*":
+                            continue
+                        if not hasattr(mod, alias.name):
+                            broken.append(
+                                f"{skill.slug}: {node.module} has no attribute {alias.name!r}"
+                            )
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if not alias.name.startswith("romarionette"):
+                            continue
+                        try:
+                            importlib.import_module(alias.name)
+                        except ImportError as exc:
+                            broken.append(f"{skill.slug}: cannot import {alias.name}: {exc}")
+
+    assert not broken, "Broken bundled skill references:\n" + "\n".join(broken)

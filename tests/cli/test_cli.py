@@ -167,7 +167,9 @@ def test_cli_agent_dry_run_and_runtime_error(
     def _raise_missing(workspace_root: Path, *, profile: str = "sim") -> object:
         raise RuntimeError("Install optional dependency: pip install 'romarionette[agent]'")
 
-    monkeypatch.setattr(cli_main, "create_agent_app", _raise_missing)
+    import romarionette.cli.agent as cli_agent
+
+    monkeypatch.setattr(cli_agent, "create_agent_app", _raise_missing)
     err_result = runner.invoke(app, ["agent", "--path", str(tmp_path)])
     assert err_result.exit_code == 1
     assert "Error: Install optional dependency" in err_result.output

@@ -56,6 +56,17 @@ romarionette = "romarionette.pytest_plugin.plugin"
 [tool.hatch.build.targets.wheel]
 packages = ["src/romarionette"]
 
+[tool.hatch.build.targets.wheel.force-include]
+".docker/Dockerfile" = "romarionette/_bundled_docker/Dockerfile"
+".docker/Dockerfile.ros" = "romarionette/_bundled_docker/Dockerfile.ros"
+".docker/docker-compose.yml" = "romarionette/_bundled_docker/docker-compose.yml"
+"examples/warehouse_fleet_sample/marionette.yaml" = "romarionette/_bundled_examples/warehouse_fleet_sample/marionette.yaml"
+"examples/warehouse_fleet_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_fleet_sample/docker-compose.yml"
+"examples/warehouse_python_client_sample/marionette-client.yaml" = "romarionette/_bundled_examples/warehouse_python_client_sample/marionette-client.yaml"
+"examples/warehouse_python_client_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_python_client_sample/docker-compose.yml"
+"examples/warehouse_client_sample/marionette-client.yaml" = "romarionette/_bundled_examples/warehouse_client_sample/marionette-client.yaml"
+"examples/warehouse_client_sample/docker-compose.yml" = "romarionette/_bundled_examples/warehouse_client_sample/docker-compose.yml"
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

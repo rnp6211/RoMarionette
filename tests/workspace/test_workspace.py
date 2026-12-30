@@ -407,3 +407,40 @@ def test_ready_with_client_hydrates_client_dist(tmp_path: Path) -> None:
         client_dist_source=client_dist,
     )
     assert (tmp_path / ".marionette" / "client_dist" / "index.html").is_file()
+
+
+def test_patch_agents_md_includes_full_workflow_and_role(tmp_path: Path) -> None:
+    robot_ws = tmp_path / "robot"
+    robot_ws.mkdir()
+    (robot_ws / "marionette.yaml").write_text("version: 1\nproject: demo\n", encoding="utf-8")
+    ag_path = patch_agents_md(robot_ws, "humble-fortress")
+    text = ag_path.read_text(encoding="utf-8")
+
+    for expected in (
+        "Workspace Role:** `robot`",
+        "Active Target Profile:** `humble-fortress`",
+        ".marionette/refs/INDEX.md",
+        ".marionette/refs/romarionette/CLI_REFERENCE.md",
+        ".marionette/refs/romarionette/docker/",
+        ".marionette/refs/romarionette/examples/",
+        "4-bucket",
+        "time.sleep()",
+        "marionette_topics",
+        "isolation_scope",
+        "marionette-update-tests",
+        "marionette-audit-diff",
+        "romarionette ready",
+        "romarionette compare",
+        "romarionette export",
+        "romarionette skills check",
+        "### Skill Routing Table",
+    ):
+        assert expected in text, f"Missing {expected!r} in patched AGENTS.md"
+
+    client_ws = tmp_path / "client"
+    client_ws.mkdir()
+    (client_ws / "marionette-client.yaml").write_text(
+        "version: 1\nrole: client\ncontract_source: ../marionette.yaml\n", encoding="utf-8"
+    )
+    client_text = patch_agents_md(client_ws, "humble-fortress").read_text(encoding="utf-8")
+    assert "Workspace Role:** `client`" in client_text
