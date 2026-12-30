@@ -175,6 +175,14 @@ class Ros2ChaosRelay:
                 self._engine.bump("relay_messages_mutated")
             deliveries = self.queue.enqueue(stamp, payload)
             if not deliveries:
+                if not self._had_drop:
+                    self._engine.record(
+                        stamp,
+                        "relay",
+                        self._fault_id,
+                        "relay_drop",
+                        {"topic": self.spec.output_topic},
+                    )
                 self._had_drop = True
             return deliveries
 

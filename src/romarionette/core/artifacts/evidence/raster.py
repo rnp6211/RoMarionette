@@ -631,9 +631,9 @@ def _draw_frame_pillow(
     if visible_banners:
         by_r = hdr_h + 8
         for b in visible_banners:
-            b_lbl = str(b.get("label", "CHAOS"))[:38]
+            b_lbl = str(b.get("label", "CHAOS"))[:48]
             bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
-            bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))
+            bw_b = min(w - 210, max(100, (bb[2] - bb[0]) + 18))
             occupied.append((10.0, float(by_r), float(10 + bw_b), float(by_r + 22)))
             by_r += 26
 
@@ -827,9 +827,9 @@ def _draw_frame_pillow(
                 b_bg, b_bd, b_tx = (69, 10, 10, 238), (239, 68, 68, 255), (252, 165, 165, 255)
             else:
                 b_bg, b_bd, b_tx = (69, 26, 3, 238), (245, 158, 11, 255), (253, 230, 138, 255)
-            b_lbl = str(b.get("label", "CHAOS"))[:38]
+            b_lbl = str(b.get("label", "CHAOS"))[:48]
             bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
-            bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))
+            bw_b = min(w - 210, max(100, (bb[2] - bb[0]) + 18))
             draw.rounded_rectangle(
                 [10, by_b, 10 + bw_b, by_b + 22], radius=4, fill=b_bg, outline=b_bd, width=1
             )

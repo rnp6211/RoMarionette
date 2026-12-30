@@ -555,8 +555,8 @@ def _render_tile_svg(
     if visible_banners:
         by_r = vp_y + 6
         for b in visible_banners:
-            b_lbl = str(b.get("label", "CHAOS"))[:34]
-            bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
+            b_lbl = str(b.get("label", "CHAOS"))[:48]
+            bw_b = min(tile_w - 170, max(92, len(b_lbl) * 6 + 14))
             occupied.append((x + 8, by_r, x + 8 + bw_b, by_r + 17))
             by_r += 20
 
@@ -649,8 +649,8 @@ def _render_tile_svg(
                 b_bg, b_bd, b_tx = "#450a0a", "#ef4444", "#fca5a5"
             else:
                 b_bg, b_bd, b_tx = "#451a03", "#f59e0b", "#fde68a"
-            b_lbl = str(b.get("label", "CHAOS"))[:34]
-            bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
+            b_lbl = str(b.get("label", "CHAOS"))[:48]
+            bw_b = min(tile_w - 170, max(92, len(b_lbl) * 6 + 14))
             parts.append(
                 f'<rect x="{x + 8}" y="{by_b}" width="{bw_b:.1f}" height="17" '
                 f'fill="{b_bg}" fill-opacity="0.94" stroke="{b_bd}" stroke-width="1.2" rx="3"/>'

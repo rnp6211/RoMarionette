@@ -327,7 +327,9 @@ def test_svg_and_raster_render_recovery_badge_pill_lock_and_vector() -> None:
 
     if _draw_frame_pillow is not None:
         pytest.importorskip("PIL")
-        img = _draw_frame_pillow(frame, [], bounds=(0.0, 2.5, -1.0, 1.0), size=(640, 360))
+        img = _draw_frame_pillow(
+            frame, bounds=(0.0, 2.5, -1.0, 1.0), map_shapes=[], size=(640, 360)
+        )
         assert img is not None
 
 

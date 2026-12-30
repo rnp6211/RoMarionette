@@ -205,12 +205,17 @@ def estimate_pinhole_range_x(
     min_slant_m: float = 0.25,
     max_slant_m: float = 5.0,
 ) -> float:
-    """Estimate forward ``base_link`` distance to the beacon sphere from its pixel bbox."""
+    """Estimate forward ``base_link`` distance to a beacon sphere from pinhole optics."""
     focal_px = (image_width * 0.5) / math.tan(hfov_rad * 0.5)
     w_px = max(1, det.x2 - det.x1 + 1)
     h_px = max(1, det.y2 - det.y1 + 1)
-    diam_px = float(max(w_px, h_px))
-    slant_d = (focal_px * beacon_diameter_m) / diam_px
+    if det.fragment_count == 1 and det.confidence >= 0.70 and det.pixel_count > 0:
+        # Sub-pixel area-equivalent diameter avoids discrete integer bbox quantization.
+        diam_px = 2.0 * math.sqrt(det.pixel_count / math.pi)
+    else:
+        diam_px = max(1.0, float(max(w_px, h_px)) - 0.5)
+    half_angle = math.atan(diam_px / (2.0 * focal_px))
+    slant_d = (beacon_diameter_m * 0.5) / max(1e-6, math.sin(half_angle))
     slant_d = max(min_slant_m, min(max_slant_m, slant_d))
     horiz_sq = max(0.0, slant_d * slant_d - cam_dz * cam_dz)
     return cam_offset_x + math.sqrt(horiz_sq)
