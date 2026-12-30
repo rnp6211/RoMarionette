@@ -85,9 +85,13 @@ subsystems:
         required_tier: 2
         priority: P1
         wave: mutating-fast
+      - id: mcu_command_latency
+        required_tier: "hil"
+        priority: P0
+        wave: readonly-parallel
   mission:
     packages: ["beacon_vision", "dock_control"]
-    inputs: ["/odom", "/rover_alpha/odom", "/vision/beacons"]
+    inputs: ["/odom", "/vision/beacons"]
     outputs: ["/cmd_vel"]
     contracts:
       - id: full_docking_mission
@@ -140,6 +144,10 @@ test_suites:
     runner: pytest
     packages: ["tests/test_tier3_mission.py"]
     priority: P2
+  hil_mcu:
+    runner: pytest
+    packages: ["tests/test_hil_mcu.py"]
+    priority: P0
 
 models:
   beacon_detector:
@@ -213,6 +221,11 @@ chaos:
           occlusion_gap_frac: 0.2
           false_negative_rate: 0.1
           image_size: [160, 120]
+      relays:
+        - input_topic: "/camera/image_raw"
+          output_topic: "/camera/image_raw/chaos"
+          msg_type: "sensor_msgs/msg/Image"
+          mutator: "image"
     floor_slip:
       seed: 42
       physics:

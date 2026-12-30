@@ -3,7 +3,7 @@ name: marionette-testing
 description: >-
   Use when writing, organizing, or debugging Marionette unit, Tier 1, Tier 1
   perception, Tier 2, Tier 3, or HIL tests: isolated scopes, step evidence,
-  expectations, invariants, @covers contracts, and /clock sim-time waits
+  expectations, invariants, @marionette_covers contracts, and /clock sim-time waits
 ---
 
 # Deterministic Testing Skill
@@ -23,6 +23,7 @@ Activate when writing, organizing, or debugging any Marionette test under the wa
 - **Don't** use `time.sleep()` in tests or harnesses; synchronize sim tests exclusively via `/clock` (`wait_sim` / `wait_until`).
 - **Don't** cheat test tiers: never import robot controllers/nodes or manually `.step()` them inside a `tier=2` or `tier=3` test body, and never use `marionette_sim` as a decorative prop. Direct class/function calls belong in `tier="unit"`.
 - **Don't** present mocked/offline runs (including `FakeSimBackend` or `FakeHilTransport`) as live Gazebo/ROS 2 or physical hardware verification—disclose offline backends explicitly.
+- **Do** treat **Unit + Tier 1** (`--tier unit`, `--tier 1`) as the fast, zero-Gazebo CI gate, and **Tier 2 + Tier 3** (`--tier 2`, `--tier 3`, `--chaos`) as the high-fidelity local/pre-merge simulation gate with real sensors (e.g., RGB cameras, odometry, physics) and closed-loop robot recovery—never strip sensors or bypass live relays just to shave seconds off Tier 2/3.
 
 ## Tier Selection & Evidence Matrix
 

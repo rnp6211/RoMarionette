@@ -131,8 +131,8 @@ def test_chaos_3d_occluder_spawn_and_remove(
                 )
                 spawned = session.spawn_obstacle(
                     "beacon_occluder",
-                    Pose(1.0, 0.65, 0.45, 0.0),
-                    (0.15, 0.6, 0.9),
+                    Pose(1.5, 0.0, 0.55, 0.0),
+                    (0.08, 0.08, 0.9),
                     static=True,
                 )
                 assert spawned is True
@@ -266,7 +266,13 @@ def test_chaos_motor_brownout_relay_teleop(
             with marionette_sim.step("teleop R1 through motor_brownout relay"):
                 deadline = marionette_sim.sim_time() + 8.0
                 while marionette_sim.sim_time() < deadline:
-                    marionette_sim.publish_cmd_vel(0.4, 0.0, 0.0, topic=raw_cmd_topic)
+                    pa = marionette_sim._backend.pose("rover_alpha")
+                    wz_corr = (
+                        max(-0.8, min(0.8, -2.0 * pa.yaw - 1.0 * (pa.y - 1.0)))
+                        if pa is not None
+                        else 0.0
+                    )
+                    marionette_sim.publish_cmd_vel(0.4, 0.0, wz_corr, topic=raw_cmd_topic)
                     marionette_sim.wait_sim(0.2)
                     pa = marionette_sim._backend.pose("rover_alpha")
                     if pa is not None and pa.x >= 0.30:
@@ -279,6 +285,18 @@ def test_chaos_motor_brownout_relay_teleop(
                     pa_end is not None and pa_end.x >= 0.25,
                     expected="rover_alpha.x >= 0.25",
                     actual=f"{pa_end.x:.2f}" if pa_end is not None else "None",
+                )
+                marionette_expect.that(
+                    "r1_brownout_lane_kept",
+                    pa_end is not None and abs(pa_end.y - 1.0) <= 0.08,
+                    expected="abs(rover_alpha.y - 1.0) <= 0.08",
+                    actual=f"{abs(pa_end.y - 1.0):.3f}" if pa_end is not None else "None",
+                )
+                marionette_expect.that(
+                    "r1_brownout_heading_held",
+                    pa_end is not None and abs(pa_end.yaw) <= 0.15,
+                    expected="abs(rover_alpha.yaw) <= 0.15",
+                    actual=f"{abs(pa_end.yaw):.3f}" if pa_end is not None else "None",
                 )
             with marionette_sim.step("verify brownout survival and separation"):
                 marionette_sim.wait_sim(0.3)

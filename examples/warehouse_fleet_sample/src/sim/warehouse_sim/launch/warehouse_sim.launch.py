@@ -31,6 +31,7 @@ def generate_launch_description() -> LaunchDescription:
             "/rover_alpha/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
             "/rover_alpha/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
+            "/camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image",
             "/world/warehouse_arena/control@ros_gz_interfaces/srv/ControlWorld",
             "/world/warehouse_arena/set_pose@ros_gz_interfaces/srv/SetEntityPose",
         ],

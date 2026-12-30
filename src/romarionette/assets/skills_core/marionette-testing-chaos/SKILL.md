@@ -21,6 +21,7 @@ Activate when configuring `chaos.profiles` in `marionette.yaml`, wiring ROS 2 ch
 - **Do** wrap Gazebo chaos inside `with marionette_sim.isolation_scope({...}), marionette_sim.chaos("<profile>") as session:` so obstacles, frozen PIDs, compute stress workers, and ROS 2 relays always clean up in `finally`.
 - **Do** include both required Gazebo SDF world plugins (`ignition-gazebo-user-commands-system` and `ignition-gazebo-apply-link-wrench-system`) whenever using `obstacles`, `skids`, or `wrenches`.
 - **Do** remap `input_topic` != `output_topic` in launch files when activating `relays:` so nodes never subscribe and publish on the same un-relayed topic.
+- **Do** make Tier 2/3 robot nodes genuinely consume live chaos-relayed topics (never read clean topics behind an active relay's back) and keep real Gazebo sensors active—Unit + Tier 1 are for fast zero-Gazebo CI; Tier 2 + Tier 3 are for high-fidelity local/pre-merge verification.
 - **Don't** exceed `memory_mb: 512` in `compute_stress` without explicit `allow_high_memory: true`, and don't change both git ref/code and chaos profile in `compare` unless `--allow-dual-diff` is intended.
 
 ## 6-Domain Chaos Matrix
