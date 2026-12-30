@@ -141,6 +141,7 @@ def test_chaos_3d_occluder_spawn_and_remove(
                     expected="beacon_occluder in active_map_shapes",
                     actual=str([s.name for s in session.active_map_shapes()]),
                 )
+                marionette_sim.wait_sim(0.3)
             with marionette_sim.step("dock under 3d occlusion"):
                 marionette_sim.wait_until(
                     lambda: (
