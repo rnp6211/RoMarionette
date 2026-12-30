@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev
 
+      - name: Run integrity guard check
+        run: uv run python scripts/check_integrity.py
+
       - name: Run ruff check
         run: uv run ruff check src tests examples
 

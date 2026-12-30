@@ -15,7 +15,7 @@ _FORBIDDEN_SIM_DEP_PREFIXES = ("ros_gz_", "gazebo_", "sim_")
 _WAIT_CALL_NAMES = frozenset({"wait_sim", "wait_until", "spin_once"})
 _COLLISION_XML_SUFFIXES = frozenset({".sdf", ".urdf", ".xacro"})
 _TOPIC_SEARCH_SUFFIXES = frozenset({".py", ".cpp", ".hpp", ".yaml"})
-_ROBOT_CHAOS_LEAK_RE = re.compile(r"\b(chaos|odom_is_slipped|romarionette)\b", re.IGNORECASE)
+_ROBOT_CHAOS_LEAK_RE = re.compile(r"(chaos|odom_is_slipped|romarionette)", re.IGNORECASE)
 _ENV_SNIFF_NAMES = frozenset({"PYTEST", "PYTEST_CURRENT_TEST", "CI", "MOCK", "UNITTEST"})
 
 
