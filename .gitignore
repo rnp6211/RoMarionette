@@ -35,3 +35,6 @@ Thumbs.db
 .marionette/skills_manifest.json
 .agents/skills/marionette-*/
 .claude/skills/marionette-*/
+
+# Superpowers SDD scratch workspace
+.superpowers/sdd/
