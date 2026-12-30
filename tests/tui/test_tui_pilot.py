@@ -612,3 +612,61 @@ def test_pilot_six_tabs_hardware_and_options_modals(tmp_path: Path) -> None:
             assert tabs.active == "dev_refs"
 
     asyncio.run(_run())
+
+
+def test_pilot_agent_modal_compare_modal_and_estop_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify AgentOptionsModal, CompareOptionsModal, invalid input guards, and exit cleanup."""
+    from romarionette.tui.tabs import control as control_mod
+
+    init_workspace(tmp_path, role="robot", target_profile="humble-fortress")
+    estop_urls: list[str | None] = []
+    orig_run_control = control_mod.run_control_action
+
+    def _spy_control(ws: Path, action: str, **kwargs: object) -> object:
+        if action == "estop":
+            estop_urls.append(kwargs.get("agent_url"))  # type: ignore[arg-type]
+        return orig_run_control(ws, action, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(control_mod, "run_control_action", _spy_control)
+
+    async def _run() -> None:
+        app = build_tui_app(tmp_path)
+        async with app.run_test(size=(130, 44)) as pilot:
+            # 1. Control tab: open AgentOptionsModal via Ctrl+O, test invalid port guard.
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            port_input = app.screen.query_one("#ag-port", Input)
+            port_input.value = "99999"
+            await pilot.pause()
+            err = str(app.screen.query_one("#modal-error", Static).render())
+            assert "port" in err.lower()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # 2. Artifacts tab (empty workspace): open CompareOptionsModal, test invalid rounds.
+            await pilot.press("4")
+            await pilot.pause()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert len(app.screen_stack) == 2
+            rounds_input = app.screen.query_one("#cmp-rounds", Input)
+            rounds_input.value = "0"
+            await pilot.pause()
+            err = str(app.screen.query_one("#modal-error", Static).render())
+            assert "rounds" in err.lower()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+
+            # 3. Trigger E-Stop with no agent running -> passes agent_url=None cleanly.
+            await pilot.press("1")
+            await pilot.pause()
+            await pilot.press("e")
+            await pilot.pause(0.3)
+            assert estop_urls == [None]
+
+    asyncio.run(_run())

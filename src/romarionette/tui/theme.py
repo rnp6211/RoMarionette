@@ -180,7 +180,7 @@ HelpScreen, ClientHelpScreen {{
     text-style: bold;
     margin-bottom: 1;
 }}
-TestOptionsModal, HardwareOptionsModal {{
+TestOptionsModal, HardwareOptionsModal, AgentOptionsModal, CompareOptionsModal {{
     align: center middle;
     background: rgba(2, 6, 23, 0.85);
 }}

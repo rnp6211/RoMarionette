@@ -297,3 +297,82 @@ def test_theme_uses_distinct_role_accents() -> None:
     assert "#a78bfa" in client_css
     assert "cmd-btn" in robot_css
     assert "cmd-btn-danger" in robot_css
+
+
+def test_agent_manager_command_and_lifecycle(tmp_path: Path) -> None:
+    from romarionette.tui.agent_manager import (
+        AgentOptions,
+        AgentProcessManager,
+        build_agent_cli_command,
+    )
+
+    opts = AgentOptions(
+        mode="agent",
+        profile="sim",
+        host="127.0.0.1",
+        port=8099,
+        chaos_profile="comms_blackout",
+        chaos_seed=7,
+    )
+    cmd = build_agent_cli_command(opts, tmp_path)
+    assert "agent" in cmd
+    assert "--profile" in cmd and "sim" in cmd
+    assert "--port" in cmd and "8099" in cmd
+    assert "--chaos" in cmd and "comms_blackout" in cmd
+    assert "--chaos-seed" in cmd and "7" in cmd
+
+    mock_opts = AgentOptions(mode="mock-agent", host="0.0.0.0", port=8085)
+    mock_cmd = build_agent_cli_command(mock_opts, tmp_path)
+    assert "mock-agent" in mock_cmd
+    assert "--serve" in mock_cmd
+    assert "--port" in mock_cmd and "8085" in mock_cmd
+
+    class _FakeProc:
+        def __init__(self, args: list[str], **_kwargs: Any) -> None:
+            self.args = args
+            self.terminated = False
+            self.killed = False
+            self._alive = True
+
+        def poll(self) -> int | None:
+            return None if self._alive else 0
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self._alive = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            _ = timeout
+            return 0
+
+        def kill(self) -> None:
+            self.killed = True
+            self._alive = False
+
+    spawned: list[_FakeProc] = []
+
+    def _factory(args: list[str], **kwargs: Any) -> _FakeProc:
+        proc = _FakeProc(args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    mgr = AgentProcessManager(tmp_path, popen_factory=_factory)
+    assert mgr.is_running is False
+    assert mgr.base_url is None
+
+    start_res = mgr.start(opts)
+    assert start_res.ok is True
+    assert mgr.is_running is True
+    assert mgr.base_url == "http://127.0.0.1:8099"
+    assert len(spawned) == 1
+
+    # Double-start is rejected safely without spawning a second process.
+    second = mgr.start(opts)
+    assert second.ok is False
+    assert len(spawned) == 1
+
+    stop_res = mgr.stop()
+    assert stop_res.ok is True
+    assert mgr.is_running is False
+    assert mgr.base_url is None
+    assert spawned[0].terminated is True

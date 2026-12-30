@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, ClassVar
 
+from romarionette.tui.agent_manager import AgentOptions, AgentProcessManager
 from romarionette.tui.app import (
     _SPINNER_FRAMES,
     _TAB_BY_ID,
@@ -15,8 +16,12 @@ from romarionette.tui.app import (
     mirror_command,
 )
 from romarionette.tui.modals import (
+    CompareOptions,
     TestOptions,
+    build_compare_options_cli,
     build_test_options_cli,
+    make_agent_options_modal,
+    make_compare_options_modal,
     make_hardware_options_modal,
     make_test_options_modal,
 )
@@ -135,6 +140,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             "#btn-audit",
             "#btn-doctor",
             "#btn-skills-sync",
+            "#btn-toggle-agent",
+            "#btn-control-config",
             "#btn-estop",
             "#btn-help",
         ),
@@ -154,6 +161,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             "#btn-artifact-harvest",
             "#btn-artifact-replay",
             "#btn-artifact-cycle-preview",
+            "#btn-artifact-config",
         ),
         "hardware": (
             "#btn-hw-doctor",
@@ -208,6 +216,14 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("n", "refresh_active", "Sample", show=False),
             Binding("v", "artifact_render", "Render", show=False),
             Binding("p", "artifact_compare", "Compare", show=False),
+            Binding("A", "toggle_agent", "Agent", show=False),
+            Binding("H", "artifact_harvest", "Harvest", show=False),
+            Binding("L", "artifact_replay", "Replay", show=False),
+            Binding("B", "artifact_cycle_preview", "Preview", show=False),
+            Binding("D", "run_hardware_action('doctor_hw')", "Doctor HW", show=False),
+            Binding("P", "run_hardware_action('deploy')", "Deploy", show=False),
+            Binding("M", "run_hardware_action('merge_bundles')", "Merge", show=False),
+            Binding("K", "run_action('skills_check')", "Skills Check", show=False),
             Binding("ctrl+o", "open_options_modal", "Options", show=False),
             Binding("f", "run_action('refs_sync')", "Refs", show=False),
             Binding("k", "run_action('skills_sync')", "Skills", show=False),
@@ -243,6 +259,9 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self._test_suites: list[str] = []
             self._hw_options = hardware.HardwareOptions()
             self._hw_robots: list[str] = []
+            self._agent_mgr = AgentProcessManager(workspace_root)
+            self._agent_options = AgentOptions()
+            self._compare_options = CompareOptions()
             self._artifact_preview_files: tuple[str, ...] = (
                 "summary.json",
                 "diagnosis.json",
@@ -265,6 +284,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         yield _cmd_button("[a] Audit", button_id="btn-audit")
                         yield _cmd_button("[d] Doctor", button_id="btn-doctor")
                         yield _cmd_button("[k] Sync Skills", button_id="btn-skills-sync")
+                        yield _cmd_button("[A] Agent: OFF", button_id="btn-toggle-agent")
+                        yield _cmd_button("[Ctrl+O] Configure", button_id="btn-control-config")
                         yield _cmd_button("[e] E-Stop", button_id="btn-estop", danger=True)
                         yield _cmd_button("[?] Help", button_id="btn-help")
                     yield Static("Doctor Checks", classes="panel-title")
@@ -326,6 +347,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         yield _cmd_button(
                             "[B] Preview: summary", button_id="btn-artifact-cycle-preview"
                         )
+                        yield _cmd_button("[Ctrl+O] Configure", button_id="btn-artifact-config")
                     yield Static("Recorded Runs", classes="panel-title")
                     yield DataTable(id="artifacts-runs-table", cursor_type="row")
                     yield Input(
@@ -843,7 +865,11 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 "export_hw",
                 "hw_pipeline",
             }:
-                result = control.run_control_action(self._workspace_root, action_name)
+                result = control.run_control_action(
+                    self._workspace_root,
+                    action_name,
+                    agent_url=self._agent_mgr.base_url if action_name == "estop" else None,
+                )
                 log_id = "#control-log"
                 dirty = {"control", "dev_refs"}
             elif action_name == "coverage":
@@ -1039,9 +1065,73 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 group="cockpit-action",
             )
 
+        def _sync_agent_button(self) -> None:
+            from rich.text import Text
+
+            if not self.is_mounted:
+                return
+            matches = self.query("#btn-toggle-agent")
+            if matches:
+                state = "ON" if self._agent_mgr.is_running else "OFF"
+                matches.first(Button).label = Text(f"[A] Agent: {state}")
+
+        def action_toggle_agent(self) -> None:
+            if self._agent_mgr.is_running:
+                res = self._agent_mgr.stop()
+            else:
+                res = self._agent_mgr.start(self._agent_options)
+            self._sync_agent_button()
+            self._set_mirror_bar(res.cli_command)
+            self.query_one("#control-log", RichLog).write(res.output)
+            self.notify(
+                res.output,
+                title=res.title,
+                severity="information" if res.ok else "error",
+            )
+
+        def on_unmount(self) -> None:
+            if self._agent_mgr.is_running:
+                self._agent_mgr.stop()
+
+        def action_artifact_harvest(self) -> None:
+            selected = self._selected_artifact_run()
+            if selected is not None:
+                out = artifacts.run_harvest_action(self._workspace_root, selected.path)
+                self.query_one("#artifact-preview", Static).update(out)
+
+        def action_artifact_replay(self) -> None:
+            selected = self._selected_artifact_run()
+            if selected is not None:
+                out = artifacts.run_replay_action(selected.path)
+                self.query_one("#artifact-preview", Static).update(out)
+
+        def action_artifact_cycle_preview(self) -> None:
+            from rich.text import Text
+
+            selected = self._selected_artifact_run()
+            self._artifact_preview_idx = (self._artifact_preview_idx + 1) % len(
+                self._artifact_preview_files
+            )
+            fname = self._artifact_preview_files[self._artifact_preview_idx]
+            self.query_one("#btn-artifact-cycle-preview", Button).label = Text(
+                f"[B] Preview: {fname.split('.')[0]}"
+            )
+            if selected is not None:
+                self.query_one("#artifact-preview", Static).update(
+                    artifacts.read_bundle_preview(selected.path, fname)
+                )
+
         def action_open_options_modal(self) -> None:
             active = self._active_tab_id()
-            if active == "tests":
+            if active == "control":
+                if not self._chaos_profiles:
+                    self._chaos_profiles = tests.load_chaos_profiles(self._workspace_root)
+                modal = make_agent_options_modal(
+                    self._agent_options,
+                    chaos_profiles=self._chaos_profiles,
+                )
+                self.push_screen(modal, self._on_agent_options_closed)
+            elif active == "tests":
                 if not self._chaos_profiles and not self._test_suites:
                     snap = tests.load_tests_snapshot(self._workspace_root)
                     self._chaos_profiles = list(snap.chaos_profiles)
@@ -1052,6 +1142,18 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     chaos_profiles=self._chaos_profiles,
                 )
                 self.push_screen(modal, self._on_test_options_closed)
+            elif active == "artifacts":
+                if not self._chaos_profiles and not self._test_suites:
+                    snap = tests.load_tests_snapshot(self._workspace_root)
+                    self._chaos_profiles = list(snap.chaos_profiles)
+                    self._test_suites = list(snap.suites)
+                modal = make_compare_options_modal(
+                    self._compare_options,
+                    run_names=[r.name for r in self._runs],
+                    suites=self._test_suites,
+                    chaos_profiles=self._chaos_profiles,
+                )
+                self.push_screen(modal, self._on_compare_options_closed)
             elif active == "hardware":
                 if not self._hw_robots:
                     snap_hw = hardware.load_hardware_snapshot(self._workspace_root)
@@ -1062,6 +1164,98 @@ def _build_robot_app(workspace_root: Path) -> Any:
                     chaos_profiles=self._chaos_profiles,
                 )
                 self.push_screen(modal, self._on_hardware_options_closed)
+
+        def _on_agent_options_closed(self, result: tuple[str, AgentOptions] | None) -> None:
+            if result is None:
+                return
+            action, opts = result
+            self._agent_options = opts
+            if action == "start":
+                if self._agent_mgr.is_running:
+                    self._agent_mgr.stop()
+                res = self._agent_mgr.start(opts)
+                self._sync_agent_button()
+                self._set_mirror_bar(res.cli_command)
+                self.query_one("#control-log", RichLog).write(res.output)
+                self.notify(
+                    res.output,
+                    title=res.title,
+                    severity="information" if res.ok else "error",
+                )
+
+        def _on_compare_options_closed(self, result: tuple[str, CompareOptions] | None) -> None:
+            if result is None:
+                return
+            action, opts = result
+            self._compare_options = opts
+            cli_cmd = build_compare_options_cli(opts)
+            self._set_mirror_bar(cli_cmd)
+            if action != "run":
+                return
+            self._start_spinner("A/B Compare")
+            self.query_one("#artifact-preview", Static).update(f"▶ Running $ {cli_cmd}...")
+
+            def _bg() -> None:
+                try:
+                    from romarionette.core.testing.compare import (
+                        compare_artifact_bundles,
+                        run_ab_comparison,
+                    )
+                    from romarionette.core.workspace.schema import load_workspace_config
+
+                    out_dir = self._workspace_root / ".marionette" / "artifacts" / "compare_latest"
+                    if opts.mode == "offline":
+                        if not opts.base_dir or not opts.cand_dir:
+                            raise ValueError("Offline compare requires both Base Dir and Cand Dir.")
+                        art_root = self._workspace_root / ".marionette" / "artifacts"
+                        rep = compare_artifact_bundles(
+                            art_root / opts.base_dir,
+                            art_root / opts.cand_dir,
+                            output_dir=out_dir,
+                        )
+                    else:
+                        cfg = load_workspace_config(self._workspace_root / "marionette.yaml")
+                        parsed_tier: int | str | None = None
+                        if opts.tier is not None:
+                            parsed_tier = (
+                                int(opts.tier) if opts.tier in {"1", "2", "3"} else opts.tier
+                            )
+                        rep = run_ab_comparison(
+                            self._workspace_root,
+                            cfg,
+                            base_ref=opts.base_ref,
+                            cand_ref=opts.cand_ref,
+                            chaos_a=opts.chaos_a,
+                            chaos_b=opts.chaos_b,
+                            rounds=opts.rounds,
+                            suite=opts.suite,
+                            tier=parsed_tier,
+                            output_dir=out_dir,
+                            allow_dual_diff=opts.allow_dual_diff,
+                            render_video=opts.video,
+                        )
+                    ok = True
+                    output = (
+                        f"A/B Compare [{rep.verdict}]: {rep.base_label} vs {rep.cand_label}\n"
+                        f"Saved: {out_dir / 'comparison.json'}"
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    output = f"A/B Compare [error]: {exc}"
+
+                def _apply() -> None:
+                    elapsed = self._stop_spinner("A/B Compare", ok=ok)
+                    if self.is_mounted:
+                        self.query_one("#artifact-preview", Static).update(output)
+                        self.notify(
+                            f"A/B Compare {'OK' if ok else 'FAILED'} ({elapsed:.1f}s)",
+                            title="A/B Compare",
+                            severity="information" if ok else "error",
+                        )
+
+                self.call_from_thread(_apply)
+
+            self.run_worker(_bg, thread=True, exclusive=True, group="cockpit-action")
 
         def _on_test_options_closed(self, result: tuple[str, TestOptions] | None) -> None:
             if result is None:
@@ -1176,33 +1370,21 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 self.action_run_action(mapping[bid])
             elif bid in hw_mapping:
                 self.action_run_hardware_action(hw_mapping[bid])
-            elif bid in {"btn-test-config", "btn-hw-config"}:
+            elif bid in {
+                "btn-control-config",
+                "btn-test-config",
+                "btn-artifact-config",
+                "btn-hw-config",
+            }:
                 self.action_open_options_modal()
+            elif bid == "btn-toggle-agent":
+                self.action_toggle_agent()
             elif bid == "btn-artifact-harvest":
-                selected = self._selected_artifact_run()
-                if selected is not None:
-                    out = artifacts.run_harvest_action(self._workspace_root, selected.path)
-                    self.query_one("#artifact-preview", Static).update(out)
+                self.action_artifact_harvest()
             elif bid == "btn-artifact-replay":
-                selected = self._selected_artifact_run()
-                if selected is not None:
-                    out = artifacts.run_replay_action(selected.path)
-                    self.query_one("#artifact-preview", Static).update(out)
+                self.action_artifact_replay()
             elif bid == "btn-artifact-cycle-preview":
-                from rich.text import Text
-
-                selected = self._selected_artifact_run()
-                self._artifact_preview_idx = (self._artifact_preview_idx + 1) % len(
-                    self._artifact_preview_files
-                )
-                fname = self._artifact_preview_files[self._artifact_preview_idx]
-                self.query_one("#btn-artifact-cycle-preview", Button).label = Text(
-                    f"Preview: {fname.split('.')[0]}"
-                )
-                if selected is not None:
-                    self.query_one("#artifact-preview", Static).update(
-                        artifacts.read_bundle_preview(selected.path, fname)
-                    )
+                self.action_artifact_cycle_preview()
             elif bid == "btn-cycle-chaos":
                 self.action_cycle_chaos()
             elif bid == "btn-help":
