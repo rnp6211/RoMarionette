@@ -238,6 +238,10 @@ def _render_dockerfile_hw(
         "",
         "FROM ${ROS_BASE} AS builder",
         'SHELL ["/bin/bash", "-lc"]',
+        (
+            "RUN apt-get update && apt-get install -y --no-install-recommends "
+            "python3-colcon-common-extensions && rm -rf /var/lib/apt/lists/*"
+        ),
         "WORKDIR /opt/marionette/ws",
         "COPY src /opt/marionette/ws/src",
         f"RUN {build_cmd}",
@@ -303,6 +307,7 @@ def _build_compose_service(
         **dds_env,
     }
     service: dict[str, Any] = {
+        "platform": f"linux/{robot.arch}",
         "build": {
             "context": build_context,
             "dockerfile": "Dockerfile.hw",

@@ -39,6 +39,7 @@ from romarionette.core.hardware import (
     execute_deploy,
     merge_robot_bundles,
     run_hardware_pipeline,
+    verify_arch_parity,
     write_export_bundle,
     write_hardware_export,
 )
@@ -872,6 +873,13 @@ def export(
     verify: Annotated[
         bool, typer.Option("--verify/--no-verify", help="Enforce blocking pre-export gates.")
     ] = True,
+    verify_arch: Annotated[
+        bool,
+        typer.Option(
+            "--verify-arch",
+            help="Build exported Dockerfile.hw via docker buildx for target arch and emit parity report.",
+        ),
+    ] = False,
     output: Annotated[
         Path, typer.Option("--output", help="Output directory for exported artifacts.")
     ] = Path(".marionette/exports"),
@@ -913,6 +921,22 @@ def export(
             )
             for artifact_path in artifacts.values():
                 typer.echo(str(artifact_path))
+        if verify_arch:
+            if export_fmt != "docker":
+                raise ValueError("--verify-arch requires --format docker.")
+            selected_ids = None if all_robots else [str(robot)]
+            parity = verify_arch_parity(config, output, robot_ids=selected_ids)
+            for rid, res in sorted(parity.robots.items()):
+                status = "PASSED" if res.passed else "FAILED"
+                size = f"{res.image_size_mb:.1f}MB" if res.image_size_mb is not None else "-"
+                typer.echo(
+                    f"[PARITY {status}] {rid} ({res.board}, {res.platform}, "
+                    f"uname={res.uname_m}, size={size}): {res.error or 'ok'}"
+                )
+            typer.echo(str(output / "arch_parity_report.json"))
+            typer.echo(str(output / "arch_parity_report.html"))
+            if not parity.passed:
+                raise typer.Exit(code=1)
     except (ExportGateError, FileNotFoundError, KeyError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

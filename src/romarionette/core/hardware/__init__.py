@@ -1,5 +1,10 @@
 """Hardware export, isolation, DDS, deployment, and continuous CI/CD pipeline engine."""
 
+from romarionette.core.hardware.arm64_parity import (
+    ArchParityReport,
+    ArchParityResult,
+    verify_arch_parity,
+)
 from romarionette.core.hardware.dds import (
     RenderedDdsConfig,
     probe_dds_peers,
@@ -49,6 +54,8 @@ from romarionette.core.hardware.session import (
 
 __all__ = [
     "VALID_STAGES",
+    "ArchParityReport",
+    "ArchParityResult",
     "DeployResult",
     "ExportGateCheck",
     "ExportGateError",
@@ -77,6 +84,7 @@ __all__ = [
     "run_export_gates",
     "run_hardware_pipeline",
     "sha256_file",
+    "verify_arch_parity",
     "verify_model_sha256",
     "write_export_bundle",
     "write_hardware_export",
