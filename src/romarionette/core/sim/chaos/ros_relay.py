@@ -130,7 +130,7 @@ class Ros2ChaosRelay:
         self._fault_id = fault_id
         self.queue = ChaosRelayQueue(network, engine=self._engine, fault_id=fault_id)
         self._publish_fn = publish_fn
-        self._last_sim_time_s = 0.0
+        self._last_sim_time_s = float(self._engine.epoch_s)
         self._had_drop = False
         self._node: Any = None
         self._node_name: str | None = None
