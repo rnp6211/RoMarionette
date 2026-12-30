@@ -203,6 +203,23 @@ def test_auto_detect_obstacle_resumed_and_link_restored() -> None:
     relay.on_clock(0.8)
     assert any(ev.action == "relay_restored" for ev in eng.events)
 
+    # Relay primes _last_sim_time_s from engine.epoch_s before first /clock callback.
+    ep_eng = ChaosEngine(seed=7, epoch_s=80.0)
+    ep_relay = Ros2ChaosRelay(
+        TopicRelaySpec(
+            input_topic="/a",
+            output_topic="/b",
+            msg_type="std_msgs/msg/String",
+            network=NetworkFaultConfig(
+                blackout_windows=(SimWindow(0.0, 2.0, relative=True),),
+                seed=7,
+            ),
+        ),
+        engine=ep_eng,
+    )
+    assert ep_relay._last_sim_time_s == pytest.approx(80.0)
+    assert ep_relay.on_message("blocked") == []
+
 
 def test_note_recovery_optional_semantic_overlay_and_isolation_cleanup() -> None:
     from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper

@@ -146,3 +146,5 @@ def test_unit_ema_range_filter_and_dock_hysteresis() -> None:
         )
         > 0.0
     )
+    # 0.06m clean-camera pinhole bias at docked odom_x=0.975m does not trigger slip override.
+    assert compute_dock_recovery_vx(0.975, beacon_rel_x=1.085) == 0.0
