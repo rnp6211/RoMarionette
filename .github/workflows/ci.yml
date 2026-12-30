@@ -94,9 +94,6 @@ jobs:
       - name: Verify romarionette CLI
         run: uv run romarionette --help
 
-      - name: Verify rmar CLI alias
-        run: uv run rmar --help
-
   pr-check:
     name: PR Convention Check
     if: github.event_name == 'pull_request'

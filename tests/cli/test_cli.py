@@ -25,6 +25,8 @@ EXPECTED_COMMANDS = [
     "skills",
     "audit",
     "test",
+    "compare",
+    "render",
     "coverage",
     "replay",
     "harvest",
@@ -33,7 +35,34 @@ EXPECTED_COMMANDS = [
     "client",
     "export",
     "deploy",
+    "pipeline",
+    "guard-hook",
 ]
+
+
+def test_pyproject_has_only_romarionette_script() -> None:
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    scripts = data["project"]["scripts"]
+    assert list(scripts.keys()) == ["romarionette"]
+
+
+def test_pyproject_has_all_optional_extra() -> None:
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    extras = data["project"]["optional-dependencies"]
+    assert "all" in extras
+    all_deps = set(extras["all"])
+    for extra_name in ("tui", "profiler", "mcap", "media", "agent"):
+        assert set(extras[extra_name]).issubset(all_deps)
 
 
 def test_cli_help_lists_all_subcommands() -> None:
