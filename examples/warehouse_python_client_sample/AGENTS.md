@@ -4,11 +4,20 @@
 - **Active Target Profile:** `humble-fortress`
 - **Reference Index:** `.marionette/refs/INDEX.md`
 
+### Testing & Integrity Rules
+
+- **Strict phase separation:** Never modify test files and production code in the same task unless explicitly told to do so.
+- **Stop and propose:** If an existing test appears outdated or contradicts the spec during an implementation task, STOP immediately without editing the test. Explain the conflict and wait for approval.
+- **No implementation shortcuts:** Never hardcode test fixture values, branch on test/CI env vars (`PYTEST`, `CI`, `MOCK`), reference `chaos` topics in robot nodes, or swallow errors with silent `except: pass`.
+- **Required verification:** Run `romarionette audit` and the full test suite before claiming completion. Do not cherry-pick subsets.
+- **Honest reporting:** List exact files changed and any failing, skipped, or offline/mocked tests.
+
 ### Skill Routing Table
 
 | Skill | Scope | Path |
 | --- | --- | --- |
 | `marionette-artifact-debugging` | Use when triaging failing or slow Marionette runs with diagnosis.json, forensics, logs, and flamegraphs | `.agents/skills/marionette-artifact-debugging/SKILL.md` |
+| `marionette-audit-diff` | Audit git diff for test cheating, weakened assertions, robot chaos leaks, and hardcoded shortcuts | `.agents/skills/marionette-audit-diff/SKILL.md` |
 | `marionette-client-web` | Use when building or testing Client GCS PWAs, control leases, dead-man heartbeats, and mock-agent teleop | `.agents/skills/marionette-client-web/SKILL.md` |
 | `marionette-control` | Use when modifying closed-loop controllers, actuator state machines, or safety watchdogs | `.agents/skills/marionette-control/SKILL.md` |
 | `marionette-dev` | Use when contributing to RoMarionette core, CLI, TUI, and repository guardrails | `.agents/skills/marionette-dev/SKILL.md` |
@@ -18,6 +27,8 @@
 | `marionette-movement` | Use when modifying chassis kinematics, drivetrain drivers, cmd_vel bounds, or wheel odometry | `.agents/skills/marionette-movement/SKILL.md` |
 | `marionette-navigation` | Use when working on SLAM, localization, TF trees, costmaps, or path planners | `.agents/skills/marionette-navigation/SKILL.md` |
 | `marionette-refs-lookup` | Use when looking up ROS 2, dependency, or RoMarionette APIs in .marionette/refs/ | `.agents/skills/marionette-refs-lookup/SKILL.md` |
-| `marionette-testing` | Use when writing, organizing, or debugging Marionette unit, Tier 1, Tier 1 perception, Tier 2, Tier 3, or HIL tests: isolated scopes, step evidence, expectations, invariants, @covers contracts, and /clock sim-time waits | `.agents/skills/marionette-testing/SKILL.md` |
+| `marionette-testing` | Use when writing, organizing, or debugging Marionette unit, Tier 1, Tier 1 perception, Tier 2, Tier 3, or HIL tests: isolated scopes, step evidence, expectations, invariants, @marionette_covers contracts, and /clock sim-time waits | `.agents/skills/marionette-testing/SKILL.md` |
+| `marionette-testing-chaos` | Use when writing or running deterministic fault-injection chaos tests across all 6 chaos domains (network/agent-link, perception, physics/sensors, actuation, process/compute-stress, Gazebo environment), configuring chaos.profiles, ROS 2 topic relays, @marionette_chaos, --chaos, or clean-vs-chaos compare | `.agents/skills/marionette-testing-chaos/SKILL.md` |
+| `marionette-update-tests` | Update or add tests in strict Phase A (Red) mode without touching production source files | `.agents/skills/marionette-update-tests/SKILL.md` |
 | `marionette-vision` | Use when modifying camera, depth, point-cloud, or perception nodes and vision contracts | `.agents/skills/marionette-vision/SKILL.md` |
 <!-- MARIONETTE:END -->

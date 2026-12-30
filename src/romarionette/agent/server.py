@@ -13,6 +13,7 @@ from romarionette.agent.protocol import (
     render_vision_preview_svg,
 )
 from romarionette.core.artifacts.recorder import load_recorded_events
+from romarionette.core.sim.chaos.agent_chaos import AgentLinkChaosConfig
 from romarionette.core.workspace.codegen import compute_config_sha256
 from romarionette.core.workspace.schema import load_workspace_config
 from romarionette.core.workspace.workspace import run_doctor
@@ -103,6 +104,7 @@ def create_agent_app(
     deadman_timeout_s: float = 0.2,
     bag_path: Path | None = None,
     client_dist_dir: Path | None = None,
+    chaos_config: AgentLinkChaosConfig | None = None,
 ) -> Any:
     """Lazily import ``fastapi`` and build the optional HTTP + WebSocket agent ASGI app."""
     try:
@@ -114,6 +116,10 @@ def create_agent_app(
         ) from exc
 
     from romarionette.agent.ros_gateway import TopicThrottle
+    from romarionette.core.sim.chaos import child_rng, should_drop_ws_frame
+
+    chaos_epoch_s = time.monotonic()
+    chaos_rng = child_rng(chaos_config.seed, "agent_link") if chaos_config is not None else None
 
     preview_throttle = TopicThrottle(max_hz=2.0)
     cached_preview_svg: dict[str, str] = {"svg": ""}
@@ -265,33 +271,70 @@ def create_agent_app(
                 incoming = await websocket.receive()
                 if incoming.get("type") == "websocket.disconnect":
                     break
-                if incoming.get("text") is not None:
-                    msg = decode_frame(incoming["text"])
-                    if msg.get("operator_id"):
-                        bound_operator = str(msg["operator_id"])
-                    msg_type = msg.get("type")
-                    if msg_type == "subscribe_telemetry":
-                        if push_task is not None:
-                            push_task.cancel()
-                        hz = float(msg.get("hz", 10.0))
-                        push_task = asyncio.create_task(_telemetry_loop(hz))
-                        resp = {"ok": True, "type": "subscribed", "hz": hz}
-                    elif msg_type == "unsubscribe_telemetry":
-                        if push_task is not None:
-                            push_task.cancel()
-                            push_task = None
-                        resp = {"ok": True, "type": "unsubscribed"}
-                    else:
-                        resp = handler.handle_message(msg, now=time.monotonic())
-                    await websocket.send_text(str(encode_frame(resp, binary=False)))
-                elif incoming.get("bytes") is not None:
-                    msg = decode_frame(incoming["bytes"])
-                    if msg.get("operator_id"):
-                        bound_operator = str(msg["operator_id"])
+                is_binary = incoming.get("bytes") is not None
+                raw_payload = incoming.get("bytes") if is_binary else incoming.get("text")
+                if raw_payload is None:
+                    continue
+                msg = decode_frame(raw_payload)
+                if msg.get("operator_id"):
+                    bound_operator = str(msg["operator_id"])
+                msg_type = str(msg.get("type", ""))
+                if chaos_config is not None and chaos_rng is not None:
+                    now_rel = time.monotonic()
+                    disconnect_now, drop_msg = should_drop_ws_frame(
+                        chaos_config,
+                        chaos_rng,
+                        now_rel,
+                        chaos_epoch_s,
+                        msg_type,
+                    )
+                    if disconnect_now:
+                        handler.on_operator_disconnect(
+                            bound_operator or handler.mock.lease.holder_id,
+                            now=now_rel,
+                        )
+                        await websocket.close(code=1011, reason="chaos_disconnect")
+                        break
+                    if drop_msg:
+                        continue
+                    if chaos_config.delay_ms > 0.0:
+                        await asyncio.sleep(chaos_config.delay_ms / 1000.0)
+
+                if not is_binary and msg_type == "subscribe_telemetry":
+                    if push_task is not None:
+                        push_task.cancel()
+                    hz = float(msg.get("hz", 10.0))
+                    push_task = asyncio.create_task(_telemetry_loop(hz))
+                    resp = {"ok": True, "type": "subscribed", "hz": hz}
+                elif not is_binary and msg_type == "unsubscribe_telemetry":
+                    if push_task is not None:
+                        push_task.cancel()
+                        push_task = None
+                    resp = {"ok": True, "type": "unsubscribed"}
+                else:
                     resp = handler.handle_message(msg, now=time.monotonic())
+
+                if is_binary:
                     raw = encode_frame(resp, binary=True)
                     assert isinstance(raw, bytes)
                     await websocket.send_bytes(raw)
+                else:
+                    await websocket.send_text(str(encode_frame(resp, binary=False)))
+
+                if (
+                    chaos_config is not None
+                    and chaos_rng is not None
+                    and msg_type not in {"subscribe_telemetry", "unsubscribe_telemetry"}
+                    and chaos_config.duplicate_rate > 0.0
+                    and chaos_rng.random() < chaos_config.duplicate_rate
+                ):
+                    dup_resp = handler.handle_message(msg, now=time.monotonic())
+                    if is_binary:
+                        dup_raw = encode_frame(dup_resp, binary=True)
+                        assert isinstance(dup_raw, bytes)
+                        await websocket.send_bytes(dup_raw)
+                    else:
+                        await websocket.send_text(str(encode_frame(dup_resp, binary=False)))
         except WebSocketDisconnect:
             pass
         finally:

@@ -517,3 +517,60 @@ def test_audit_idle_cpu_flags_breach() -> None:
     violations = audit_idle_cpu(samples, max_idle_cpu_pct=10.0)
     assert len(violations) == 1
     assert violations[0].rule == "idle-cpu-budget"
+
+
+def test_audit_catches_chaos_leak_in_robot_bucket(tmp_path: Path) -> None:
+    robot_file = tmp_path / "src" / "robot_1" / "ctrl" / "ctrl_node.py"
+    robot_file.parent.mkdir(parents=True)
+    robot_file.write_text(
+        """from romarionette.core.sim.bridge import Pose
+
+def drive(odom_is_slipped: bool = False) -> str:
+    topic = "/odom/chaos_slip"
+    return topic if odom_is_slipped else "/odom"
+""",
+        encoding="utf-8",
+    )
+    sim_file = tmp_path / "src" / "sim" / "sim_pkg" / "mux.py"
+    sim_file.parent.mkdir(parents=True)
+    sim_file.write_text('TOPIC = "/odom/chaos_slip"\n', encoding="utf-8")
+
+    cfg = _make_config(forbid_sim_deps_in=["shared", "robot_1", "robot_2"])
+    violations = audit_workspace(tmp_path, cfg)
+    leak_violations = [v for v in violations if v.rule == "no-chaos-leak"]
+    assert leak_violations
+    assert all(v.file == robot_file for v in leak_violations)
+    rules_msg = " ".join(v.message for v in leak_violations)
+    assert "romarionette" in rules_msg
+    assert "odom_is_slipped" in rules_msg
+    assert "chaos" in rules_msg
+
+
+def test_audit_catches_env_sniffing_and_silent_except(tmp_path: Path) -> None:
+    node_file = tmp_path / "src" / "robot_1" / "pkg" / "node.py"
+    node_file.parent.mkdir(parents=True)
+    node_file.write_text(
+        """import os
+
+def helper() -> str:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return "fake"
+    try:
+        return os.getenv("CI", "real")
+    except Exception:
+        pass
+    try:
+        return "ok"
+    except:
+        pass
+    return "done"
+""",
+        encoding="utf-8",
+    )
+    cfg = _make_config(forbid_sim_deps_in=["robot_1"])
+    violations = audit_workspace(tmp_path, cfg)
+    by_rule = [(v.line, v.rule) for v in violations]
+    assert (4, "no-env-sniffing") in by_rule
+    assert (7, "no-env-sniffing") in by_rule
+    assert (8, "no-silent-except") in by_rule
+    assert (12, "no-silent-except") in by_rule

@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 from ruamel.yaml import YAML, YAMLError
 
+from romarionette.core.sim.chaos.profiles import hydrate_chaos_profile
 from romarionette.core.workspace.codegen import (
     check_client_generated_freshness,
     check_generated_freshness,
@@ -16,7 +17,11 @@ from romarionette.core.workspace.codegen import (
     sync_generated,
 )
 from romarionette.core.workspace.refs import get_target_profile, sync_refs
-from romarionette.core.workspace.schema import load_client_config, load_workspace_config
+from romarionette.core.workspace.schema import (
+    MarionetteConfig,
+    load_client_config,
+    load_workspace_config,
+)
 from romarionette.core.workspace.skills import (
     MANAGED_PREFIX,
     check_agent_skills_freshness,
@@ -137,6 +142,14 @@ def patch_agents_md(workspace_root: Path, profile: str) -> Path:
         "",
         f"- **Active Target Profile:** `{profile}`",
         "- **Reference Index:** `.marionette/refs/INDEX.md`",
+        "",
+        "### Testing & Integrity Rules",
+        "",
+        "- **Strict phase separation:** Never modify test files and production code in the same task unless explicitly told to do so.",
+        "- **Stop and propose:** If an existing test appears outdated or contradicts the spec during an implementation task, STOP immediately without editing the test. Explain the conflict and wait for approval.",
+        "- **No implementation shortcuts:** Never hardcode test fixture values, branch on test/CI env vars (`PYTEST`, `CI`, `MOCK`), reference `chaos` topics in robot nodes, or swallow errors with silent `except: pass`.",
+        "- **Required verification:** Run `romarionette audit` and the full test suite before claiming completion. Do not cherry-pick subsets.",
+        "- **Honest reporting:** List exact files changed and any failing, skipped, or offline/mocked tests.",
         "",
         "### Skill Routing Table",
         "",
@@ -422,6 +435,63 @@ def _run_hardware_probes(
     return checks
 
 
+def _is_valid_ros_msg_type(msg_type: str) -> bool:
+    """Return True when ``msg_type`` matches ``pkg/msg/Name`` with non-empty segments."""
+    parts = msg_type.split("/")
+    return (
+        len(parts) == 3
+        and all(part != "" and part == part.strip() for part in parts)
+        and parts[1] == "msg"
+    )
+
+
+def _check_chaos_profiles(config: MarionetteConfig) -> DoctorCheck:
+    """Validate declared ``chaos.profiles`` relay topic syntax and runtime hydration."""
+    profiles = config.chaos.profiles
+    if not profiles:
+        return DoctorCheck(
+            name="chaos_profiles_valid",
+            ok=True,
+            detail="no chaos profiles declared",
+        )
+
+    issues: list[str] = []
+    for name, profile_cfg in profiles.items():
+        for idx, relay in enumerate(profile_cfg.relays):
+            if not relay.input_topic.startswith("/"):
+                issues.append(
+                    f"profile {name!r} relay[{idx}]: input_topic {relay.input_topic!r} must start with '/'"
+                )
+            if not relay.output_topic.startswith("/"):
+                issues.append(
+                    f"profile {name!r} relay[{idx}]: output_topic {relay.output_topic!r} must start with '/'"
+                )
+            if relay.input_topic == relay.output_topic:
+                issues.append(
+                    f"profile {name!r} relay[{idx}]: input_topic and output_topic must differ ({relay.input_topic!r})"
+                )
+            if not _is_valid_ros_msg_type(relay.msg_type):
+                issues.append(
+                    f"profile {name!r} relay[{idx}]: msg_type {relay.msg_type!r} must match 'pkg/msg/Name'"
+                )
+        try:
+            hydrate_chaos_profile(name, profile_cfg)
+        except Exception as exc:  # noqa: BLE001
+            issues.append(f"profile {name!r}: {exc}")
+
+    if issues:
+        return DoctorCheck(
+            name="chaos_profiles_valid",
+            ok=False,
+            detail="; ".join(issues),
+        )
+    return DoctorCheck(
+        name="chaos_profiles_valid",
+        ok=True,
+        detail=f"Validated {len(profiles)} chaos profile(s).",
+    )
+
+
 def run_doctor(
     workspace_root: Path,
     *,
@@ -499,6 +569,7 @@ def run_doctor(
                     detail=f"Valid marionette.yaml for project {config.project!r}.",
                 )
             )
+            checks.append(_check_chaos_profiles(config))
             generated_dir = workspace_root / ".marionette" / "generated"
             if generated_dir.exists():
                 is_fresh = check_generated_freshness(config, workspace_root)
@@ -591,6 +662,9 @@ def ready_workspace(
     patch_agents_md(workspace_root, config.target.profile)
     patch_claude_md(workspace_root)
     sync_agent_skills(workspace_root)
+    from romarionette.core.workspace.integrity_hook import sync_agent_hooks
+
+    sync_agent_hooks(workspace_root, config)
     if not ci:
         sync_refs(workspace_root, config.target.profile, ref_sources=config.refs.sources)
     sync_generated(config, workspace_root)

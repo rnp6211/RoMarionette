@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | `marionette.yaml` & `marionette-client.yaml` strict Pydantic schemas | **DONE** | `extra="forbid"`, P0–P3 priority aliases, `refs.sources` (robot & client) |
 | `init --role robot\|client --lang python\|typescript\|generic --ready/--no-ready` | **DONE** | Default `--no-ready`; auto-detects ROS packages & worlds |
-| `ready` refreshes `.gitignore`, `AGENTS.md`, `CLAUDE.md`, and all 12 bundled `marionette-*` skills in `.agents/skills/` + `.claude/skills/` | **DONE** | Works for both robot and client workspaces; `--ci` skips refs only |
+| `ready` refreshes `.gitignore`, `AGENTS.md`, `CLAUDE.md`, and all 13 bundled `marionette-*` skills in `.agents/skills/` + `.claude/skills/` | **DONE** | Works for both robot and client workspaces; `--ci` skips refs only |
 | `sync` SSoT codegen (ROS 2 YAMLs, `marionette_config.h`, `marionette.contract.json`, `marionette.types.ts`, `marionette.client.ts`) | **DONE** | Freshness verified by `doctor` |
 | `doctor --profile sim` | **DONE** | Manifest, Python, managed blocks, SSoT freshness |
 | `doctor --profile hw` | **DONE** | `/dev/marionette_*`, `/dev/video*`, `latency_timer`, `chronyc`/`timedatectl` |
@@ -64,7 +64,7 @@
 | 3 LTS Target Profiles (`humble-fortress`, `jazzy-harmonic`, `lyrical-jetty`) | **DONE** | Canonical Ubuntu/ROS/Gazebo/EOL table |
 | Read-only `.marionette/refs/` mirror + `INDEX.md` (3 sections + honest `NOT SYNCED` / `FAILED` status) | **DONE** | Auto-extracts `/opt/ros/$ROS_DISTRO` when present + `romarionette/` self-refs |
 | Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | Clients inherit `contract_source` `refs.sources`; graceful offline fallback |
-| 12 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-refs-lookup`) | **DONE** | Frontmatter `name`/`description` is the SSoT; `marionette-*` folders are always overwritten and pruned when unbundled |
+| 13 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-refs-lookup`, `marionette-testing-chaos`) | **DONE** | Frontmatter `name`/`description` is the SSoT; `marionette-*` folders are always overwritten and pruned when unbundled |
 | Cross-agent skill discovery: user skills in `.agents/skills/`, manifest-tracked mirrors in `.claude/skills/`, `CLAUDE.md` `@AGENTS.md` import, `romarionette skills list\|sync\|check`, doctor freshness checks, TUI `[k] Sync Skills` | **DONE** | No opt-out list; conflicts with hand-written `.claude` skills are reported, never overwritten |
 | Reproducible `repos.json` ref-corpus lockfile & multi-repo ROS mirror presets | **PLANNED (M4)** | Pin exact commit SHAs for full ROS 2 / Nav2 / Gazebo / TF2 reference corpora |
 
@@ -90,7 +90,7 @@
 | --- | --- | --- |
 | Zero-dep `SessionProfiler` (`cProfile`, `tracemalloc`, `/proc` scanner, SVG flamegraph & RSS/RTF timeline) + `evaluate_budgets()` | **DONE** | Automatic on every `--marionette-artifact-dir` run |
 | `DeepProfilerManager` (`--marionette-profile=deep` / `py-spy` live attach + honest `deep_profile_status.json`) | **DONE** | Records explicit `skipped` reason when binary or PIDs absent |
-| Deterministic `ChaosProxy`, `ChaosRelayQueue`, and lazy `Ros2ChaosRelay` | **DONE** | Reproducible seeded latency/jitter/drop via `/clock` |
+| Full 6-Domain Chaos Engine (`ChaosEngine`, `ChaosProfile`, `ChaosSession`, Network + `AgentLinkChaosConfig`, Perception image/detection, Physics/Sensors odom/IMU/LaserScan, Actuation `cmd_vel`, Process/Timestamps/ComputeStress, Gazebo Environment obstacles/wrenches/skids, `Ros2ChaosRelayManager`, `--chaos`/`--chaos-seed`, `compare --chaos-a/--chaos-b`, `chaos_applied`, `marionette-testing-chaos`) | **DONE** | Reproducible seeded `/clock` sim-time fault injection across Tier 1, Tier 2, Client, Agent, and CLI A/B compare |
 | Static `audit` (wall-clock, forbidden imports, 4-bucket boundaries, gated debug pubs, `BEST_EFFORT` QoS, tight spin loops, SDF `<mesh>` collision, topic drift, unthrottled callback logs, `--changed`) | **DONE** | Runs in seconds without Gazebo |
 
 ### §4.5 Forensic Artifacts, Native `.mcap`, Perception Eval & Ledger

@@ -11,6 +11,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
         ffmpeg \
+        libgl1-mesa-dri \
+        libegl1-mesa \
         ros-humble-ros-gz-sim \
         ros-humble-ros-gz-bridge \
         python3-colcon-common-extensions \

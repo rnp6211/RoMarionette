@@ -31,8 +31,8 @@ _ROBOT_HELP_TEXT = (
     "Actions\n"
     "  r  Ready    s  Sync     a  Audit    d  Doctor   e  Soft E-Stop\n"
     "  t  Dry-Run  c  Coverage m  --changed x Run All  n  Sample Now\n"
-    "  v  Render   p  Compare  g  Auto-Ref f  RefsSync k  SyncSkills\n"
-    "  i  INDEX.md ?  Help     q  Quit"
+    "  z  Chaos    v  Render   p  Compare   g  Auto-Ref f  RefsSync\n"
+    "  k  SyncSkls i  INDEX.md ?  Help      q  Quit"
 )
 
 
@@ -121,7 +121,13 @@ def _build_robot_app(workspace_root: Path) -> Any:
             "#btn-skills-sync",
             "#btn-help",
         ),
-        "tests": ("#btn-test-dry", "#btn-coverage", "#btn-test-changed", "#btn-test-all"),
+        "tests": (
+            "#btn-test-dry",
+            "#btn-coverage",
+            "#btn-test-changed",
+            "#btn-test-all",
+            "#btn-cycle-chaos",
+        ),
         "profiler": ("#btn-prof-sample", "#btn-prof-auto"),
         "artifacts": ("#btn-artifact-render", "#btn-artifact-compare"),
         "dev_refs": ("#btn-refs-sync", "#btn-show-index", "#btn-dev-refresh"),
@@ -159,6 +165,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
             Binding("t", "run_action('test_dry')", "Test"),
             Binding("m", "run_action('test_changed')", "--changed", show=False),
             Binding("x", "run_action('test_all')", "Run All", show=False),
+            Binding("z", "cycle_chaos", "Chaos", show=False),
             Binding("n", "refresh_active", "Sample", show=False),
             Binding("v", "artifact_render", "Render", show=False),
             Binding("p", "artifact_compare", "Compare", show=False),
@@ -188,6 +195,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             self._spinner_idx: int = 0
             self._active_task_label: str | None = None
             self._active_task_started: float = 0.0
+            self._chaos_profiles: list[str] = []
+            self._selected_chaos_profile: str | None = None
 
         def compose(self) -> ComposeResult:
             yield Header(show_clock=True)
@@ -212,7 +221,7 @@ def _build_robot_app(workspace_root: Path) -> Any:
 
                 with TabPane(tests.TAB_TITLE, id=tests.TAB_ID):
                     yield Static(
-                        "Deterministic wave plan & @covers badges  •  [t] Dry-Run  [c] Coverage",
+                        "Deterministic wave plan & @covers badges  •  [t] Dry-Run  [c] Coverage  [z] Chaos",
                         classes="tab-hint",
                     )
                     with Horizontal(classes="toolbar"):
@@ -220,6 +229,10 @@ def _build_robot_app(workspace_root: Path) -> Any:
                         yield _cmd_button("[c] Coverage", button_id="btn-coverage")
                         yield _cmd_button("[m] --changed", button_id="btn-test-changed")
                         yield _cmd_button("[x] Run All", button_id="btn-test-all")
+                        yield _cmd_button(
+                            tests.format_chaos_button_label(self._selected_chaos_profile),
+                            button_id="btn-cycle-chaos",
+                        )
                     yield Static("Contracts & Coverage", classes="panel-title")
                     yield DataTable(id="tests-table", cursor_type="row")
                     yield Static("Test Runner Output", classes="panel-title")
@@ -352,6 +365,13 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 for chk in data.checks:
                     table.add_row(_status_badge("OK" if chk.ok else "FAIL"), chk.name, chk.detail)
             elif tab_id == "tests":
+                self._chaos_profiles = list(data.chaos_profiles)
+                if (
+                    self._selected_chaos_profile is not None
+                    and self._selected_chaos_profile not in self._chaos_profiles
+                ):
+                    self._selected_chaos_profile = None
+                    self._sync_chaos_button_and_mirror()
                 table = self.query_one("#tests-table", DataTable)
                 table.clear()
                 for row in data.rows:
@@ -511,9 +531,33 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 self._auto_timer.stop()
                 self._auto_timer = None
 
+        def _tests_mirror_command(self) -> str:
+            return tests.build_tests_cli_command(
+                dry_run=True,
+                chaos_profile=self._selected_chaos_profile,
+            )
+
+        def _sync_chaos_button_and_mirror(self) -> None:
+            from rich.text import Text
+
+            btn = self.query_one("#btn-cycle-chaos", Button)
+            btn.label = Text(tests.format_chaos_button_label(self._selected_chaos_profile))
+            if self._active_tab_id() == "tests":
+                self._set_mirror_bar(self._tests_mirror_command())
+
+        def action_cycle_chaos(self) -> None:
+            if not self._chaos_profiles and "tests" not in self._loaded_tabs:
+                self._chaos_profiles = tests.load_chaos_profiles(self._workspace_root)
+            self._selected_chaos_profile = tests.cycle_chaos_profile(
+                self._selected_chaos_profile,
+                self._chaos_profiles,
+            )
+            self._sync_chaos_button_and_mirror()
+
         def action_select_tab(self, tab_id: str) -> None:
             self.query_one(TabbedContent).active = tab_id
-            self._set_mirror_bar(mirror_command(tab_id))
+            cmd = self._tests_mirror_command() if tab_id == "tests" else mirror_command(tab_id)
+            self._set_mirror_bar(cmd)
             self._sync_profiler_auto_timer(tab_id)
             self._request_tab_load(tab_id)
             self._focus_active_table(tab_id)
@@ -656,6 +700,13 @@ def _build_robot_app(workspace_root: Path) -> Any:
             title, cli_cmd = _ROBOT_ACTION_META.get(
                 action_name, (action_name, f"romarionette {action_name}")
             )
+            chaos_profile = self._selected_chaos_profile
+            if action_name == "test_dry":
+                cli_cmd = tests.build_tests_cli_command(dry_run=True, chaos_profile=chaos_profile)
+            elif action_name == "test_changed":
+                cli_cmd = tests.build_tests_cli_command(changed=True, chaos_profile=chaos_profile)
+            elif action_name == "test_all":
+                cli_cmd = tests.build_tests_cli_command(chaos_profile=chaos_profile)
             self._set_mirror_bar(cli_cmd)
             self._start_spinner(title)
             banner = f"▶ Starting {title} ($ {cli_cmd})..."
@@ -667,13 +718,13 @@ def _build_robot_app(workspace_root: Path) -> Any:
             else:
                 self.query_one("#tests-log", RichLog).write(banner)
             self.run_worker(
-                lambda: self._execute_action_bg(action_name),
+                lambda: self._execute_action_bg(action_name, chaos_profile=chaos_profile),
                 thread=True,
                 exclusive=True,
                 group="cockpit-action",
             )
 
-        def _execute_action_bg(self, action_name: str) -> None:
+        def _execute_action_bg(self, action_name: str, *, chaos_profile: str | None = None) -> None:
             if action_name in {"ready", "sync", "audit", "doctor", "estop", "skills_sync"}:
                 result = control.run_control_action(self._workspace_root, action_name)
                 log_id = "#control-log"
@@ -687,15 +738,19 @@ def _build_robot_app(workspace_root: Path) -> Any:
                 log_id = "#dev-preview"
                 dirty = {"dev_refs"}
             elif action_name == "test_dry":
-                result = tests.run_tests_action(self._workspace_root, dry_run=True)
+                result = tests.run_tests_action(
+                    self._workspace_root, dry_run=True, chaos_profile=chaos_profile
+                )
                 log_id = "#tests-log"
                 dirty = {"tests"}
             elif action_name == "test_changed":
-                result = tests.run_tests_action(self._workspace_root, changed=True)
+                result = tests.run_tests_action(
+                    self._workspace_root, changed=True, chaos_profile=chaos_profile
+                )
                 log_id = "#tests-log"
                 dirty = {"tests", "artifacts", "profiler"}
             else:
-                result = tests.run_tests_action(self._workspace_root)
+                result = tests.run_tests_action(self._workspace_root, chaos_profile=chaos_profile)
                 log_id = "#tests-log"
                 dirty = {"tests", "artifacts", "profiler"}
 
@@ -876,6 +931,8 @@ def _build_robot_app(workspace_root: Path) -> Any:
             }
             if bid in mapping:
                 self.action_run_action(mapping[bid])
+            elif bid == "btn-cycle-chaos":
+                self.action_cycle_chaos()
             elif bid == "btn-help":
                 self.action_toggle_help()
             elif bid == "btn-prof-sample":
@@ -915,7 +972,10 @@ def _build_robot_app(workspace_root: Path) -> Any:
         def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
             pane_id = event.pane.id
             if pane_id is not None and pane_id in _TAB_BY_ID:
-                self._set_mirror_bar(mirror_command(pane_id))
+                cmd = (
+                    self._tests_mirror_command() if pane_id == "tests" else mirror_command(pane_id)
+                )
+                self._set_mirror_bar(cmd)
                 self._sync_profiler_auto_timer(pane_id)
                 self._request_tab_load(pane_id)
 

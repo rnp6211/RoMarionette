@@ -13,7 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from romarionette.core.artifacts.evidence import stitch_comparison_video
-from romarionette.core.testing.orchestrator import TestRunConfig, run_test_session
+from romarionette.core.testing.orchestrator import (
+    TestRunConfig,
+    run_test_session,
+    validate_chaos_profile,
+)
 from romarionette.core.workspace.schema import MarionetteConfig
 
 _T_CRIT_95: dict[int, float] = {
@@ -138,11 +142,43 @@ class ComparisonReport:
     video_status: dict[str, Any] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CompareConfig:
+    """Options controlling an interleaved statistical A/B comparison run."""
+
+    base_ref: str | None = None
+    cand_ref: str | None = None
+    base_config: Path | None = None
+    cand_config: Path | None = None
+    chaos_a: str | None = None
+    chaos_b: str | None = None
+    chaos_seed: int | None = None
+    rounds: int = 3
+    suite: str | None = None
+    tier: int | str | None = None
+    output_dir: Path | None = None
+    allow_dual_diff: bool = False
+    render_video: bool = False
+    no_slate: bool = False
+
+
+def normalize_chaos_axis(value: str | None) -> str | None:
+    """Normalize ``None``, ``""``, or ``"none"`` (case-insensitive) to ``None``."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower() == "none":
+        return None
+    return cleaned
+
+
 def validate_compare_axes(
     base_code_ref: str | None,
     cand_code_ref: str | None,
     base_config: Path | None,
     cand_config: Path | None,
+    chaos_a: str | None = None,
+    chaos_b: str | None = None,
     *,
     allow_dual_diff: bool = False,
 ) -> None:
@@ -151,11 +187,20 @@ def validate_compare_axes(
     cfg_differs = (str(base_config) if base_config else "") != (
         str(cand_config) if cand_config else ""
     )
-    if code_differs and cfg_differs and not allow_dual_diff:
+    norm_a = normalize_chaos_axis(chaos_a)
+    norm_b = normalize_chaos_axis(chaos_b)
+    chaos_differs = norm_a != norm_b
+    differing_axes: list[str] = []
+    if code_differs:
+        differing_axes.append(f"code {base_code_ref!r} vs {cand_code_ref!r}")
+    if cfg_differs:
+        differing_axes.append(f"config {base_config!r} vs {cand_config!r}")
+    if chaos_differs:
+        differing_axes.append(f"chaos {norm_a!r} vs {norm_b!r}")
+    if len(differing_axes) > 1 and not allow_dual_diff:
         raise ValueError(
-            f"dual-axis diff rejected (code {base_code_ref!r} vs {cand_code_ref!r} AND "
-            f"config {base_config!r} vs {cand_config!r}); bisect one axis at a time "
-            "or pass --allow-dual-diff."
+            f"dual-axis diff rejected ({' AND '.join(differing_axes)}); "
+            "bisect one axis at a time or pass --allow-dual-diff."
         )
 
 
@@ -385,18 +430,28 @@ def build_comparison_report(
     )
 
 
-def _load_bundle_run_dict(bundle_dir: Path) -> dict[str, Any]:
-    summary_path = bundle_dir / "summary.json"
+def _resolve_suite_bundle_dir(bundle_dir: Path, suite: str | None) -> Path:
+    """Return ``bundle_dir / suite`` when present so orchestrator wrappers resolve real artifacts."""
+    if suite:
+        candidate = bundle_dir / suite
+        if candidate.is_dir():
+            return candidate
+    return bundle_dir
+
+
+def _load_bundle_run_dict(bundle_dir: Path, *, suite: str | None = None) -> dict[str, Any]:
+    target_dir = _resolve_suite_bundle_dir(bundle_dir, suite)
+    summary_path = target_dir / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
-    exp_path = bundle_dir / "expectations.json"
+    exp_path = target_dir / "expectations.json"
     exp = json.loads(exp_path.read_text(encoding="utf-8")) if exp_path.is_file() else {}
-    steps_path = bundle_dir / "steps.json"
+    steps_path = target_dir / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8")) if steps_path.is_file() else []
-    prof_path = bundle_dir / "profiles" / "summary.json"
+    prof_path = target_dir / "profiles" / "summary.json"
     prof = json.loads(prof_path.read_text(encoding="utf-8")) if prof_path.is_file() else {}
     exp_summary = exp.get("summary") or {}
     return {
-        "suite": summary.get("suite", bundle_dir.name),
+        "suite": summary.get("suite", target_dir.name),
         "passed": bool(summary.get("passed", False)),
         "sim_time_s": float(summary.get("sim_time_s", 0.0)),
         "rtf_mean": prof.get("rtf_mean"),
@@ -449,6 +504,21 @@ def _remove_git_worktree(repo_root: Path, dest: Path) -> None:
     )
 
 
+def _format_compare_label(
+    ref: str | None,
+    chaos_profile: str | None,
+    *,
+    default: str,
+    chaos_active: bool,
+) -> str:
+    if not chaos_active:
+        return ref or default
+    chaos_tag = f"chaos:{chaos_profile}" if chaos_profile is not None else "clean"
+    if ref:
+        return f"{ref} ({chaos_tag})"
+    return chaos_tag
+
+
 def run_ab_comparison(
     workspace_root: Path,
     config: MarionetteConfig,
@@ -457,9 +527,14 @@ def run_ab_comparison(
     cand_ref: str | None = None,
     base_config: Path | None = None,
     cand_config: Path | None = None,
+    chaos_a: str | None = None,
+    chaos_b: str | None = None,
+    chaos_seed: int | None = None,
     rounds: int = 3,
     suite: str | None = None,
     tier: int | str | None = None,
+    attach: bool = False,
+    backend: str | None = None,
     output_dir: Path | None = None,
     allow_dual_diff: bool = False,
     render_video: bool = False,
@@ -469,8 +544,18 @@ def run_ab_comparison(
     """Execute interleaved baseline vs candidate rounds and write comparison artifacts."""
     if rounds < 1:
         raise ValueError(f"rounds must be >= 1, got {rounds!r}")
+    norm_a = normalize_chaos_axis(chaos_a)
+    norm_b = normalize_chaos_axis(chaos_b)
+    validate_chaos_profile(config, norm_a)
+    validate_chaos_profile(config, norm_b)
     validate_compare_axes(
-        base_ref, cand_ref, base_config, cand_config, allow_dual_diff=allow_dual_diff
+        base_ref,
+        cand_ref,
+        base_config,
+        cand_config,
+        norm_a,
+        norm_b,
+        allow_dual_diff=allow_dual_diff,
     )
 
     out_root = (
@@ -508,13 +593,17 @@ def run_ab_comparison(
                     TestRunConfig(
                         suite=suite,
                         tier=tier,
+                        attach=attach,
+                        backend=backend,
                         output_dir=b_dir,
                         git_commit=base_ref or "local",
                         render_media=render_video and r == rounds,
+                        chaos_profile=norm_a,
+                        chaos_seed=chaos_seed,
                     ),
                     runner=runner,
                 )
-                base_runs.append(_load_bundle_run_dict(b_dir))
+                base_runs.append(_load_bundle_run_dict(b_dir, suite=suite))
                 last_base_dir = b_dir
 
                 run_test_session(
@@ -523,24 +612,38 @@ def run_ab_comparison(
                     TestRunConfig(
                         suite=suite,
                         tier=tier,
+                        attach=attach,
+                        backend=backend,
                         output_dir=c_dir,
                         git_commit=cand_ref or "local",
                         render_media=render_video and r == rounds,
+                        chaos_profile=norm_b,
+                        chaos_seed=chaos_seed,
                     ),
                     runner=runner,
                 )
-                cand_runs.append(_load_bundle_run_dict(c_dir))
+                cand_runs.append(_load_bundle_run_dict(c_dir, suite=suite))
                 last_cand_dir = c_dir
         finally:
             for wt in created_wts:
                 _remove_git_worktree(workspace_root, wt)
 
+    chaos_active = norm_a is not None or norm_b is not None
+    base_label = _format_compare_label(
+        base_ref, norm_a, default="local-base", chaos_active=chaos_active
+    )
+    cand_label = _format_compare_label(
+        cand_ref, norm_b, default="local-cand", chaos_active=chaos_active
+    )
+
     video_status: dict[str, Any] | None = None
     if render_video and last_base_dir and last_cand_dir:
+        base_vid_dir = _resolve_suite_bundle_dir(last_base_dir, suite)
+        cand_vid_dir = _resolve_suite_bundle_dir(last_cand_dir, suite)
         video_status = stitch_comparison_video(
-            last_cand_dir / "evidence.mp4",
-            last_base_dir / "evidence.mp4",
-            slate_title=f"BASELINE ({base_ref or 'local'})",
+            cand_vid_dir / "evidence.mp4",
+            base_vid_dir / "evidence.mp4",
+            slate_title=f"BASELINE ({base_label if chaos_active else (base_ref or 'local')})",
             out_mp4=out_root / "comparison.mp4",
             no_slate=no_slate,
         )
@@ -549,8 +652,8 @@ def run_ab_comparison(
         suite or config.project,
         base_runs,
         cand_runs,
-        base_label=base_ref or "local-base",
-        cand_label=cand_ref or "local-cand",
+        base_label=base_label,
+        cand_label=cand_label,
         expected_rounds=rounds,
         video_status=video_status,
     )
@@ -607,11 +710,13 @@ def write_comparison_artifacts(output_dir: Path, report: ComparisonReport) -> di
 
 
 __all__ = [
+    "CompareConfig",
     "ComparisonReport",
     "MetricSummary",
     "StepDiff",
     "build_comparison_report",
     "compare_artifact_bundles",
+    "normalize_chaos_axis",
     "run_ab_comparison",
     "validate_compare_axes",
     "write_comparison_artifacts",

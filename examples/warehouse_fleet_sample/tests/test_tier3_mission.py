@@ -3,10 +3,31 @@
 from __future__ import annotations
 
 from romarionette.core.sim.bridge import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers("mission", "full_docking_mission", tier=3)
+def _wait_entity_at_rest(marionette_sim, entity: str, *, target_x: float) -> None:
+    first_p = marionette_sim._backend.pose(entity)
+    prev_state = [first_p.x if first_p is not None else 0.0, marionette_sim.sim_time()]
+
+    def _at_rest() -> bool:
+        p = marionette_sim._backend.pose(entity)
+        now_t = marionette_sim.sim_time()
+        if p is None or now_t - prev_state[1] < 0.1:
+            return False
+        settled = abs(p.x - target_x) <= 0.03 and abs(p.x - prev_state[0]) <= 0.001
+        prev_state[0] = p.x
+        prev_state[1] = now_t
+        return settled
+
+    marionette_sim.wait_until(
+        _at_rest,
+        sim_timeout_s=5.0,
+        description=f"{entity} stationary at dock target",
+    )
+
+
+@marionette_covers("mission", "full_docking_mission", tier=3)
 def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
     odom_topic = marionette_topics["odom"]
     beacons_topic = marionette_topics["beacons"]
@@ -62,6 +83,10 @@ def test_full_docking_mission(marionette_sim, marionette_topics) -> None:
                     sim_timeout_s=15.0,
                     description="rover_beta reaching dock zone",
                 ),
+            )
+            .step(
+                "settle_at_rest",
+                lambda: _wait_entity_at_rest(marionette_sim, "rover_beta", target_x=1.0),
             )
             .step(
                 "verify_arrival",

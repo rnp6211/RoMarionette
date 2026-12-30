@@ -51,6 +51,7 @@ class HudSnapshot:
     expectations_failed: int = 0
     ros_errors: int = 0
     last_notable: str = ""
+    active_chaos: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +85,10 @@ class EvidenceFrame:
     perception_boxes: dict[str, Any] | None = None
     checks: list[dict[str, Any]] = field(default_factory=list)
     expected_targets: list[dict[str, Any]] = field(default_factory=list)
-    step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception"
+    dynamic_shapes: list[MapShape] = field(default_factory=list)
+    estimated_poses: dict[str, Pose] = field(default_factory=dict)
+    chaos_overlays: list[dict[str, Any]] = field(default_factory=list)
+    step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception" | "chaos" | "recovery"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
@@ -105,6 +109,12 @@ class EvidenceFrame:
         }
         if self.pose_history:
             data["pose_history"] = self.pose_history
+        if self.dynamic_shapes:
+            data["dynamic_shapes"] = [asdict(s) for s in self.dynamic_shapes]
+        if self.estimated_poses:
+            data["estimated_poses"] = {k: asdict(v) for k, v in self.estimated_poses.items()}
+        if self.chaos_overlays:
+            data["chaos_overlays"] = list(self.chaos_overlays)
         return data
 
     @classmethod
@@ -122,6 +132,7 @@ class EvidenceFrame:
             expectations_failed=int(hud_raw.get("expectations_failed", 0)),
             ros_errors=int(hud_raw.get("ros_errors", 0)),
             last_notable=str(hud_raw.get("last_notable", "")),
+            active_chaos=[str(x) for x in (hud_raw.get("active_chaos") or [])],
         )
         poses: dict[str, Pose] = {}
         for entity, raw_pose in (data.get("poses") or {}).items():
@@ -148,6 +159,35 @@ class EvidenceFrame:
             if isinstance(callout_raw, dict)
             else None
         )
+        dynamic_shapes = [
+            MapShape(
+                name=str(s.get("name", "dynamic")),
+                kind=str(s.get("kind", "box")),
+                x=float(s.get("x", 0.0)),
+                y=float(s.get("y", 0.0)),
+                yaw=float(s.get("yaw", 0.0)),
+                width=float(s.get("width", 0.0)),
+                depth=float(s.get("depth", 0.0)),
+                radius=float(s.get("radius", 0.0)),
+                is_floor=bool(s.get("is_floor", False)),
+                is_static=bool(s.get("is_static", True)),
+            )
+            for s in (data.get("dynamic_shapes") or [])
+            if isinstance(s, dict)
+        ]
+        estimated_poses = {
+            str(k): Pose(
+                x=float(v.get("x", 0.0)),
+                y=float(v.get("y", 0.0)),
+                z=float(v.get("z", 0.0)),
+                yaw=float(v.get("yaw", 0.0)),
+            )
+            for k, v in (data.get("estimated_poses") or {}).items()
+            if isinstance(v, dict)
+        }
+        chaos_overlays = [
+            dict(item) for item in (data.get("chaos_overlays") or []) if isinstance(item, dict)
+        ]
         return cls(
             frame_idx=int(data.get("frame_idx", 0)),
             sim_time_s=float(data.get("sim_time_s", 0.0)),
@@ -162,6 +202,9 @@ class EvidenceFrame:
             perception_boxes=data.get("perception_boxes"),
             checks=list(data.get("checks") or []),
             expected_targets=list(data.get("expected_targets") or []),
+            dynamic_shapes=dynamic_shapes,
+            estimated_poses=estimated_poses,
+            chaos_overlays=chaos_overlays,
             step_event=str(data.get("step_event", "motion")),
         )
 
@@ -276,6 +319,9 @@ class EvidenceRecorder:
         perception_boxes: dict[str, Any] | None = None,
         checks: list[dict[str, Any]] | None = None,
         expected_targets: list[dict[str, Any]] | None = None,
+        dynamic_shapes: list[MapShape] | None = None,
+        estimated_poses: dict[str, Pose] | None = None,
+        chaos_overlays: list[dict[str, Any]] | None = None,
         step_event: str = "motion",
     ) -> EvidenceFrame:
         """Append a new ``EvidenceFrame`` and return it."""
@@ -293,6 +339,9 @@ class EvidenceRecorder:
             perception_boxes=perception_boxes,
             checks=list(checks or []),
             expected_targets=list(expected_targets or []),
+            dynamic_shapes=list(dynamic_shapes or []),
+            estimated_poses=dict(estimated_poses or {}),
+            chaos_overlays=[dict(item) for item in (chaos_overlays or [])],
             step_event=step_event,
         )
         self.frames.append(frame)
@@ -331,7 +380,7 @@ def sample_evidence_frames(
             or frame.keyframe
             or frame.callout is not None
             or frame.hold_s > 0
-            or frame.step_event in {"step_end", "fail", "perception"}
+            or frame.step_event in {"step_end", "fail", "perception", "chaos", "recovery"}
         ):
             priority.append(idx)
 
@@ -346,6 +395,16 @@ def sample_evidence_frames(
             if len(chosen_indices) >= max_tiles:
                 break
             if frames[idx].callout is not None and idx not in chosen_indices:
+                chosen_indices.append(idx)
+        for idx in priority:
+            if len(chosen_indices) >= max_tiles:
+                break
+            if frames[idx].step_event == "recovery" and idx not in chosen_indices:
+                chosen_indices.append(idx)
+        for idx in priority:
+            if len(chosen_indices) >= max_tiles:
+                break
+            if frames[idx].step_event == "chaos" and idx not in chosen_indices:
                 chosen_indices.append(idx)
         chosen_indices.sort()
         return [frames[i] for i in chosen_indices[:max_tiles]]
@@ -381,6 +440,10 @@ def _compute_world_bounds(
         if frame.callout and frame.callout.target_pose:
             xs.append(float(frame.callout.target_pose.get("x", 0.0)))
             ys.append(float(frame.callout.target_pose.get("y", 0.0)))
+        for shape in frame.dynamic_shapes:
+            r = shape.radius if shape.kind != "box" else max(shape.width, shape.depth) * 0.5
+            xs.extend([shape.x - r, shape.x + r])
+            ys.extend([shape.y - r, shape.y + r])
 
     if not xs or not ys:
         # Fall back to static shapes if there are no active robot poses.
@@ -458,6 +521,10 @@ def _status_badge_info(frame: EvidenceFrame) -> tuple[str, str, str]:
         frame.perception_boxes is not None and frame.hud.expectations_failed == 0
     ):
         return ("PASS", "#16a34a", "pass")
+    if frame.step_event == "recovery":
+        return ("RECOVER", "#10b981", "recovery")
+    if frame.step_event == "chaos":
+        return ("CHAOS", "#d97706", "chaos")
     if frame.step_event == "step_start":
         return ("START", "#0284c7", "run")
     return ("OK", "#16a34a", "pass")
@@ -517,3 +584,153 @@ def _robot_polygon_points(
     hw, hh = rw * 0.5, rh * 0.5
     corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
     return [(cx + dx * cos_y - dy * sin_y, cy + dx * sin_y + dy * cos_y) for dx, dy in corners]
+
+
+Rect = tuple[float, float, float, float]
+
+
+def rects_overlap(a: Rect, b: Rect, pad: float = 2.0) -> bool:
+    """Return True when two axis-aligned rectangles intersect (expanded by ``pad``)."""
+    return not (
+        a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1]
+    )
+
+
+def _overlap_area(a: Rect, b: Rect) -> float:
+    w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    return w * h
+
+
+def _clamp_rect(rect: Rect, viewport: Rect) -> Rect:
+    x0, y0, x1, y1 = rect
+    vx0, vy0, vx1, vy1 = viewport
+    w = x1 - x0
+    h = y1 - y0
+    nx0 = max(vx0 + 2.0, min(vx1 - 2.0 - w, x0))
+    ny0 = max(vy0 + 2.0, min(vy1 - 2.0 - h, y0))
+    return (nx0, ny0, nx0 + w, ny0 + h)
+
+
+def place_label_box(
+    anchor_x: float,
+    anchor_y: float,
+    box_w: float,
+    box_h: float,
+    occupied: list[Rect],
+    viewport: Rect,
+    *,
+    anchor_half_w: float = 0.0,
+    anchor_half_h: float = 0.0,
+) -> Rect:
+    """Place a label box near ``(anchor_x, anchor_y)`` avoiding ``occupied`` rects."""
+    gap = 5.0
+    hw = box_w * 0.5
+    hh = box_h * 0.5
+    candidates: list[Rect] = [
+        # top
+        (
+            anchor_x - hw,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x + hw,
+            anchor_y - anchor_half_h - gap,
+        ),
+        # bottom
+        (
+            anchor_x - hw,
+            anchor_y + anchor_half_h + gap,
+            anchor_x + hw,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+        # right
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y - hh,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y + hh,
+        ),
+        # left
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y - hh,
+            anchor_x - anchor_half_w - gap,
+            anchor_y + hh,
+        ),
+        # top-far / bottom-far
+        (
+            anchor_x - hw,
+            anchor_y - anchor_half_h - gap * 4 - box_h,
+            anchor_x + hw,
+            anchor_y - anchor_half_h - gap * 4,
+        ),
+        (
+            anchor_x - hw,
+            anchor_y + anchor_half_h + gap * 4,
+            anchor_x + hw,
+            anchor_y + anchor_half_h + gap * 4 + box_h,
+        ),
+        # diagonals
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y - anchor_half_h - gap,
+        ),
+        (
+            anchor_x + anchor_half_w + gap,
+            anchor_y + anchor_half_h + gap,
+            anchor_x + anchor_half_w + gap + box_w,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y - anchor_half_h - gap - box_h,
+            anchor_x - anchor_half_w - gap,
+            anchor_y - anchor_half_h - gap,
+        ),
+        (
+            anchor_x - anchor_half_w - gap - box_w,
+            anchor_y + anchor_half_h + gap,
+            anchor_x - anchor_half_w - gap,
+            anchor_y + anchor_half_h + gap + box_h,
+        ),
+    ]
+    best_rect: Rect | None = None
+    best_penalty = float("inf")
+    for raw in candidates:
+        rect = _clamp_rect(raw, viewport)
+        if not any(rects_overlap(rect, occ, pad=2.0) for occ in occupied):
+            occupied.append(rect)
+            return rect
+        penalty = sum(_overlap_area(rect, occ) for occ in occupied)
+        if penalty < best_penalty:
+            best_penalty = penalty
+            best_rect = rect
+    chosen = best_rect if best_rect is not None else _clamp_rect(candidates[0], viewport)
+    occupied.append(chosen)
+    return chosen
+
+
+def _arrowhead_points(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    *,
+    length: float = 9.0,
+    width: float = 6.0,
+) -> list[tuple[float, float]]:
+    """Return 3 triangle vertices for a filled arrowhead pointing from ``(x1,y1)`` to ``(x2,y2)``."""
+    dx = x2 - x1
+    dy = y2 - y1
+    mag = math.hypot(dx, dy)
+    if mag < 1e-6:
+        return [(x2, y2), (x2, y2), (x2, y2)]
+    ux, uy = dx / mag, dy / mag
+    px, py = -uy, ux
+    bx, by = x2 - ux * length, y2 - uy * length
+    return [
+        (x2, y2),
+        (bx + px * width * 0.5, by + py * width * 0.5),
+        (bx - px * width * 0.5, by - py * width * 0.5),
+    ]

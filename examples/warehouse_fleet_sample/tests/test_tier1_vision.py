@@ -6,20 +6,20 @@ import sys
 from pathlib import Path
 
 from romarionette.core.artifacts.recorder import load_recorded_events
-from romarionette.core.sim.chaos import ChaosConfig, ChaosProxy
+from romarionette.core.sim.chaos import NetworkFaultConfig, NetworkFaultEngine
 from romarionette.core.sim.harness import MarionetteBagHelper
 from romarionette.core.testing.perception_eval import BoundingBox
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 
-from beacon_tracker import BeaconTracker
-from box_merger import merge_occluded_boxes
+from beacon_vision.beacon_tracker import BeaconTracker
+from fleet_common.box_merger import merge_occluded_boxes
 
 
-@covers("vision", "beacon_occlusion_merge", tier=1)
+@marionette_covers("vision", "beacon_occlusion_merge", tier=1)
 def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
     merged = merge_occluded_boxes([(10, 10, 40, 80), (50, 10, 80, 80)], max_gap=15.0)
     assert merged == [(10, 10, 80, 80)]
@@ -60,10 +60,12 @@ def test_beacon_occlusion_merge(marionette_assert, marionette_expect) -> None:
     marionette_assert.assert_in_range(0.95, 0.0, 1.0, label="confidence")
 
 
-@covers("vision", "beacon_tracker_stability", tier=1)
+@marionette_covers("vision", "beacon_tracker_stability", tier=1)
 def test_beacon_tracker_stability() -> None:
     tracker = BeaconTracker(max_lost_frames=3, decay=0.85)
-    chaos = ChaosProxy(ChaosConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42))
+    chaos = NetworkFaultEngine(
+        NetworkFaultConfig(latency_ms=25.0, jitter_ms=5.0, drop_rate=0.2, seed=42)
+    )
     assert tracker.update((1.0, 0.0, 0.5), dt=0.1) == (1.0, 0.0, 0.5)
     assert tracker.update((1.1, 0.0, 0.5), dt=0.1) == (1.1, 0.0, 0.5)
 
@@ -72,7 +74,7 @@ def test_beacon_tracker_stability() -> None:
     assert coasted is not None and coasted[0] > 1.1
     assert 0.0 < tracker.confidence < 1.0
 
-    # Verify chaos proxy introduces deterministic latency/drops
-    outcomes = [chaos.apply(float(i) * 0.1) for i in range(10)]
-    assert any(t is not None for t in outcomes)
-    assert any(t is None for t in outcomes)
+    # Verify network fault engine introduces deterministic latency/drops
+    outcomes = [chaos.apply(float(i) * 0.1, f"frame-{i}") for i in range(30)]
+    assert any(deliveries for deliveries in outcomes)
+    assert any(not deliveries for deliveries in outcomes)

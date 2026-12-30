@@ -2,6 +2,7 @@
 
 import ast
 import os
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,8 @@ _FORBIDDEN_SIM_DEP_PREFIXES = ("ros_gz_", "gazebo_", "sim_")
 _WAIT_CALL_NAMES = frozenset({"wait_sim", "wait_until", "spin_once"})
 _COLLISION_XML_SUFFIXES = frozenset({".sdf", ".urdf", ".xacro"})
 _TOPIC_SEARCH_SUFFIXES = frozenset({".py", ".cpp", ".hpp", ".yaml"})
+_ROBOT_CHAOS_LEAK_RE = re.compile(r"(chaos|odom_is_slipped|romarionette)", re.IGNORECASE)
+_ENV_SNIFF_NAMES = frozenset({"PYTEST", "PYTEST_CURRENT_TEST", "CI", "MOCK", "UNITTEST"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,6 +565,7 @@ def audit_workspace(
 
     for py_file in python_files:
         violations.extend(audit_python_file(py_file, config))
+        violations.extend(audit_test_integrity(py_file, workspace_root, config))
         try:
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         except (OSError, SyntaxError):
@@ -569,6 +573,125 @@ def audit_workspace(
         violations.extend(_audit_unthrottled_callback_logs(py_file, tree))
 
     violations.sort(key=lambda v: (str(v.file), v.line, v.rule))
+    return violations
+
+
+def _is_in_forbidden_bucket(path: Path, workspace_root: Path, config: MarionetteConfig) -> bool:
+    """Return True if ``path`` resides under ``src/<bucket>/`` for a forbidden bucket."""
+    if not config.audit.forbid_sim_deps_in:
+        return False
+    try:
+        rel = path.resolve().relative_to((workspace_root / "src").resolve())
+    except ValueError:
+        return False
+    return bool(rel.parts) and rel.parts[0] in config.audit.forbid_sim_deps_in
+
+
+def _is_silent_pass_body(body: list[ast.stmt]) -> bool:
+    """Return True if an exception handler body is strictly ``pass``."""
+    return len(body) == 1 and isinstance(body[0], ast.Pass)
+
+
+def _is_broad_exception_handler(handler: ast.ExceptHandler) -> bool:
+    """Return True for bare ``except:`` or ``except Exception:`` / ``BaseException``."""
+    if handler.type is None:
+        return True
+    return isinstance(handler.type, ast.Name) and handler.type.id in {
+        "Exception",
+        "BaseException",
+    }
+
+
+def audit_test_integrity(
+    path: Path,
+    workspace_root: Path,
+    config: MarionetteConfig,
+) -> list[AuditViolation]:
+    """Flag chaos leaks in robot buckets, env sniffing, and silent broad except blocks."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+
+    violations: list[AuditViolation] = []
+
+    if _is_in_forbidden_bucket(path, workspace_root, config):
+        for lineno, line in enumerate(source.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            match = _ROBOT_CHAOS_LEAK_RE.search(line)
+            if match is not None:
+                token = match.group(1)
+                violations.append(
+                    AuditViolation(
+                        file=path,
+                        line=lineno,
+                        rule="no-chaos-leak",
+                        message=(
+                            f"Robot package code must not reference '{token}' "
+                            "(keep robot nodes blind to chaos/test harnesses)."
+                        ),
+                    )
+                )
+
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError:
+        return violations
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            dotted = _dotted_name(node.func)
+            if dotted in {"os.getenv", "os.environ.get"} and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and arg0.value in _ENV_SNIFF_NAMES:
+                    violations.append(
+                        AuditViolation(
+                            file=path,
+                            line=node.lineno,
+                            rule="no-env-sniffing",
+                            message=(
+                                f"Production code must not branch on test/CI env var "
+                                f"'{arg0.value}'."
+                            ),
+                        )
+                    )
+        elif isinstance(node, ast.Subscript):
+            dotted = _dotted_name(node.value)
+            sl = node.slice
+            if (
+                dotted == "os.environ"
+                and isinstance(sl, ast.Constant)
+                and sl.value in _ENV_SNIFF_NAMES
+            ):
+                violations.append(
+                    AuditViolation(
+                        file=path,
+                        line=node.lineno,
+                        rule="no-env-sniffing",
+                        message=(
+                            f"Production code must not branch on test/CI env var '{sl.value}'."
+                        ),
+                    )
+                )
+        elif (
+            isinstance(node, ast.ExceptHandler)
+            and _is_broad_exception_handler(node)
+            and _is_silent_pass_body(node.body)
+        ):
+            violations.append(
+                AuditViolation(
+                    file=path,
+                    line=node.lineno,
+                    rule="no-silent-except",
+                    message=(
+                        "Broad 'except: pass' swallows failures silently; "
+                        "handle specific exceptions or re-raise."
+                    ),
+                )
+            )
+
     return violations
 
 
@@ -691,6 +814,7 @@ __all__ = [
     "audit_package_boundaries",
     "audit_python_file",
     "audit_sdf_collisions",
+    "audit_test_integrity",
     "audit_topic_drift",
     "audit_workspace",
 ]

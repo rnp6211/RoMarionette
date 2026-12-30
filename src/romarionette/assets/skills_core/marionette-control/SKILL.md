@@ -23,10 +23,10 @@ Activate when modifying PID/MPC controllers, actuator state machines, safety wat
 
 ```python
 from romarionette.core import Pose
-from romarionette.pytest_plugin.markers import covers
+from romarionette.pytest_plugin.markers import marionette_covers
 
 
-@covers(subsystem="control", contract="ctrl.step_response", tier=2, priority="P0")
+@marionette_covers(subsystem="control", contract="ctrl.step_response", tier=2, priority="P0")
 def test_controller_settles_within_envelope(marionette_sim, marionette_assert) -> None:
     assert marionette_sim.teleport("rover", Pose(x=0.0, y=0.0, yaw=0.0))
     marionette_sim.wait_until(lambda: marionette_sim.sim_time() >= 0.5, sim_timeout_s=5.0)

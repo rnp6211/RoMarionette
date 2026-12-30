@@ -122,7 +122,9 @@ def test_examples_negative_mutation_guards(tmp_path: Path) -> None:
     cfg = load_workspace_config(fleet_dir / "marionette.yaml")
 
     # 1. Inject time.sleep() -> audit MUST fail with wall-clock/sleep.
-    tracker_py = fleet_dir / "src" / "robot_1" / "beacon_vision" / "beacon_tracker.py"
+    tracker_py = (
+        fleet_dir / "src" / "robot_1" / "beacon_vision" / "beacon_vision" / "beacon_tracker.py"
+    )
     original_tracker = tracker_py.read_text(encoding="utf-8")
     tracker_py.write_text(original_tracker + "\nimport time\ntime.sleep(0.1)\n", encoding="utf-8")
     res_sleep = runner.invoke(app, ["audit", "--path", str(fleet_dir)])

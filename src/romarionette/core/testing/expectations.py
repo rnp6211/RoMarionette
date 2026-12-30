@@ -411,6 +411,7 @@ class ExpectationFacade:
     ) -> ExpectationResult:
         """Expect ``entity`` to stay within ``max_drift_m`` over ``duration_s`` sim-time."""
         helper = self._require_helper()
+        helper._drain_backend_callbacks()
         start = helper._backend.pose(entity)
         name = label or f"no_drift({entity})"
         if start is None:
@@ -426,6 +427,7 @@ class ExpectationFacade:
                 )
             )
         helper.wait_sim(duration_s)
+        helper._drain_backend_callbacks()
         end = helper._backend.pose(entity)
         if end is None:
             return self._commit(
@@ -463,6 +465,7 @@ class ExpectationFacade:
     ) -> ExpectationResult:
         """Expect ``entity`` to move at least ``min_dist_m`` over ``duration_s`` sim-time."""
         helper = self._require_helper()
+        helper._drain_backend_callbacks()
         start = helper._backend.pose(entity)
         name = label or f"moving({entity})"
         if start is None:
@@ -478,6 +481,7 @@ class ExpectationFacade:
                 )
             )
         helper.wait_sim(duration_s)
+        helper._drain_backend_callbacks()
         end = helper._backend.pose(entity)
         if end is None:
             return self._commit(
@@ -807,6 +811,92 @@ class ExpectationFacade:
             for r in results:
                 self._commit(r)
         return metrics
+
+    def chaos_applied(
+        self,
+        session: Any,
+        *,
+        min_events: int = 1,
+        label: str = "chaos_applied",
+    ) -> ExpectationResult:
+        """Expect a chaos session to have fired at least ``min_events`` fault actions."""
+        if isinstance(min_events, bool) or not isinstance(min_events, int) or min_events < 0:
+            raise ValueError(f"min_events must be an int >= 0, got {min_events!r}.")
+        if session is None:
+            return self._commit(
+                self._make(
+                    name=label,
+                    passed=False,
+                    expected=f">= {min_events} chaos event(s)",
+                    actual="no active chaos session (None)",
+                    delta=float(-min_events),
+                    tolerance=float(min_events),
+                )
+            )
+        events_fired = int(session.stats.events_fired)
+        passed = events_fired >= min_events
+        profile_name = getattr(session, "profile_name", "unknown")
+        return self._commit(
+            self._make(
+                name=label,
+                passed=passed,
+                expected=f">= {min_events} chaos event(s) (profile={profile_name})",
+                actual=f"{events_fired} chaos event(s)",
+                delta=float(events_fired - min_events),
+                tolerance=float(min_events),
+            )
+        )
+
+    def chaos_recovered(
+        self,
+        session: Any,
+        *,
+        kind: str | None = None,
+        entity: str | None = None,
+        min_recoveries: int = 1,
+        label: str = "chaos_recovered",
+    ) -> ExpectationResult:
+        """Expect a chaos session to have recorded at least ``min_recoveries`` recoveries."""
+        if (
+            isinstance(min_recoveries, bool)
+            or not isinstance(min_recoveries, int)
+            or min_recoveries < 0
+        ):
+            raise ValueError(f"min_recoveries must be an int >= 0, got {min_recoveries!r}.")
+        if session is None:
+            return self._commit(
+                self._make(
+                    name=label,
+                    passed=False,
+                    expected=f">= {min_recoveries} recovery event(s)",
+                    actual="no active chaos session (None)",
+                    delta=float(-min_recoveries),
+                    tolerance=float(min_recoveries),
+                )
+            )
+        events = list(getattr(session, "recovery_events", ()))
+        if kind is not None:
+            events = [ev for ev in events if getattr(ev, "kind", None) == kind]
+        if entity is not None:
+            events = [ev for ev in events if getattr(ev, "entity", None) == entity]
+        matched = len(events)
+        passed = matched >= min_recoveries
+        filter_parts = []
+        if kind is not None:
+            filter_parts.append(f"kind={kind}")
+        if entity is not None:
+            filter_parts.append(f"entity={entity}")
+        filter_desc = f" ({', '.join(filter_parts)})" if filter_parts else ""
+        return self._commit(
+            self._make(
+                name=label,
+                passed=passed,
+                expected=f">= {min_recoveries} recovery event(s){filter_desc}",
+                actual=f"{matched} recovery event(s){filter_desc}",
+                delta=float(matched - min_recoveries),
+                tolerance=float(min_recoveries),
+            )
+        )
 
     def that(
         self,

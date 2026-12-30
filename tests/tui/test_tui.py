@@ -189,7 +189,7 @@ subsystems:
     tdir = tmp_path / "tests"
     tdir.mkdir()
     (tdir / "test_v.py").write_text(
-        '@covers("vision", "detect_target", 1)\ndef test_d(): pass\n',
+        '@marionette_covers("vision", "detect_target", 1)\ndef test_d(): pass\n',
         encoding="utf-8",
     )
     snap = tests.load_tests_snapshot(tmp_path)

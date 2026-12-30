@@ -318,6 +318,19 @@ def pytest_addoption(parser: Any) -> None:
         default=None,
         help="Profiler mode: standard (default stdlib) or deep (live py-spy attach).",
     )
+    group.addoption(
+        "--marionette-chaos",
+        action="store",
+        default=None,
+        help="Activate a named chaos profile from marionette.yaml for each marionette_sim test.",
+    )
+    group.addoption(
+        "--marionette-chaos-seed",
+        action="store",
+        type=int,
+        default=None,
+        help="Override the base seed for --marionette-chaos.",
+    )
 
 
 def pytest_configure(config: Any) -> None:
@@ -326,6 +339,10 @@ def pytest_configure(config: Any) -> None:
         "markers",
         "marionette_covers(subsystem, contract, tier=None, priority=None, wave=None, stage=None): "
         "declare contract coverage and ordering priority (inherits from marionette.yaml)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "marionette_chaos(profile=None): marks tests that exercise fault injection via the Chaos Engine",
     )
 
 
@@ -500,6 +517,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     map_shapes: list[Any] = []
     first_failed_exp: Any | None = None
     seen_ledgers: set[int] = set()
+    chaos_summaries: list[dict[str, Any]] = []
 
     for nodeid, helper in helpers.items():
         for entry in helper.timeline:
@@ -510,6 +528,9 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         log_text = helper.sim_log_text()
         if log_text:
             log_chunks.append(log_text)
+        cs = helper.chaos_summary()
+        if cs is not None:
+            chaos_summaries.append(cs)
         ledger = helper.expectation_ledger
         seen_ledgers.add(id(ledger))
         data = ledger.to_dict()
@@ -587,6 +608,28 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         failure_reason="; ".join(failed_msgs) if failed_msgs else None,
         last_transitions=[str(e.get("message", "")) for e in all_timeline[-5:]],
     )
+    chaos_info: dict[str, Any] | None = None
+    if chaos_summaries:
+        merged_counts: dict[str, int] = {}
+        merged_backend: dict[str, str] = {}
+        merged_events: list[dict[str, Any]] = []
+        total_events = 0
+        for cs in chaos_summaries:
+            total_events += int(cs.get("events_fired", 0))
+            for k, v in (cs.get("counts") or {}).items():
+                merged_counts[k] = merged_counts.get(k, 0) + int(v)
+            merged_backend.update(cs.get("backend_info") or {})
+            merged_events.extend(cs.get("events") or [])
+        chaos_info = {
+            "profile": chaos_summaries[0].get("profile"),
+            "seed": chaos_summaries[0].get("seed"),
+            "events_fired": total_events,
+            "zero_chaos_warning": total_events == 0,
+            "counts": merged_counts,
+            "backend_info": merged_backend,
+            "events": merged_events,
+        }
+
     write_artifact_bundle(
         artifact_dir,
         summary,
@@ -609,6 +652,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         bringup_grace_sim_s=manifest.testing.invariants.bringup_grace_sim_s
         if manifest is not None
         else 3.0,
+        chaos_info=chaos_info,
     )
     (artifact_dir / "junit.xml").write_text(
         render_junit_xml(summary.suite, cases), encoding="utf-8"
@@ -635,6 +679,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
             summary,
             replay_path=str(clip_path),
             failed_expectation=first_failed_exp,
+            chaos_info=chaos_info,
         )
         (artifact_dir / "root_cause_card.txt").write_text(card + "\n", encoding="utf-8")
         stream.write(card + "\n")
@@ -681,6 +726,8 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
     )
     inv_cfg = manifest.testing.invariants if manifest is not None else None
     map_shapes = _find_manifest_world_shapes(manifest, manifest_path)
+    chaos_profile = request.config.getoption("--marionette-chaos", default=None)
+    chaos_seed = request.config.getoption("--marionette-chaos-seed", default=None)
     if backend_name == "ros2":
         from romarionette.core.sim.ros_backend import Ros2SimBackend
 
@@ -695,10 +742,15 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
             progress_fn=progress_fn,
             invariants_config=inv_cfg,
             map_shapes=map_shapes,
+            config=manifest,
         )
         register_sim_helper(request.node, helper)
         try:
-            yield helper
+            if chaos_profile:
+                with helper.chaos(chaos_profile, seed_override=chaos_seed):
+                    yield helper
+            else:
+                yield helper
         finally:
             backend.close()
         return
@@ -707,9 +759,27 @@ def marionette_sim(request: pytest.FixtureRequest) -> Any:
         progress_fn=progress_fn,
         invariants_config=inv_cfg,
         map_shapes=map_shapes,
+        config=manifest,
     )
     register_sim_helper(request.node, helper)
-    yield helper
+    if chaos_profile:
+        with helper.chaos(chaos_profile, seed_override=chaos_seed):
+            yield helper
+    else:
+        yield helper
+
+
+@pytest.fixture
+def marionette_chaos(request: pytest.FixtureRequest) -> Any:
+    """Return the active CLI-configured ``ChaosSession`` for this test, or ``None``."""
+    helpers: dict[str, MarionetteSimHelper] = getattr(request.config, _HELPERS_KEY, {})
+    helper = helpers.get(request.node.nodeid)
+    if helper is None:
+        if "marionette_sim" in request.fixturenames:
+            helper = request.getfixturevalue("marionette_sim")
+        else:
+            return None
+    return helper.active_chaos
 
 
 @pytest.fixture

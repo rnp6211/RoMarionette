@@ -1,0 +1,16 @@
+{
+  "marionette-integrity-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "romarionette guard-hook --format antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

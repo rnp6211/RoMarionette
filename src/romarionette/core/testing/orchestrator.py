@@ -133,6 +133,22 @@ class TestRunConfig:
     progress: str = "auto"
     render_media: bool = False
     require_expectations: str | None = None
+    chaos_profile: str | None = None
+    chaos_seed: int | None = None
+
+
+def validate_chaos_profile(
+    config: MarionetteConfig,
+    chaos_profile: str | None,
+) -> str | None:
+    """Validate that ``chaos_profile`` exists in ``config.chaos.profiles``."""
+    if chaos_profile is None:
+        return None
+    if chaos_profile in config.chaos.profiles:
+        return chaos_profile
+    available = sorted(config.chaos.profiles)
+    avail_str = ", ".join(available) if available else "<none>"
+    raise ValueError(f"Unknown chaos profile {chaos_profile!r}. Available profiles: {avail_str}.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +180,7 @@ def run_test_session(
     """Execute configured suites, write forensic bundles, diff baselines, and append ledger."""
     if run_cfg.retries < 0:
         raise ValueError(f"retries must be >= 0, got {run_cfg.retries!r}")
+    validate_chaos_profile(config, run_cfg.chaos_profile)
 
     if run_cfg.domain_id is not None:
         domain_id = run_cfg.domain_id
@@ -231,6 +248,8 @@ def run_test_session(
                 profile=run_cfg.profile,
                 render_media=run_cfg.render_media,
                 require_expectations=run_cfg.require_expectations,
+                chaos_profile=run_cfg.chaos_profile,
+                chaos_seed=run_cfg.chaos_seed,
             )
             timeline.append(
                 {
@@ -366,4 +385,5 @@ __all__ = [
     "parse_junit_xml",
     "render_junit_xml",
     "run_test_session",
+    "validate_chaos_profile",
 ]

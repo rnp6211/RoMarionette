@@ -32,12 +32,14 @@ from romarionette.core import (
 from romarionette.core.artifacts.evidence import render_bundle_media
 from romarionette.core.artifacts.recorder import load_mcap_events
 from romarionette.core.artifacts.reporter import harvest_anomalies
+from romarionette.core.sim.chaos import resolve_agent_chaos_config
 from romarionette.core.testing.compare import compare_artifact_bundles, run_ab_comparison
 from romarionette.core.testing.orchestrator import (
     TestRunConfig,
     compare_baseline_only,
     format_trend_report,
     run_test_session,
+    validate_chaos_profile,
 )
 from romarionette.core.workspace.codegen import sync_workspace
 from romarionette.core.workspace.exporter import build_deploy_plan, write_export_bundle
@@ -426,6 +428,14 @@ def test(
             help="Override testing.require_expectations gate (off|warn|error).",
         ),
     ] = None,
+    chaos: Annotated[
+        str | None,
+        typer.Option("--chaos", help="Activate a named chaos profile from marionette.yaml."),
+    ] = None,
+    chaos_seed: Annotated[
+        int | None,
+        typer.Option("--chaos-seed", help="Override the deterministic seed for --chaos."),
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print planned domain and waves without running.")
     ] = False,
@@ -436,6 +446,10 @@ def test(
         parsed_tier = _parse_cli_tier(tier)
         if stage is not None and not stage.strip():
             raise ValueError("Stage must be a non-empty string.")
+        try:
+            validated_chaos = validate_chaos_profile(config, chaos)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--chaos") from exc
         if trend:
             typer.echo(format_trend_report(path))
             return
@@ -469,6 +483,8 @@ def test(
             output_dir=output,
             render_media=render_media,
             require_expectations=require_expectations,
+            chaos_profile=validated_chaos,
+            chaos_seed=chaos_seed,
             dry_run=dry_run,
         )
         outcome = run_test_session(path, config, run_cfg)
@@ -518,6 +534,14 @@ def compare(
     cand_config: Annotated[
         Path | None, typer.Option("--cand-config", help="Candidate config override path.")
     ] = None,
+    chaos_a: Annotated[
+        str | None,
+        typer.Option("--chaos-a", help="Baseline chaos profile ('none' or profile name)."),
+    ] = None,
+    chaos_b: Annotated[
+        str | None,
+        typer.Option("--chaos-b", help="Candidate chaos profile ('none' or profile name)."),
+    ] = None,
     base_dir: Annotated[
         Path | None, typer.Option("--base-dir", help="Offline baseline artifact bundle dir.")
     ] = None,
@@ -530,6 +554,12 @@ def compare(
     suite: Annotated[str | None, typer.Option("--suite", help="Suite name filter.")] = None,
     tier: Annotated[
         str | None, typer.Option("--tier", help="Tier filter (unit, 1, 2, 3, hil).")
+    ] = None,
+    attach: Annotated[
+        bool, typer.Option("--attach", help="Attach to an already-running simulation.")
+    ] = False,
+    backend: Annotated[
+        str | None, typer.Option("--backend", help="Simulation backend override (auto|fake|ros2).")
     ] = None,
     output: Annotated[
         Path | None,
@@ -555,6 +585,10 @@ def compare(
         if base_dir is not None or cand_dir is not None:
             if base_dir is None or cand_dir is None:
                 raise ValueError("Offline compare requires both --base-dir and --cand-dir.")
+            if chaos_a is not None or chaos_b is not None:
+                raise ValueError(
+                    "--chaos-a/--chaos-b cannot be combined with offline --base-dir/--cand-dir."
+                )
             report = compare_artifact_bundles(base_dir, cand_dir, output_dir=output)
         else:
             config = load_workspace_config(path / "marionette.yaml")
@@ -566,9 +600,13 @@ def compare(
                 cand_ref=cand_ref,
                 base_config=base_config,
                 cand_config=cand_config,
+                chaos_a=chaos_a,
+                chaos_b=chaos_b,
                 rounds=rounds,
                 suite=suite,
                 tier=parsed_tier,
+                attach=attach,
+                backend=backend,
                 output_dir=output,
                 allow_dual_diff=allow_dual_diff,
                 render_video=video,
@@ -690,6 +728,14 @@ def agent(
         Path | None,
         typer.Option("--client-dist", help="Optional directory containing built PWA assets."),
     ] = None,
+    chaos: Annotated[
+        str | None,
+        typer.Option("--chaos", help="Chaos profile name or JSON AgentLinkChaosConfig."),
+    ] = None,
+    chaos_seed: Annotated[
+        int | None,
+        typer.Option("--chaos-seed", help="Override deterministic seed for agent link chaos."),
+    ] = None,
 ) -> None:
     """Run the Marionette target/companion agent."""
     try:
@@ -697,6 +743,15 @@ def agent(
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+
+    try:
+        chaos_config = resolve_agent_chaos_config(
+            chaos,
+            seed=chaos_seed,
+            workspace_config=config,
+        )
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="--chaos") from exc
 
     typer.echo(format_agent_qr(f"http://localhost:{port}"))
     if dry_run:
@@ -706,6 +761,8 @@ def agent(
         agent_kwargs: dict[str, object] = {"profile": profile}
         if client_dist is not None:
             agent_kwargs["client_dist_dir"] = client_dist
+        if chaos_config is not None:
+            agent_kwargs["chaos_config"] = chaos_config
         asgi_app = create_agent_app(path, **agent_kwargs)
         typer.echo(f"Serving agent for {config.project} on http://{host}:{port} ...")
         serve_agent(asgi_app, host=host, port=port)
@@ -832,3 +889,35 @@ def deploy(
     _ = dry_run
     for step in steps:
         typer.echo(step)
+
+
+@app.command("guard-hook")
+def guard_hook(
+    fmt: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            help="Agent hook JSON format (auto|antigravity|claude|codex|copilot|cursor|hermes).",
+        ),
+    ] = "auto",
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
+    """Evaluate a cross-agent PreToolUse anti-cheat hook payload from stdin."""
+    import json as _json
+    import sys as _sys
+
+    from romarionette.core.workspace.integrity_hook import evaluate_guard_hook
+
+    raw = _sys.stdin.read().strip()
+    try:
+        payload = _json.loads(raw) if raw else {}
+    except _json.JSONDecodeError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    decision, exit_code = evaluate_guard_hook(payload, workspace_root=path.resolve(), fmt=fmt)
+    typer.echo(_json.dumps(decision))
+    if exit_code != 0:
+        raise typer.Exit(code=exit_code)

@@ -18,6 +18,7 @@ from romarionette.core.workspace.skills import (
 
 EXPECTED_CORE_SKILLS = [
     "marionette-artifact-debugging",
+    "marionette-audit-diff",
     "marionette-client-web",
     "marionette-control",
     "marionette-dev",
@@ -28,6 +29,8 @@ EXPECTED_CORE_SKILLS = [
     "marionette-navigation",
     "marionette-refs-lookup",
     "marionette-testing",
+    "marionette-testing-chaos",
+    "marionette-update-tests",
     "marionette-vision",
 ]
 REQUIRED_HEADINGS = [
@@ -39,7 +42,7 @@ REQUIRED_HEADINGS = [
 
 
 def _line_limit(slug: str) -> int:
-    if slug == "marionette-guide":
+    if slug in {"marionette-guide", "marionette-testing-chaos"}:
         return 350
     if slug == "marionette-testing":
         return 300

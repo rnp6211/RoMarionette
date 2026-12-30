@@ -43,7 +43,7 @@ RoMarionette/
 ├── src/romarionette/
 │   ├── core/
 │   │   ├── workspace/ # schema, workspace, audit, codegen, refs, skills, exporter
-│   │   ├── sim/       # bridge, ros_backend, harness, chaos, hil
+│   │   ├── sim/       # bridge, ros_backend, harness, chaos/ (engine, profiles, network, agent_chaos, perception, physics, actuation, process, environment, ros_relay), hil
 │   │   ├── testing/   # expectations, invariants, coverage, runner, orchestrator, compare, perception_eval
 │   │   ├── artifacts/ # recorder, reporter, profiler, ledger, evidence/{models,svg_sheet,raster,video}
 │   │   └── client/    # sdk, harness
@@ -51,7 +51,7 @@ RoMarionette/
 │   ├── pytest_plugin/ # plugin, markers (--marionette-tier/backend/progress/artifact-dir)
 │   ├── cli/main.py    # Thin Typer shell
 │   ├── tui/           # Optional Textual cockpit (app dispatcher, robot_app, client_app, client_tabs, theme, tabs/)
-│   └── assets/        # skills_core/<slug>/SKILL.md (12 skills) + Jinja2 templates/
+│   └── assets/        # skills_core/<slug>/SKILL.md (13 skills) + Jinja2 templates/
 └── tests/             # workspace/, sim/, testing/, artifacts/, agent/, cli/, tui/, e2e/, integration/
 ```
 
@@ -89,7 +89,7 @@ Every bundled skill lives in `src/romarionette/assets/skills_core/marionette-<to
 frontmatter (`name` must equal the folder name, `description` says when to use it). On `romarionette ready`,
 `romarionette sync`, and `romarionette skills sync`:
 
-- All 12 bundled `marionette-*` folders are written to `.agents/skills/` (read by Antigravity, Codex, Cursor,
+- All 13 bundled `marionette-*` folders are written to `.agents/skills/` (read by Antigravity, Codex, Cursor,
   Copilot, Gemini CLI) and overwritten on every sync; unbundled `marionette-*` folders are pruned.
 - User skills live in `.agents/skills/<slug>/SKILL.md` (any name without the `marionette-` prefix) and are never
   deleted by Marionette.
@@ -103,4 +103,4 @@ frontmatter (`name` must equal the folder name, `description` says when to use i
 
 Bundled skills: `marionette-artifact-debugging`, `marionette-client-web`, `marionette-control`, `marionette-dev`,
 `marionette-guide`, `marionette-missions`, `marionette-models-inspo`, `marionette-movement`, `marionette-navigation`,
-`marionette-refs-lookup`, `marionette-testing`, `marionette-vision`.
+`marionette-refs-lookup`, `marionette-testing`, `marionette-testing-chaos`, `marionette-vision`.

@@ -51,6 +51,7 @@ def diagnose_run(
     forensics: dict[str, object] | None = None,
     expectations: dict[str, Any] | None = None,
     bringup_grace_sim_s: float = 3.0,
+    chaos_info: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     """Classify run health and correlate evidence for fast failure triage."""
     reason = summary.failure_reason or ""
@@ -95,7 +96,7 @@ def diagnose_run(
         if expectations is not None and has_exp is False:
             categories.append("ZERO_EXPECTATIONS")
 
-    return {
+    result: dict[str, object] = {
         "status": "PASSED" if summary.passed else "FAILED",
         "categories": categories,
         "failure_reason": summary.failure_reason,
@@ -105,6 +106,13 @@ def diagnose_run(
         "last_transitions": [str(e.get("message", "")) for e in timeline[-10:]],
         "tests_with_forensics": sorted((forensics or {}).keys()),
     }
+    if chaos_info is not None:
+        events_fired = int(chaos_info.get("events_fired", 0))
+        result["chaos_profile"] = chaos_info.get("profile")
+        result["chaos_seed"] = chaos_info.get("seed")
+        result["events_fired"] = events_fired
+        result["zero_chaos_warning"] = bool(chaos_info.get("zero_chaos_warning", events_fired == 0))
+    return result
 
 
 def _render_html_report(
@@ -281,6 +289,7 @@ def write_artifact_bundle(
     map_shapes: list[Any] | None = None,
     evidence_max_tiles: int = 16,
     bringup_grace_sim_s: float = 3.0,
+    chaos_info: dict[str, Any] | None = None,
 ) -> dict[str, Path]:
     """Write self-contained artifact bundle including logs, diagnosis, expectations, and evidence."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -307,6 +316,7 @@ def write_artifact_bundle(
         forensics=forensics,
         expectations=expectations,
         bringup_grace_sim_s=bringup_grace_sim_s,
+        chaos_info=chaos_info,
     )
     diagnosis_path = output_dir / "diagnosis.json"
     diagnosis_path.write_text(json.dumps(diagnosis, indent=2) + "\n", encoding="utf-8")
@@ -339,6 +349,20 @@ def write_artifact_bundle(
         steps_path = output_dir / "steps.json"
         steps_path.write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
         artifacts["steps.json"] = steps_path
+    if chaos_info is not None:
+        events_fired = int(chaos_info.get("events_fired", 0))
+        chaos_payload: dict[str, Any] = {
+            "profile": chaos_info.get("profile"),
+            "seed": chaos_info.get("seed"),
+            "events_fired": events_fired,
+            "zero_chaos_warning": bool(chaos_info.get("zero_chaos_warning", events_fired == 0)),
+            "counts": dict(chaos_info.get("counts") or {}),
+            "backend_info": dict(chaos_info.get("backend_info") or {}),
+            "events": list(chaos_info.get("events") or []),
+        }
+        chaos_path = output_dir / "chaos_events.json"
+        chaos_path.write_text(json.dumps(chaos_payload, indent=2) + "\n", encoding="utf-8")
+        artifacts["chaos_events.json"] = chaos_path
     if evidence_frames:
         svg_text = render_evidence_sheet_svg(
             list(evidence_frames),
@@ -406,6 +430,7 @@ def format_root_cause_card(
     *,
     replay_path: str | Path | None = None,
     failed_expectation: Any | None = None,
+    chaos_info: dict[str, Any] | None = None,
 ) -> str:
     """Render a concise terminal Root-Cause Card for a verification run."""
     status = "PASSED" if summary.passed else "FAILED"
@@ -428,6 +453,11 @@ def format_root_cause_card(
         if getattr(failed_expectation, "delta", None) is not None:
             unit = getattr(failed_expectation, "unit", "")
             lines.append(f"DELTA:       {failed_expectation.delta:.4f}{unit}")
+    if chaos_info is not None:
+        c_profile = chaos_info.get("profile") or "unknown"
+        c_seed = chaos_info.get("seed")
+        c_events = int(chaos_info.get("events_fired", 0))
+        lines.append(f"Chaos: {c_profile} (seed={c_seed}, events={c_events})")
     lines.append(f"Transitions: {transitions}")
     if replay_path is not None and str(replay_path).strip():
         lines.append(f"Replay:      romarionette replay {str(replay_path).strip()}")

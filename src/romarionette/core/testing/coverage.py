@@ -15,7 +15,7 @@ TIER_ORDER: dict[int | str, int] = {"unit": 0, 1: 1, 2: 2, 3: 3, "hil": 4}
 
 _COVER_DECORATOR_NAMES: frozenset[tuple[str, ...]] = frozenset(
     {
-        ("covers",),
+        ("marionette_covers",),
         ("marionette", "covers"),
         ("pytest", "mark", "marionette_covers"),
     }

@@ -59,12 +59,21 @@ class Ros2SimBackend:
 
         self._rclpy = rclpy
         self._node = Node(f"marionette_backend_{os.getpid()}_{_next_node_seq()}")
+        self._executor: Any = None
+        try:
+            from rclpy.executors import SingleThreadedExecutor
+
+            self._executor = SingleThreadedExecutor()
+            self._executor.add_node(self._node)
+        except ImportError:
+            self._executor = None
         self._bridge = bridge or SimBridgeClient(
             config.simulation.world_name,
             ros_distro=config.target.ros_distro,
         )
         self._sim_t: float = 0.0
         self._epoch_sim_t: float = 0.0
+        self._cb_seq: int = 0
         self._last_rx: dict[str, float] = {}
         self._counts: dict[str, int] = {}
         self._rtf_samples: list[float] = []
@@ -109,6 +118,7 @@ class Ros2SimBackend:
         except ImportError:
             pass
         self._cmd_vel_pub = self._node.create_publisher(Twist, self._topic_cmd_vel, 10)
+        self._cmd_vel_pubs: dict[str, Any] = {self._topic_cmd_vel: self._cmd_vel_pub}
         self._messages: dict[str, tuple[float, Any]] = {}
         self.topic_hz: dict[str, float] = {}
         self._robot_entity = "rover_beta"
@@ -120,11 +130,12 @@ class Ros2SimBackend:
         """Pump ``rclpy.spin_once`` until at least one ``/clock`` sample arrives."""
         deadline = time.monotonic() + max(0.0, wall_timeout_s)
         while self._counts.get(self._topic_clock, 0) == 0 and time.monotonic() < deadline:
-            self._rclpy.spin_once(self._node, timeout_sec=0.05)
+            self._spin_raw(0.05)
         self._epoch_sim_t = self._sim_t
         return self._counts.get(self._topic_clock, 0) > 0
 
     def _record_odom(self, entity: str, topic: str, msg: Any) -> None:
+        self._cb_seq += 1
         pos = msg.pose.pose.position
         ori = msg.pose.pose.orientation
         pose = Pose(x=float(pos.x), y=float(pos.y), z=float(pos.z), yaw=self._yaw_from_quat(ori))
@@ -153,6 +164,7 @@ class Ros2SimBackend:
         self._record_odom("rover_alpha", self._topic_alpha_odom, msg)
 
     def _on_beacon(self, msg: Any) -> None:
+        self._cb_seq += 1
         prev = self._last_rx.get(self._topic_beacons)
         self._last_rx[self._topic_beacons] = self._sim_t
         self._counts[self._topic_beacons] = self._counts.get(self._topic_beacons, 0) + 1
@@ -161,6 +173,7 @@ class Ros2SimBackend:
             self.topic_hz[self._topic_beacons] = 1.0 / (self._sim_t - prev)
 
     def _on_rosout(self, msg: Any) -> None:
+        self._cb_seq += 1
         level = _ROSOUT_LEVELS.get(int(getattr(msg, "level", 20)), "INFO")
         name = str(getattr(msg, "name", "ros"))
         text = str(getattr(msg, "msg", ""))
@@ -178,13 +191,22 @@ class Ros2SimBackend:
         """Return a shallow snapshot of observed message counts per topic."""
         return dict(self._counts)
 
-    def publish_cmd_vel(self, vx: float, vy: float, wz: float) -> bool:
-        self.last_cmd_vel = (float(vx), float(vy), float(wz))
+    def publish_cmd_vel(
+        self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
+    ) -> bool:
+        target = topic or self._topic_cmd_vel
+        pub = self._cmd_vel_pubs.get(target)
+        if pub is None:
+            pub = self._node.create_publisher(self._twist_cls, target, 10)
+            self._cmd_vel_pubs[target] = pub
+        cmd = (float(vx), float(vy), float(wz))
+        if topic is None or target == self._topic_cmd_vel:
+            self.last_cmd_vel = cmd
         twist = self._twist_cls()
-        twist.linear.x = float(vx)
-        twist.linear.y = float(vy)
-        twist.angular.z = float(wz)
-        self._cmd_vel_pub.publish(twist)
+        twist.linear.x = cmd[0]
+        twist.linear.y = cmd[1]
+        twist.angular.z = cmd[2]
+        pub.publish(twist)
         return True
 
     def latest_message(self, topic: str) -> tuple[float, Any] | None:
@@ -194,6 +216,7 @@ class Ros2SimBackend:
         return list(self._logs)
 
     def _on_clock(self, msg: Any) -> None:
+        self._cb_seq += 1
         now_wall = time.monotonic()
         now_sim = float(msg.clock.sec) + float(msg.clock.nanosec) * 1e-9
         self._sim_t = now_sim
@@ -218,8 +241,26 @@ class Ros2SimBackend:
     def sim_time(self) -> float:
         return self._sim_t
 
+    def _spin_raw(self, timeout_sec: float) -> None:
+        if self._executor is not None:
+            self._executor.spin_once(timeout_sec=timeout_sec)
+        else:
+            self._rclpy.spin_once(self._node, timeout_sec=timeout_sec)
+
+    def drain_callbacks(self, max_callbacks: int = 32) -> int:
+        """Drain immediately-ready ROS 2 callbacks up to ``max_callbacks`` to keep poses fresh."""
+        drained = 0
+        for _ in range(max(0, int(max_callbacks))):
+            before = self._cb_seq
+            self._spin_raw(0.0)
+            if self._cb_seq == before:
+                break
+            drained += 1
+        return drained
+
     def spin_once(self, timeout_s: float = 0.05) -> None:
-        self._rclpy.spin_once(self._node, timeout_sec=timeout_s)
+        self._spin_raw(timeout_s)
+        self.drain_callbacks()
 
     def topic_age_s(self, topic: str) -> float | None:
         last = self._last_rx.get(topic)
@@ -278,6 +319,10 @@ class Ros2SimBackend:
             return False
 
     def close(self) -> None:
+        if self._executor is not None:
+            self._executor.remove_node(self._node)
+            self._executor.shutdown()
+            self._executor = None
         self._node.destroy_node()
 
 

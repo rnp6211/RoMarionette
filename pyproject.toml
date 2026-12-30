@@ -31,6 +31,9 @@ agent = [
 ]
 dev = ["pytest>=8.2.0", "pytest-cov>=5.0.0", "ruff>=0.5.0"]
 
+[dependency-groups]
+dev = ["pytest>=8.2.0", "pytest-cov>=5.0.0", "ruff>=0.5.0"]
+
 [project.scripts]
 romarionette = "romarionette.cli.main:app"
 rmar = "romarionette.cli.main:app"

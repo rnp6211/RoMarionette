@@ -132,6 +132,8 @@ def test_patch_gitignore_and_agents_md_preserve_user_lines(tmp_path: Path) -> No
     assert AGENTS_END in ag_text
     assert "jazzy-harmonic" in ag_text
     assert ".marionette/refs/INDEX.md" in ag_text
+    assert "### Testing & Integrity Rules" in ag_text
+    assert "Stop and propose" in ag_text
     for skill in list_bundled_skills():
         assert f"| `{skill.slug}` | {skill.description} |" in ag_text
         assert f"`.agents/skills/{skill.slug}/SKILL.md`" in ag_text
@@ -313,6 +315,7 @@ def test_run_doctor_passes_on_initialized_workspace_and_reports_issues(tmp_path:
         "claude_md_managed",
         "skills_agent_freshness",
         "manifest_valid",
+        "chaos_profiles_valid",
     }
     assert check_map["claude_md_managed"].ok is True
     assert check_map["skills_agent_freshness"].ok is False

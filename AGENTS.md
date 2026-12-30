@@ -35,6 +35,12 @@ Read `docs/MASTER_PLAN.md` and `docs/ARCHITECTURE.md` first. Work on one phase/t
   - `docker compose -f <file> --profile tui config --quiet` (root + all 3 example compose files)
 
 ## 3. Development Philosophy, TDD & Verification Gate
+- **Testing & Integrity Rules:**
+  - **Strict phase separation:** Never modify test files and production code in the same task unless explicitly told to do so.
+  - **Stop and propose:** If an existing test appears outdated or contradicts the spec during an implementation task, STOP immediately without editing the test. Explain the conflict and wait for approval.
+  - **No implementation shortcuts:** Never hardcode test fixture values, branch on test/CI environment variables (`PYTEST`, `CI`, `MOCK`), reference `chaos` / `odom_is_slipped` inside robot packages, or swallow errors with silent `except: pass`.
+  - **Required verification:** Always run `./scripts/verify.sh` to validate changes. Do not run filtered test subsets to claim completion.
+  - **Honest reporting:** In your final summary, list the exact files changed and any failing, skipped, or offline/mocked tests. Never claim a fix works if verification failed or was bypassed.
 - **Master Plan as Single Source of Truth:** Keep `docs/MASTER_PLAN.md` updated with honest status (`DONE`, `IN PROGRESS`, `PLANNED`).
 - **Finish What Was Planned:** Never implement helpers halfway and leave CLI/TUI/server/test wiring behind as "optional".
 - **No Selective Testing:** Never cherry-pick a subset of tests and call work verified. Test dirty/outdated states (e.g., refreshing stale `.gitignore`/`AGENTS.md`, `refs sync` on robot & client examples, pressing every button on every TUI tab).
