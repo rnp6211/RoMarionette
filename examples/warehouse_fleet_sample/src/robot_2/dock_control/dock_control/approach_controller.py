@@ -92,3 +92,29 @@ def compute_slip_recovery_cmd(
     if min_effective_speed > 0.0 and speed < min_effective_speed:
         speed = min(max_speed, min_effective_speed)
     return (speed, wz)
+
+
+def compute_dock_recovery_vx(
+    odom_x: float,
+    *,
+    target_x: float = 1.0,
+    arrival_tol_m: float = 0.03,
+    beacon_rel_x: float | None = None,
+    beacon_expected_offset_x: float = 1.0,
+    odom_is_slipped: bool = False,
+) -> float:
+    """Compute signed forward velocity ``vx`` fusing fresh beacon range to cancel odom slip."""
+    odom_err_x = target_x - odom_x
+    if beacon_rel_x is not None:
+        beacon_err_x = beacon_rel_x - beacon_expected_offset_x
+        if odom_is_slipped or abs(odom_err_x - beacon_err_x) > 0.05:
+            err_x = beacon_err_x
+        else:
+            err_x = odom_err_x
+    else:
+        err_x = odom_err_x
+
+    if abs(err_x) <= arrival_tol_m:
+        return 0.0
+    speed = min(0.5, max(0.05, abs(err_x) * 0.8))
+    return math.copysign(speed, err_x)

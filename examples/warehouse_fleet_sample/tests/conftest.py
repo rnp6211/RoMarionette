@@ -18,7 +18,7 @@ _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
 
-from mission_controller import DockMissionController
+from dock_control.mission_controller import DockMissionController
 
 
 class WarehouseSimBackend(FakeSimBackend):

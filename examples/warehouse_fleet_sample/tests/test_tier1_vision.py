@@ -15,8 +15,8 @@ _SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 
-from beacon_tracker import BeaconTracker
-from box_merger import merge_occluded_boxes
+from beacon_vision.beacon_tracker import BeaconTracker
+from fleet_common.box_merger import merge_occluded_boxes
 
 
 @marionette_covers("vision", "beacon_occlusion_merge", tier=1)

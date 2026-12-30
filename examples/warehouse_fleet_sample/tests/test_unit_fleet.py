@@ -12,9 +12,10 @@ sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
 
-from beacon_tracker import BeaconTracker
-from box_merger import merge_occluded_boxes
-from mission_controller import DockMissionController
+from beacon_vision.beacon_tracker import BeaconTracker
+from dock_control.approach_controller import compute_dock_recovery_vx
+from dock_control.mission_controller import DockMissionController
+from fleet_common.box_merger import merge_occluded_boxes
 
 
 @marionette_covers("vision", "beacon_occlusion_merge", tier="unit")
@@ -40,3 +41,14 @@ def test_unit_dock_controller_estop_zeros_output() -> None:
     ctrl.estop()
     assert ctrl.stage == "SAFE_IDLE"
     assert ctrl.step(dt=0.1) == (0.0, 0.0)
+
+
+@marionette_covers("control", "sensor_slip_recovery", tier="unit")
+def test_unit_dock_recovery_cancels_odom_slip_with_beacon_and_rides_blackout() -> None:
+    # Slipped odom under-reports x=0.75 when true x=1.00 (beacon_rel_x=1.00) -> must stop.
+    assert compute_dock_recovery_vx(0.75, beacon_rel_x=1.00, odom_is_slipped=True) == 0.0
+    # Slipped odom at x=0.25 with true x=0.50 (beacon_rel_x=1.50) -> drives forward.
+    assert compute_dock_recovery_vx(0.25, beacon_rel_x=1.50, odom_is_slipped=True) > 0.0
+    # Beacon blackout (beacon_rel_x=None) -> falls back cleanly to odom.
+    assert compute_dock_recovery_vx(0.50, beacon_rel_x=None, odom_is_slipped=False) > 0.0
+    assert compute_dock_recovery_vx(1.00, beacon_rel_x=None, odom_is_slipped=False) == 0.0

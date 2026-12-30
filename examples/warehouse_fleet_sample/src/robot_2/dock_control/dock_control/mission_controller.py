@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from approach_controller import compute_cmd_vel
-from kinematics import distance_2d, step_pose
+from fleet_common.kinematics import distance_2d, step_pose
+
+from dock_control.approach_controller import compute_cmd_vel
 
 
 class DockMissionController:

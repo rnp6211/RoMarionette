@@ -45,10 +45,10 @@ sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
 
-from approach_controller import compute_slip_recovery_cmd, estimate_slip_error
-from beacon_detector import BeaconDetector
-from beacon_tracker import BeaconTracker
-from box_merger import merge_occluded_boxes
+from beacon_vision.beacon_detector import BeaconDetector
+from beacon_vision.beacon_tracker import BeaconTracker
+from dock_control.approach_controller import compute_slip_recovery_cmd, estimate_slip_error
+from fleet_common.box_merger import merge_occluded_boxes
 
 
 def _make_synthetic_beacon_rgb(
