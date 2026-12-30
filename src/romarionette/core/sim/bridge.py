@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 _SERVICE_TIMEOUT_MS = 5000
 _FALSE_REPLY_RE = re.compile(r"\bdata\s*:\s*false\b", re.IGNORECASE)
 _TRUE_REPLY_RE = re.compile(r"\bdata\s*:\s*true\b", re.IGNORECASE)
+_TIMEOUT_RE = re.compile(r"\btimed\s+out\b", re.IGNORECASE)
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[Any]]
 
@@ -77,18 +78,23 @@ def _yaw_to_quaternion(yaw: float) -> tuple[float, float, float, float]:
     return (0.0, 0.0, math.sin(half_yaw), math.cos(half_yaw))
 
 
+def _decode_stream(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def _parse_boolean_result(result: subprocess.CompletedProcess[Any]) -> bool:
     """Interpret a Gazebo ``Boolean`` service call result as a Python ``bool``."""
     if result.returncode != 0:
         return False
 
-    raw_stdout = result.stdout
-    if raw_stdout is None:
-        stdout = ""
-    elif isinstance(raw_stdout, bytes):
-        stdout = raw_stdout.decode("utf-8", errors="replace")
-    else:
-        stdout = str(raw_stdout)
+    stdout = _decode_stream(result.stdout)
+    stderr = _decode_stream(result.stderr)
+    if _TIMEOUT_RE.search(stderr) or _TIMEOUT_RE.search(stdout):
+        return False
 
     stripped = stdout.strip()
     if not stripped:
@@ -154,6 +160,23 @@ class SimBridgeClient:
             req_payload,
         ]
         return _parse_boolean_result(self._runner(cmd))
+
+    def _publish_topic(self, topic_suffix: str, msg_type: str, payload: str) -> bool:
+        cmd = [
+            self._flavor.cli_binary,
+            "topic",
+            "-t",
+            f"/world/{self.world_name}/{topic_suffix}",
+            "-m",
+            f"{self._flavor.msgs_prefix}.{msg_type}",
+            "-p",
+            payload,
+        ]
+        result = self._runner(cmd)
+        if result.returncode != 0:
+            return False
+        stderr = _decode_stream(result.stderr)
+        return not _TIMEOUT_RE.search(stderr)
 
     def _set_paused(self, *, paused: bool) -> bool:
         payload = f"pause: {'true' if paused else 'false'}"
@@ -265,7 +288,7 @@ class SimBridgeClient:
             f"wrench: {{force: {{x: {fx}, y: {fy}, z: {fz}}}, "
             f"torque: {{x: {tx}, y: {ty}, z: {tz}}}}}"
         )
-        ok = self._call_service("wrench", "EntityWrench", "Boolean", payload)
+        ok = self._publish_topic("wrench", "EntityWrench", payload)
         if not ok:
             logger.warning(
                 "Failed to apply wrench to %r via /world/%s/wrench; "

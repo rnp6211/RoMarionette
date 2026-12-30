@@ -13,10 +13,17 @@ from romarionette.core.sim.bridge import Pose, SimBridgeClient
 class _FakeRunner:
     """Subprocess runner stub capturing exact commands and returning configurable output."""
 
-    def __init__(self, *, returncode: int = 0, stdout: str = "data: true\n") -> None:
+    def __init__(
+        self,
+        *,
+        returncode: int = 0,
+        stdout: str = "data: true\n",
+        stderr: str = "",
+    ) -> None:
         self.commands: list[list[str]] = []
         self.returncode = returncode
         self.stdout = stdout
+        self.stderr = stderr
 
     def __call__(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
         self.commands.append(list(cmd))
@@ -24,7 +31,7 @@ class _FakeRunner:
             args=cmd,
             returncode=self.returncode,
             stdout=self.stdout,
-            stderr="",
+            stderr=self.stderr,
         )
 
 
@@ -75,7 +82,7 @@ def test_bridge_spawn_remove_wrench_and_skid_commands(
     assert 'name: "box_1"' in remove_req
     assert "type: MODEL" in remove_req
 
-    # 3. apply_wrench
+    # 3. apply_wrench (publishes EntityWrench topic)
     ok_wrench = client.apply_wrench(
         "rover_01",
         force_xyz=(12.5, -3.0, 0.0),
@@ -83,10 +90,16 @@ def test_bridge_spawn_remove_wrench_and_skid_commands(
     )
     assert ok_wrench is True
     wrench_cmd = runner.commands[-1]
-    assert wrench_cmd[:4] == [cli_bin, "service", "-s", "/world/arena_world/wrench"]
-    assert wrench_cmd[wrench_cmd.index("--reqtype") + 1] == f"{msgs_prefix}.EntityWrench"
-    assert wrench_cmd[wrench_cmd.index("--reptype") + 1] == f"{msgs_prefix}.Boolean"
-    wrench_req = wrench_cmd[wrench_cmd.index("--req") + 1]
+    assert wrench_cmd[:6] == [
+        cli_bin,
+        "topic",
+        "-t",
+        "/world/arena_world/wrench",
+        "-m",
+        f"{msgs_prefix}.EntityWrench",
+    ]
+    assert wrench_cmd[6] == "-p"
+    wrench_req = wrench_cmd[7]
     assert 'name: "rover_01"' in wrench_req
     assert "type: MODEL" in wrench_req
     assert "force: {x: 12.5, y: -3.0, z: 0.0}" in wrench_req
@@ -112,15 +125,24 @@ def test_bridge_spawn_remove_wrench_and_skid_commands(
 
 def test_bridge_logs_actionable_warnings_on_failure(caplog: pytest.LogCaptureFixture) -> None:
     """Spawn and wrench failures log warnings naming the required Gazebo plugins."""
-    runner = _FakeRunner(returncode=0, stdout="data: false\n")
-    client = SimBridgeClient("arena_world", runner=runner, ros_distro="humble")
+    runner_false = _FakeRunner(returncode=0, stdout="data: false\n")
+    client_false = SimBridgeClient("arena_world", runner=runner_false, ros_distro="humble")
+    runner_err = _FakeRunner(returncode=1, stdout="", stderr="topic publish failed\n")
+    client_err = SimBridgeClient("arena_world", runner=runner_err, ros_distro="humble")
 
     with caplog.at_level(logging.WARNING):
-        assert client.spawn_box_obstacle("box_1", Pose(0.0, 0.0), (1.0, 1.0, 1.0)) is False
-        assert client.apply_wrench("rover_01", force_xyz=(5.0, 0.0, 0.0)) is False
+        assert client_false.spawn_box_obstacle("box_1", Pose(0.0, 0.0), (1.0, 1.0, 1.0)) is False
+        assert client_err.apply_wrench("rover_01", force_xyz=(5.0, 0.0, 0.0)) is False
 
     text = caplog.text
     assert "ignition-gazebo-user-commands-system" in text
     assert "gz-sim-user-commands-system" in text
     assert "ignition-gazebo-apply-link-wrench-system" in text
     assert "gz-sim-apply-link-wrench-system" in text
+
+
+def test_bridge_service_timeout_in_stderr_returns_false() -> None:
+    """A timed-out ign service call exiting 0 with empty stdout must return False."""
+    runner = _FakeRunner(returncode=0, stdout="", stderr="Service call timed out\n")
+    client = SimBridgeClient("arena_world", runner=runner, ros_distro="humble")
+    assert client.pause() is False
