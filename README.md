@@ -9,7 +9,7 @@
 ## Core Philosophy
 
 - **Control Plane vs. Data Plane Split:** Target robot nodes never `import romarionette`. Integration happens cleanly via `marionette.yaml` / `marionette-client.yaml` and idempotent managed-block patching (`.gitignore`, `AGENTS.md`, `CLAUDE.md`).
-- **4-Bucket Workspace Layout:** ROS 2 packages live under `src/shared/`, `src/sim/`, or per-robot buckets (`src/robot_1/`, `src/robot_2/`). Only `src/sim/` may depend on Gazebo.
+- **Bucketed Workspace Layout:** ROS 2 packages live under `src/shared/`, `src/sim/`, or per-robot buckets (`src/<robot>/`, one per robot in `robots:`). Only `src/sim/` may depend on Gazebo.
 - **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; all waits and fault windows bind to `/clock` sim-time.
 - **Expectation-vs-Reality Verification:** Tier 2 and Tier 3 tests are strictly black-box via `marionette_sim` (`isolation_scope`, `step()`, `expect.*`, `run_sequence()`) and emit self-contained forensic bundles (`diagnosis.json`, `evidence_sheet.svg`/`.png`/`.mp4`, `profiles/*`, `failure_clip.mcap`).
 - **Minimal Core Dependencies:** Core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libraries live strictly in optional extras.
@@ -60,10 +60,10 @@ uv run romarionette --help
 ## Step-by-Step Migration Guide (Existing ROS 2 Project)
 
 1. **Install RoMarionette** into your repo (base, selective extras, or `[all]` above).
-2. **Adopt the 4-bucket layout** under `src/`:
+2. **Adopt the bucketed workspace layout** under `src/`:
    - `src/shared/` — common messages/pure utilities (no Gazebo deps)
    - `src/sim/` — Gazebo worlds, launch files, `ros_gz_bridge`
-   - `src/robot_1/`, `src/robot_2/` — deployable per-robot packages
+   - `src/<robot>/` — deployable per-robot packages (one bucket per robot in `robots:`)
 3. **Initialize workspace scaffolding:**
    ```bash
    romarionette init --role robot --target humble-fortress
@@ -110,7 +110,7 @@ Running `romarionette` with no arguments launches the interactive Textual TUI co
 | `romarionette sync` | Compile SSoT manifests into ROS YAMLs, `marionette_topics.py`, MCU `.h`, `marionette.contract.json`, TS bindings |
 | `romarionette skills list\|sync\|check` | Inspect, sync, or CI-check `.agents/skills/` and `.claude/skills/` mirrors |
 | `romarionette refs sync [--target <p>]` | Sync read-only ROS/Gazebo refs, `deps/`, `CLI_REFERENCE.md`, Docker blueprints, and 3 example projects |
-| `romarionette audit [--changed]` | Run static AST, QoS, SDF collision, 4-bucket boundary, and anti-cheat checks |
+| `romarionette audit [--changed]` | Run static AST, QoS, SDF collision, bucket boundary, and anti-cheat checks |
 | `romarionette test [--tier ...] [--chaos ...] [--render-media]` | Run deterministic wave-scheduled tests with profiling & forensic artifact bundles |
 | `romarionette compare [--base-ref/--cand-ref\|--chaos-a/--chaos-b]` | Interleaved statistical A/B comparison (Student-t 95% CI, offline `--base-dir`/`--cand-dir`) |
 | `romarionette render <bundle_dir> [--format png\|mp4\|all]` | Offline render `evidence_sheet.png` and/or `evidence.mp4` from saved raw frames |

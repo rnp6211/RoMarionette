@@ -1,4 +1,4 @@
-"""End-to-end dogfood test over a realistic 4-bucket ROS 2 workspace."""
+"""End-to-end dogfood test over a realistic bucketed multi-robot ROS 2 workspace."""
 
 from __future__ import annotations
 

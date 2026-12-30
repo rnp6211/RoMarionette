@@ -423,7 +423,7 @@ def test_patch_agents_md_includes_full_workflow_and_role(tmp_path: Path) -> None
         ".marionette/refs/romarionette/CLI_REFERENCE.md",
         ".marionette/refs/romarionette/docker/",
         ".marionette/refs/romarionette/examples/",
-        "4-Bucket Layout",
+        "Bucketed Workspace Layout",
         "time.sleep()",
         "marionette_topics",
         "isolation_scope",

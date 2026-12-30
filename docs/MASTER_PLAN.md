@@ -92,7 +92,7 @@
 | Zero-dep `SessionProfiler` (`cProfile`, `tracemalloc`, `/proc` scanner, SVG flamegraph & RSS/RTF timeline) + `evaluate_budgets()` | **DONE** | Automatic on every `--marionette-artifact-dir` run |
 | `DeepProfilerManager` (`--marionette-profile=deep` / `py-spy` live attach + honest `deep_profile_status.json`) | **DONE** | Records explicit `skipped` reason when binary or PIDs absent |
 | Full 6-Domain Chaos Engine (`ChaosEngine`, `ChaosProfile`, `ChaosSession`, Network + `AgentLinkChaosConfig`, Perception image/detection, Physics/Sensors odom/IMU/LaserScan, Actuation `cmd_vel`, Process/Timestamps/ComputeStress, Gazebo Environment obstacles/wrenches/skids, `Ros2ChaosRelayManager`, `--chaos`/`--chaos-seed`, `compare --chaos-a/--chaos-b`, `chaos_applied`, `marionette-testing-chaos`) | **DONE** | Reproducible seeded `/clock` sim-time fault injection across Tier 1, Tier 2, Client, Agent, and CLI A/B compare |
-| Static `audit` (wall-clock, forbidden imports, 4-bucket boundaries, gated debug pubs, `BEST_EFFORT` QoS, tight spin loops, SDF `<mesh>` collision, topic drift, unthrottled callback logs, `--changed`) | **DONE** | Runs in seconds without Gazebo |
+| Static `audit` (wall-clock, forbidden imports, bucket boundaries, gated debug pubs, `BEST_EFFORT` QoS, tight spin loops, SDF `<mesh>` collision, topic drift, unthrottled callback logs, `--changed`) | **DONE** | Runs in seconds without Gazebo |
 
 ### §4.5 Forensic Artifacts, Native `.mcap`, Perception Eval & Ledger
 

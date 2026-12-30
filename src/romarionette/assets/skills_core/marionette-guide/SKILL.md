@@ -19,7 +19,7 @@ Comprehensive reference for developers and LLM agents working in a Marionette-ma
 ## Hard Constraints (Do / Don't)
 - **Single Source of Truth (SSoT):** Define topic paths in `marionette.yaml` under `topics:`. Never hardcode topic strings in Tier 2/3 tests; consume the `marionette_topics` pytest fixture or `.marionette/generated/marionette_topics.py`.
 - **Control Plane vs. Data Plane:** Never `import romarionette` inside target robot runtime nodes.
-- **4-Bucket Package Boundaries:** Keep `src/shared/`, `src/robot_1/`, and `src/robot_2/` free of simulation dependencies (`ros_gz_*`, `gazebo_*`, `src/sim/`). Only `src/sim/` may reference Gazebo.
+- **Bucketed Package Boundaries:** Keep `src/shared/` and per-robot buckets (`src/<robot>/`) free of simulation dependencies (`ros_gz_*`, `gazebo_*`, `src/sim/`). Only `src/sim/` may reference Gazebo.
 - **Sim-Time Only:** Never use `time.sleep()`, `datetime.now()`, or `create_wall_timer()` in robotics nodes or test harnesses. Bind to `/clock` sim-time (`use_sim_time:=true`) and `marionette_sim.wait_sim()` / `wait_until()`.
 - **No Cheating Test Tiers:** Tier 2 and Tier 3 tests MUST be 100% black-box via `marionette_sim`. Never import robot node/controller classes directly or call manual `.step()` loops inside Tier 2/3 test files.
 - **Static Audit & Anti-Cheat Guardrails:** Avoid forbidden heavy imports (`torch`, `ultralytics`, `matplotlib`) in runtime nodes; gate debug image publishers with `if pub.get_subscription_count() > 0:`; use `qos_profile_sensor_data` (`BEST_EFFORT`) for high-rate sensors; use primitive `<collision>` geometry in SDF/URDF files; zero `chaos`/`odom_is_slipped`/`romarionette` references in robot buckets; zero env sniffing (`PYTEST`/`CI`/`MOCK`); zero silent `except: pass`.
@@ -34,10 +34,10 @@ Comprehensive reference for developers and LLM agents working in a Marionette-ma
    # Or minimal core only:
    uv add "romarionette @ git+https://github.com/rnp6211/RoMarionette.git@v0.1.0"
    ```
-2. **Organize ROS 2 packages into the 4-bucket layout:**
+2. **Organize ROS 2 packages into the bucketed workspace layout:**
    - `src/shared/` — pure common messages/utilities
    - `src/sim/` — Gazebo worlds, launch files, `ros_gz_bridge`, simulation-only configs
-   - `src/robot_1/`, `src/robot_2/` (or per-robot `workspace_bucket`) — deployable robot runtime packages
+   - `src/<robot>/` (one bucket per robot in `robots:`, defaulting to `<robot_id>` or `workspace_bucket`) — deployable robot runtime packages
 3. **Initialize the manifest & managed host files:**
    ```bash
    romarionette init --role robot --target humble-fortress

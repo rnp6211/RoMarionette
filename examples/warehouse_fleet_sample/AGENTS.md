@@ -1,6 +1,6 @@
 # Warehouse Fleet Sample — Agent Guardrails
 
-- Keep the 4-bucket layout (`src/shared/`, `src/robot_1/`, `src/robot_2/`, `src/sim/`). Never add `sim/` or `ros_gz_*` deps to `shared/` or robot packages.
+- Keep the bucketed workspace layout (`src/shared/`, `src/sim/`, `src/robot_1/`, `src/robot_2/`). Never add `sim/` or `ros_gz_*` deps to `shared/` or robot packages.
 - Use `/clock` sim-time only — no `time.sleep()` or `create_wall_timer()` in robot nodes or tests.
 - Keep `tests/test_tier2_control.py` 100% black-box via `marionette_sim` (zero direct controller imports or manual `.step()` loops). Put direct object tests in `tests/test_unit_fleet.py`.
 
@@ -17,7 +17,7 @@
 ### Architecture & Engineering Guardrails
 
 - **Control Plane vs. Data Plane:** Never `import romarionette` inside robot runtime nodes; integrate via `marionette.yaml` / `marionette-client.yaml`.
-- **4-Bucket Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/robot_1/`, `src/robot_2/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
+- **Bucketed Workspace Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/<robot>/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
 - **Sim-Time Only:** Never use `time.sleep()`, `datetime.now()`, or `create_wall_timer()` in sim/test harnesses or robot nodes; bind to `/clock` sim-time (`use_sim_time:=true`).
 - **Single Source of Truth (SSoT):** Declare topics in `marionette.yaml` under `topics:`; consume `marionette_topics` or `.marionette/generated/marionette_topics.py` instead of hardcoding strings.
 - **Step-by-Step Adoption:** Start with `.agents/skills/marionette-guide/SKILL.md` for full migration, Docker, and hardware export workflows.

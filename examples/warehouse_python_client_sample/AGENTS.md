@@ -11,7 +11,7 @@
 ### Architecture & Engineering Guardrails
 
 - **Control Plane vs. Data Plane:** Never `import romarionette` inside robot runtime nodes; integrate via `marionette.yaml` / `marionette-client.yaml`.
-- **4-Bucket Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/robot_1/`, `src/robot_2/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
+- **Bucketed Workspace Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/<robot>/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
 - **Sim-Time Only:** Never use `time.sleep()`, `datetime.now()`, or `create_wall_timer()` in sim/test harnesses or robot nodes; bind to `/clock` sim-time (`use_sim_time:=true`).
 - **Single Source of Truth (SSoT):** Declare topics in `marionette.yaml` under `topics:`; consume `marionette_topics` or `.marionette/generated/marionette_topics.py` instead of hardcoding strings.
 - **Step-by-Step Adoption:** Start with `.agents/skills/marionette-guide/SKILL.md` for full migration, Docker, and hardware export workflows.
