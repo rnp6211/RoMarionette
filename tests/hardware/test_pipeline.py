@@ -216,3 +216,49 @@ def test_run_hardware_pipeline_stops_at_failed_export_gate(tmp_path: Path) -> No
     statuses = {s.stage: s.status for s in report.stages}
     assert statuses["export"] == "failed"
     assert statuses["deploy"] == "skipped"
+
+
+def test_find_manifest_world_shapes_skips_build_install_and_log(
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    from romarionette.pytest_plugin.plugin import _find_manifest_world_shapes
+
+    sdf_body = (
+        '<sdf version="1.7"><world name="warehouse_arena">'
+        '<model name="wall"><static>true</static><pose>0 0 0 0 0 0</pose>'
+        "<link name='l'><collision name='c'><geometry><box><size>1 1 1</size></box>"
+        "</geometry></collision></link></model></world></sdf>"
+    )
+    bad_build_sdf = tmp_path / "build" / "warehouse_sim" / "worlds" / "warehouse_arena.sdf"
+    bad_build_sdf.parent.mkdir(parents=True)
+    bad_build_sdf.write_text(sdf_body, encoding="utf-8")
+    good_src_sdf = tmp_path / "src" / "sim" / "warehouse_sim" / "worlds" / "warehouse_arena.sdf"
+    good_src_sdf.parent.mkdir(parents=True)
+    good_src_sdf.write_text(sdf_body, encoding="utf-8")
+
+    manifest_path = tmp_path / "marionette.yaml"
+    manifest = MarionetteConfig(
+        version=1,
+        project="sdf_skip_demo",
+        target=TargetConfig(
+            profile="humble-fortress",
+            ubuntu="22.04",
+            ros_distro="humble",
+            gazebo="fortress",
+        ),
+        simulation={"world_name": "warehouse_arena"},
+    )
+
+    from romarionette.pytest_plugin import plugin as plugin_mod
+
+    real_loader = plugin_mod.load_sdf_map_geometry
+
+    def _guard_loader(path: Path) -> list[object]:
+        if "build" in path.parts:
+            raise OSError(f"Simulated unreadable Linux symlink in build/: {path}")
+        return real_loader(path)
+
+    monkeypatch.setattr(plugin_mod, "load_sdf_map_geometry", _guard_loader)  # type: ignore[attr-defined]
+    shapes = _find_manifest_world_shapes(manifest, manifest_path)
+    assert len(shapes) == 1

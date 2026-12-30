@@ -463,6 +463,9 @@ def _resolve_git_commit() -> str:
     return "unknown"
 
 
+_IGNORED_WORLD_DIRS = frozenset({"build", "install", "log", ".marionette", ".venv", ".git"})
+
+
 def _find_manifest_world_shapes(
     manifest: MarionetteConfig | None, manifest_path: Path | None
 ) -> list[Any]:
@@ -470,10 +473,21 @@ def _find_manifest_world_shapes(
         return []
     root = manifest_path.parent
     world_name = manifest.simulation.world_name
-    for candidate in root.rglob(f"{world_name}.sdf"):
-        shapes = load_sdf_map_geometry(candidate)
-        if shapes:
-            return shapes
+    search_roots = (root / "src", root) if (root / "src").is_dir() else (root,)
+    for base in search_roots:
+        for candidate in sorted(base.rglob(f"{world_name}.sdf")):
+            try:
+                rel_parts = candidate.relative_to(root).parts
+            except ValueError:
+                rel_parts = candidate.parts
+            if any(part in _IGNORED_WORLD_DIRS for part in rel_parts):
+                continue
+            try:
+                shapes = load_sdf_map_geometry(candidate)
+            except OSError:
+                continue
+            if shapes:
+                return shapes
     return []
 
 
