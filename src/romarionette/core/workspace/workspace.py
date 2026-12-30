@@ -39,10 +39,12 @@ CLAUDE_START = "<!-- MARIONETTE:START -->"
 CLAUDE_END = "<!-- MARIONETTE:END -->"
 
 _GITIGNORE_ENTRIES: tuple[str, ...] = (
+    ".marionette/",
     ".marionette/refs/",
     ".marionette/generated/",
     ".marionette/artifacts/",
     ".marionette/client_dist/",
+    ".marionette/exports/",
     ".marionette/skills_manifest.json",
     ".agents/skills/marionette-*/",
     ".claude/skills/marionette-*/",
@@ -332,13 +334,25 @@ def _check_managed_file(
 def _run_hardware_probes(
     config: Any,
     *,
+    workspace_root: Path | None = None,
+    robot_id: str | None = None,
     dev_root: Path | None = None,
     sysfs_root: Path | None = None,
     cmd_runner: Any | None = None,
 ) -> list[DoctorCheck]:
     """Run real hardware probes for ``doctor --profile hw`` with injectable test seams."""
+    import hashlib
     import subprocess
     from pathlib import PurePosixPath
+
+    from romarionette.core.hardware.dds import probe_dds_peers
+
+    if robot_id is not None:
+        if robot_id not in config.robots:
+            raise KeyError(f"Unknown robot_id {robot_id!r} in marionette.yaml.")
+        target_robots = [(robot_id, config.robots[robot_id])]
+    else:
+        target_robots = sorted(config.robots.items())
 
     devices_dir = dev_root or Path("/dev")
     usb_sysfs = sysfs_root or Path("/sys/bus/usb-serial/devices")
@@ -347,16 +361,19 @@ def _run_hardware_probes(
     missing_symlinks: list[str] = []
     missing_videos: list[str] = []
     bad_latency: list[str] = []
+    bad_models: list[str] = []
+    checked_models = 0
+    dds_peers_to_probe: list[str] = []
 
-    for robot_id, robot in sorted(config.robots.items()):
+    for rid, robot in target_robots:
         for dev in robot.devices:
             if dev.symlink:
                 sym_name = dev.symlink.strip().removeprefix("/dev/").strip("/")
                 if sym_name and not (devices_dir / sym_name).exists():
-                    missing_symlinks.append(f"{robot_id}:/dev/{sym_name}")
+                    missing_symlinks.append(f"{rid}:/dev/{sym_name}")
             kernel = PurePosixPath(dev.path.strip()).name
             if kernel.startswith("video") and not (devices_dir / kernel).exists():
-                missing_videos.append(f"{robot_id}:/dev/{kernel}")
+                missing_videos.append(f"{rid}:/dev/{kernel}")
             if dev.latency_ms is not None and kernel:
                 timer_path = usb_sysfs / kernel / "latency_timer"
                 if timer_path.is_file():
@@ -367,6 +384,22 @@ def _run_hardware_probes(
                     else:
                         if actual_ms > dev.latency_ms:
                             bad_latency.append(f"{kernel}:{actual_ms}ms>limit({dev.latency_ms}ms)")
+        if workspace_root is not None:
+            for model_name in robot.models:
+                checked_models += 1
+                model_cfg = config.models.get(model_name)
+                if model_cfg is None:
+                    bad_models.append(f"{rid}:{model_name}:undeclared")
+                    continue
+                model_path = workspace_root / model_cfg.path
+                if not model_path.is_file():
+                    bad_models.append(f"{rid}:{model_name}:missing")
+                    continue
+                digest = hashlib.sha256(model_path.read_bytes()).hexdigest().lower()
+                if digest != model_cfg.sha256.strip().lower():
+                    bad_models.append(f"{rid}:{model_name}:sha256_mismatch")
+        if robot.dds.mode == "unicast_peers" and robot.dds.peers:
+            dds_peers_to_probe.extend(robot.dds.peers)
 
     checks: list[DoctorCheck] = [
         DoctorCheck(
@@ -432,6 +465,32 @@ def _run_hardware_probes(
         except OSError:
             pass
     checks.append(DoctorCheck(name="hw_chrony", ok=chrony_ok, detail=chrony_detail))
+    if checked_models > 0:
+        checks.append(
+            DoctorCheck(
+                name="hw_models_sha256",
+                ok=not bad_models,
+                detail=(
+                    f"All {checked_models} model artifact(s) match declared SHA-256."
+                    if not bad_models
+                    else f"Model integrity issue(s): {', '.join(bad_models)}."
+                ),
+            )
+        )
+    if dds_peers_to_probe:
+        probe_res = probe_dds_peers(sorted(set(dds_peers_to_probe)))
+        unreachable = [addr for addr, ok in sorted(probe_res.items()) if not ok]
+        checks.append(
+            DoctorCheck(
+                name="hw_dds_peers",
+                ok=not unreachable,
+                detail=(
+                    f"All {len(probe_res)} DDS peer(s) reachable."
+                    if not unreachable
+                    else f"Unreachable DDS peer(s): {', '.join(unreachable)}."
+                ),
+            )
+        )
     return checks
 
 
@@ -496,6 +555,7 @@ def run_doctor(
     workspace_root: Path,
     *,
     profile: str = "sim",
+    robot_id: str | None = None,
     dev_root: Path | None = None,
     sysfs_root: Path | None = None,
     cmd_runner: Any | None = None,
@@ -588,6 +648,8 @@ def run_doctor(
                 checks.extend(
                     _run_hardware_probes(
                         config,
+                        workspace_root=workspace_root,
+                        robot_id=robot_id,
                         dev_root=dev_root,
                         sysfs_root=sysfs_root,
                         cmd_runner=cmd_runner,

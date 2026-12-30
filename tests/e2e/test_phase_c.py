@@ -1,10 +1,19 @@
-"""Anti-false-positive unit tests for Phase C: transitive package.xml, calibration, and hw doctor."""
+"""Anti-false-positive tests for transitive package isolation, calibration, and pre-export gates."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import tarfile
 from pathlib import Path
 
-from romarionette.core.workspace.exporter import resolve_transitive_packages
+import pytest
+
+from romarionette.core.hardware.gates import ExportGateError
+from romarionette.core.hardware.isolation import resolve_robot_packages
+from romarionette.core.hardware.packager import write_export_bundle
+from romarionette.core.workspace.codegen import sync_generated
+from romarionette.core.workspace.schema import MarionetteConfig, RobotConfig, TargetConfig
 
 
 def _write_pkg(root: Path, rel: str, name: str, deps: list[str] = ()) -> None:
@@ -17,7 +26,7 @@ def _write_pkg(root: Path, rel: str, name: str, deps: list[str] = ()) -> None:
     )
 
 
-def test_resolve_transitive_packages_pulls_shared_and_excludes_sim_and_other_robot(
+def test_resolve_robot_packages_pulls_shared_and_excludes_sim_and_other_robot(
     tmp_path: Path,
 ) -> None:
     _write_pkg(tmp_path, "robot_1/pkg_a", "pkg_a", ["common_math", "rclpy"])
@@ -26,26 +35,35 @@ def test_resolve_transitive_packages_pulls_shared_and_excludes_sim_and_other_rob
     _write_pkg(tmp_path, "robot_2/pkg_b", "pkg_b", [])
     _write_pkg(tmp_path, "sim/gz_sim", "gz_sim", [])
 
-    result = resolve_transitive_packages(
-        tmp_path,
-        ["pkg_a"],
-        exclude_patterns=["*_sim", "*_gazebo", "test_*"],
+    cfg = MarionetteConfig(
+        version=1,
+        project="iso_demo",
+        target=TargetConfig(
+            profile="humble-fortress",
+            ubuntu="22.04",
+            ros_distro="humble",
+            gazebo="fortress",
+        ),
+        robots={
+            "r1": RobotConfig(
+                board="jetson-orin-nano",
+                workspace_bucket="robot_1",
+                packages=["pkg_a"],
+                exclude=["*_sim", "*_gazebo", "test_*"],
+            ),
+            "r2": RobotConfig(
+                board="rpi5",
+                workspace_bucket="robot_2",
+                packages=["pkg_b"],
+            ),
+        },
     )
-    assert result == ["common_math", "pkg_a", "proto_msgs"]
+    resolved = resolve_robot_packages("r1", cfg, tmp_path)
+    assert resolved.packages == ["common_math", "pkg_a", "proto_msgs"]
+    assert resolved.shared_packages == ["common_math", "proto_msgs"]
 
 
 def test_write_export_bundle_wires_transitive_deps_and_calibration(tmp_path: Path) -> None:
-    import hashlib
-    import json
-    import tarfile
-
-    from romarionette.core.workspace.exporter import write_export_bundle
-    from romarionette.core.workspace.schema import (
-        MarionetteConfig,
-        RobotConfig,
-        TargetConfig,
-    )
-
     _write_pkg(tmp_path, "robot_1/pkg_a", "pkg_a", ["common_math", "rclpy"])
     _write_pkg(tmp_path, "shared/common_math", "common_math", ["proto_msgs"])
     _write_pkg(tmp_path, "shared/proto_msgs", "proto_msgs", [])
@@ -69,12 +87,14 @@ def test_write_export_bundle_wires_transitive_deps_and_calibration(tmp_path: Pat
         robots={
             "r1": RobotConfig(
                 board="jetson-orin-nano",
+                workspace_bucket="robot_1",
                 packages=["pkg_a"],
                 exclude=["*_sim", "*_gazebo", "test_*"],
                 calibration="calibrations/r1.yaml",
             )
         },
     )
+    sync_generated(cfg, tmp_path)
 
     out_bundle = tmp_path / "out_bundle"
     artifacts = write_export_bundle("r1", cfg, out_bundle, fmt="bundle", workspace_root=tmp_path)
@@ -93,15 +113,6 @@ def test_write_export_bundle_wires_transitive_deps_and_calibration(tmp_path: Pat
 
 
 def test_write_export_bundle_raises_when_declared_calibration_missing(tmp_path: Path) -> None:
-    import pytest
-
-    from romarionette.core.workspace.exporter import write_export_bundle
-    from romarionette.core.workspace.schema import (
-        MarionetteConfig,
-        RobotConfig,
-        TargetConfig,
-    )
-
     cfg = MarionetteConfig(
         version=1,
         project="cal_missing",
@@ -114,10 +125,12 @@ def test_write_export_bundle_raises_when_declared_calibration_missing(tmp_path: 
         robots={
             "r1": RobotConfig(
                 board="jetson-orin-nano",
+                workspace_bucket="robot_1",
                 packages=["pkg_a"],
                 calibration="calibrations/missing.yaml",
             )
         },
     )
-    with pytest.raises(FileNotFoundError, match="missing.yaml"):
+    sync_generated(cfg, tmp_path)
+    with pytest.raises(ExportGateError, match="missing.yaml"):
         write_export_bundle("r1", cfg, tmp_path / "out", fmt="bundle", workspace_root=tmp_path)

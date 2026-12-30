@@ -94,6 +94,15 @@ Generated artifact directory contents:
 - `profiles/telemetry.csv` & `profiles/summary.json` — Time-series RTF/RSS/Hz telemetry.
 - `junit.xml` — CI/IDE test report.
 
+### 4. Hardware CI/CD, HIL & Isolated Export
+```bash
+romarionette doctor --profile hw --robot <id>
+romarionette export --all --format bundle --verify
+romarionette deploy --all --dry-run
+romarionette pipeline --stages preflight,sim,hil,export,deploy --format docker
+romarionette pipeline --merge-bundles ./r1_bundle ./r2_bundle --output ./hw_debug
+```
+
 ## Required Verification Command
 ```bash
 romarionette ready --ci && romarionette audit && romarionette coverage

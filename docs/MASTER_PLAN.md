@@ -127,9 +127,11 @@
 
 | Capability | Status | Details |
 | --- | --- | --- |
-| `export --format bundle\|docker` (`udev` 1 ms rules, `systemd` unit, deterministic `.tar.gz`, ARM64 `Dockerfile.hw`, `docker-compose.hw.yml`) & atomic SSH `deploy` plan | **DONE** | Verified in unit & CLI tests |
-| Transitive `package.xml` dependency walker (`src/shared/*` included, `src/sim/*` excluded) + `calibrations/<id>.yaml` + `calibration_sha256` | **DONE** | Raises `FileNotFoundError` if declared calibration is missing |
-| Multi-PC DDS (`CYCLONEDDS_URI` / FastDDS peer XML) export & `doctor --profile hw` peer reachability probe | **PLANNED (M5)** | Supports multi-board/multi-robot field deployments |
+| `core/hardware/` isolated 1-to-n robot exporter (`export --all --verify`, `--format bundle\|docker`) | **DONE** | Strict `src/<bucket>/<pkg>` isolation (`hw_bucket_layout` + `hw_robot_isolation`), pre-export gates, model/calibration SHA-256, reboot-stable USB VID/PID/serial udev rules, `start-robot.sh` (`use_sim_time:=false` + `agent --profile hw`), `export-manifest.json` |
+| Rootless-default SSH deployer (`deploy --execute --all --rollback`, `remote_root: "~/marionette"`) | **DONE** | Atomic symlink swap, robot-scoped remote `doctor --profile hw --robot <id>`, auto-rollback on failure |
+| Optional implementation-driven DDS (`none \| isolated \| shared_domain \| unicast_peers`) | **DONE** | Generates CycloneDDS / FastDDS peer XML + env vars; `doctor --profile hw` peer reachability probe |
+| Continuous Sim → HIL → Export → Deploy pipeline (`romarionette pipeline`) & offline bundle merge (`--merge-bundles`) | **DONE** | Emits `pipeline_report.json/.html`, `hw_debug_report.json/.html`, and honest 3-mode `hw_evidence_sheet.svg` |
+| Manifest-wired HIL engine (`marionette_hil`, opt-in `config_sha256` handshake, HIL forensic bundles & diagnosis) | **DONE** | Verified over real UDP loopback (disclosed as `is_loopback: true`) + lazy `pyserial` |
 
 ---
 

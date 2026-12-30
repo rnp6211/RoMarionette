@@ -144,6 +144,38 @@ class RobotDeviceConfig(_StrictModel):
     path: str
     symlink: str | None = None
     latency_ms: int | None = None
+    vendor_id: str | None = None
+    product_id: str | None = None
+    serial: str | None = None
+    baudrate: int | None = Field(default=None, gt=0)
+
+
+class RobotDdsConfig(_StrictModel):
+    """Optional implementation-driven ROS 2 DDS networking configuration."""
+
+    mode: Literal["none", "isolated", "shared_domain", "unicast_peers"] = "none"
+    rmw: Literal["cyclonedds", "fastdds"] = "cyclonedds"
+    domain_id: int | None = Field(default=None, ge=0, le=232)
+    interface: str | None = None
+    peers: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_peers(self) -> "RobotDdsConfig":
+        if self.mode == "unicast_peers" and not any(p.strip() for p in self.peers):
+            raise ValueError("DDS mode 'unicast_peers' requires at least one non-empty peer.")
+        return self
+
+
+class RobotHilConfig(_StrictModel):
+    """Hardware-in-the-loop transport and deadline verification configuration."""
+
+    transport: Literal["udp", "serial", "fake"] = "udp"
+    device: str | None = None
+    baudrate: int = Field(default=115200, gt=0)
+    host: str | None = None
+    port: int = Field(default=9000, gt=0, le=65535)
+    max_latency_ms: float = Field(default=50.0, gt=0.0)
+    verify_config_sha256: bool = False
 
 
 class RobotConfig(_StrictModel):
@@ -152,12 +184,27 @@ class RobotConfig(_StrictModel):
     board: str
     arch: str = "arm64"
     ros_base: str = "ros-humble-ros-base"
+    host: str | None = None
+    remote_root: str = "~/marionette"
+    workspace_bucket: str | None = None
+    hw_launch_cmd: str | None = None
+    models: list[str] = Field(default_factory=list)
     packages: list[str] = Field(default_factory=list)
     exclude: list[str] = Field(default_factory=list)
     devices: list[RobotDeviceConfig] = Field(default_factory=list)
     gpu: str = "none"
     calibration: str | None = None
     agent_port: int = 8081
+    dds: RobotDdsConfig = Field(default_factory=RobotDdsConfig)
+    hil: RobotHilConfig | None = None
+
+    @field_validator("remote_root")
+    @classmethod
+    def _validate_remote_root(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("remote_root must be a non-empty path.")
+        return stripped
 
 
 class RefSourceConfig(_StrictModel):
@@ -588,7 +635,9 @@ __all__ = [
     "ProcessFaultYamlConfig",
     "ReadinessConfig",
     "RobotConfig",
+    "RobotDdsConfig",
     "RobotDeviceConfig",
+    "RobotHilConfig",
     "SimWindowConfig",
     "SimulationConfig",
     "SkidChaosYamlConfig",

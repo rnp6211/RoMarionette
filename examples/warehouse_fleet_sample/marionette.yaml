@@ -152,7 +152,7 @@ test_suites:
 models:
   beacon_detector:
     path: "models/beacon_detector.onnx"
-    sha256: "4fd6bf20de1e54aad26ee8a6680421a176c0cbfa53dd5bfb4019a786f30cf037"
+    sha256: "c0231dc512823f2a2da6e4e0ca6e97b9b01d6b3a76c3a4d308519eda7a8209de"
     runtime: onnxruntime
     input_size: [640, 640]
     classes: {0: "beacon", 1: "parcel"}
@@ -323,19 +323,52 @@ robots:
     board: jetson-orin-nano
     arch: arm64
     ros_base: ros-humble-ros-base
+    host: "rover@192.168.10.11"
+    remote_root: "~/marionette"
+    workspace_bucket: robot_1
+    hw_launch_cmd: "ros2 launch beacon_vision beacon_vision.launch.py use_sim_time:=false"
+    models: ["beacon_detector"]
     packages: ["beacon_vision"]
     exclude: ["*_sim", "*_gazebo", "test_*"]
     devices:
-      - {path: "/dev/ttyUSB0", symlink: "/dev/marionette_mcu", latency_ms: 1}
+      - {path: "/dev/ttyUSB0", symlink: "/dev/marionette_mcu", latency_ms: 1, vendor_id: "0403", product_id: "6001", serial: "ALPHA001"}
     gpu: nvidia
     agent_port: 8081
+    dds:
+      mode: unicast_peers
+      rmw: cyclonedds
+      domain_id: 42
+      interface: wlan0
+      peers: ["192.168.10.11", "192.168.10.12"]
+    hil:
+      transport: udp
+      host: "127.0.0.1"
+      port: 9000
+      max_latency_ms: 50.0
+      verify_config_sha256: true
   rover_beta:
     board: raspberry-pi-5
     arch: arm64
     ros_base: ros-humble-ros-base
+    host: "pi@192.168.10.12"
+    remote_root: "~/marionette"
+    workspace_bucket: robot_2
+    hw_launch_cmd: "ros2 launch dock_control dock_control.launch.py use_sim_time:=false"
     packages: ["dock_control"]
     exclude: ["*_sim", "*_gazebo", "test_*"]
     devices:
-      - {path: "/dev/ttyACM0", symlink: "/dev/marionette_mcu", latency_ms: 1}
+      - {path: "/dev/ttyACM0", symlink: "/dev/marionette_mcu", latency_ms: 1, vendor_id: "2341", product_id: "0043", serial: "BETA001"}
     gpu: none
     agent_port: 8082
+    dds:
+      mode: unicast_peers
+      rmw: cyclonedds
+      domain_id: 42
+      interface: wlan0
+      peers: ["192.168.10.11", "192.168.10.12"]
+    hil:
+      transport: udp
+      host: "127.0.0.1"
+      port: 9001
+      max_latency_ms: 50.0
+      verify_config_sha256: true

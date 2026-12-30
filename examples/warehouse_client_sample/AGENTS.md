@@ -28,6 +28,7 @@
 | `marionette-control` | Use when modifying closed-loop controllers, actuator state machines, or safety watchdogs | `.agents/skills/marionette-control/SKILL.md` |
 | `marionette-dev` | Use when contributing to RoMarionette core, CLI, TUI, and repository guardrails | `.agents/skills/marionette-dev/SKILL.md` |
 | `marionette-guide` | Use for the comprehensive Marionette adoption guide covering SSoT, testing, artifacts, and CLI | `.agents/skills/marionette-guide/SKILL.md` |
+| `marionette-hardware` | Export strictly isolated 1-to-n robot hardware bundles, run manifest-wired HIL checks, deploy via rootless SSH with rollback, and aggregate unified Sim-to-Physical debug reports. | `.agents/skills/marionette-hardware/SKILL.md` |
 | `marionette-missions` | Use when building multi-stage autonomous missions, behavior trees, and Tier 3 sequences | `.agents/skills/marionette-missions/SKILL.md` |
 | `marionette-models-inspo` | Use when pinning ML model artifacts, evaluating detection metrics, or consulting .marionette/refs patterns | `.agents/skills/marionette-models-inspo/SKILL.md` |
 | `marionette-movement` | Use when modifying chassis kinematics, drivetrain drivers, cmd_vel bounds, or wheel odometry | `.agents/skills/marionette-movement/SKILL.md` |

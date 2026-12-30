@@ -120,6 +120,62 @@ def run_control_action(workspace_root: Path, action: str) -> ActionResult:
             title="Sync Skills",
             output=format_skill_sync_report(skill_report),
         )
+    if action == "export_hw":
+        config, error = load_optional_config(workspace_root)
+        if config is None:
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette export --all --verify",
+                title="Export Hardware",
+                output=f"Error: {error or 'Missing marionette.yaml'}",
+            )
+        from romarionette.core.hardware import write_hardware_export
+
+        try:
+            res = write_hardware_export(
+                config,
+                workspace_root / ".marionette" / "exports",
+                workspace_root=workspace_root,
+                fmt="bundle",
+                verify_gates=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette export --all --verify",
+                title="Export Hardware",
+                output=f"Error: {exc}",
+            )
+        robot_count = len(res.get("robots", {}))
+        return ActionResult(
+            ok=True,
+            cli_command="romarionette export --all --verify",
+            title="Export Hardware",
+            output=f"Exported {robot_count} isolated robot bundle(s): {res['manifest_path']}",
+        )
+    if action == "hw_pipeline":
+        from romarionette.core.hardware import run_hardware_pipeline
+
+        try:
+            report = run_hardware_pipeline(
+                workspace_root,
+                stages=("preflight", "hil", "export", "deploy"),
+                execute_deploy=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                cli_command="romarionette pipeline --stages preflight,hil,export,deploy",
+                title="HW Pipeline",
+                output=f"Error: {exc}",
+            )
+        lines = [f"[{s.status.upper()}] {s.stage}: {s.detail}" for s in report.stages]
+        return ActionResult(
+            ok=report.passed,
+            cli_command="romarionette pipeline --stages preflight,hil,export,deploy",
+            title="HW Pipeline",
+            output="\n".join(lines),
+        )
     if action == "audit":
         config, error = load_optional_config(workspace_root)
         if config is None:
