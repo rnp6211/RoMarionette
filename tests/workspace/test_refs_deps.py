@@ -69,7 +69,7 @@ def test_sync_refs_fetches_declared_ref_sources_and_indexes_sections(tmp_path: P
     index_text = (refs_dir / INDEX_FILENAME).read_text(encoding="utf-8")
     assert "## ROS 2 / Gazebo Refs" in index_text
     assert "## Project Dependency Refs (`deps/`)" in index_text
-    assert "## RoMarionette API Refs (`romarionette/`)" in index_text
+    assert "## RoMarionette CLI & API Refs (`romarionette/`)" in index_text
     assert "deps/rclpy/rclpy_api.py" in index_text
 
 
