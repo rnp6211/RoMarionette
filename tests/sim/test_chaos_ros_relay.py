@@ -308,7 +308,7 @@ def test_ros_relay_records_mutated_and_dropped_payload_events() -> None:
 def test_chaos_session_skips_ros_relays_on_offline_fake_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+    from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
     from romarionette.core.workspace.schema import (
         ChaosProfileConfig,
         ChaosWorkspaceConfig,

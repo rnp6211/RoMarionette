@@ -413,7 +413,7 @@ def test_pytest_plugin_fixtures_work_without_gazebo(
     marionette_assert: object,
 ) -> None:
     from romarionette.core import Pose
-    from romarionette.core.sim.harness import MarionetteBagHelper, MarionetteSimHelper
+    from romarionette.core.sim import MarionetteBagHelper, MarionetteSimHelper
 
     assert isinstance(marionette_sim, MarionetteSimHelper)
     assert isinstance(marionette_bag, MarionetteBagHelper)

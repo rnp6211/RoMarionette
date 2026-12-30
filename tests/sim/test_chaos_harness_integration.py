@@ -30,7 +30,7 @@ from romarionette.core.sim.chaos import (
     ProcessFaultSpec,
     SimWindow,
 )
-from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.testing.expectations import ExpectationFailure
 from romarionette.core.testing.invariants import PostStepInvariantAuditor
 from romarionette.core.workspace.schema import TestingInvariantsConfig
@@ -600,7 +600,7 @@ def test_chaos_session_pid_resolver_offline_adapter_and_cleanup_guard() -> None:
         ),
     )
     with (
-        patch("romarionette.core.sim.harness.logger.warning") as mock_warn,
+        patch("romarionette.core.sim.chaos_session.logger.warning") as mock_warn,
         helper.chaos(warn_profile, pid_resolver=lambda _n: []),
     ):
         helper.wait_sim(0.3)

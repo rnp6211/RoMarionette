@@ -30,7 +30,7 @@ from romarionette.core.artifacts.reporter import (
     format_root_cause_card,
     write_artifact_bundle,
 )
-from romarionette.core.sim.harness import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
+from romarionette.core.sim import FakeSimBackend, MarionetteBagHelper, MarionetteSimHelper
 from romarionette.core.testing.expectations import ExpectationFacade, ExpectationLedger
 from romarionette.core.testing.orchestrator import CaseReport, render_junit_xml
 from romarionette.core.testing.runner import WAVE_ORDER

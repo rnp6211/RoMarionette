@@ -11,7 +11,7 @@ import pytest
 
 from romarionette.core.artifacts.recorder import MARKER_TOPIC, RecordedEvent
 from romarionette.core.sim.bridge import Pose
-from romarionette.core.sim.harness import (
+from romarionette.core.sim import (
     AttachedSimSession,
     FakeSimBackend,
     ManagedSimSession,

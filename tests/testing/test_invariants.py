@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from romarionette.core.sim.bridge import Pose
-from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+from romarionette.core.sim import FakeSimBackend, MarionetteSimHelper
 from romarionette.core.testing.expectations import ExpectationFailure
 from romarionette.core.testing.invariants import PostStepInvariantAuditor
 from romarionette.core.workspace.schema import TestingInvariantsConfig
