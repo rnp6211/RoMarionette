@@ -65,6 +65,7 @@ class Ros2SimBackend:
         )
         self._sim_t: float = 0.0
         self._epoch_sim_t: float = 0.0
+        self._cb_seq: int = 0
         self._last_rx: dict[str, float] = {}
         self._counts: dict[str, int] = {}
         self._rtf_samples: list[float] = []
@@ -126,6 +127,7 @@ class Ros2SimBackend:
         return self._counts.get(self._topic_clock, 0) > 0
 
     def _record_odom(self, entity: str, topic: str, msg: Any) -> None:
+        self._cb_seq += 1
         pos = msg.pose.pose.position
         ori = msg.pose.pose.orientation
         pose = Pose(x=float(pos.x), y=float(pos.y), z=float(pos.z), yaw=self._yaw_from_quat(ori))
@@ -154,6 +156,7 @@ class Ros2SimBackend:
         self._record_odom("rover_alpha", self._topic_alpha_odom, msg)
 
     def _on_beacon(self, msg: Any) -> None:
+        self._cb_seq += 1
         prev = self._last_rx.get(self._topic_beacons)
         self._last_rx[self._topic_beacons] = self._sim_t
         self._counts[self._topic_beacons] = self._counts.get(self._topic_beacons, 0) + 1
@@ -162,6 +165,7 @@ class Ros2SimBackend:
             self.topic_hz[self._topic_beacons] = 1.0 / (self._sim_t - prev)
 
     def _on_rosout(self, msg: Any) -> None:
+        self._cb_seq += 1
         level = _ROSOUT_LEVELS.get(int(getattr(msg, "level", 20)), "INFO")
         name = str(getattr(msg, "name", "ros"))
         text = str(getattr(msg, "msg", ""))
@@ -204,6 +208,7 @@ class Ros2SimBackend:
         return list(self._logs)
 
     def _on_clock(self, msg: Any) -> None:
+        self._cb_seq += 1
         now_wall = time.monotonic()
         now_sim = float(msg.clock.sec) + float(msg.clock.nanosec) * 1e-9
         self._sim_t = now_sim
@@ -228,8 +233,20 @@ class Ros2SimBackend:
     def sim_time(self) -> float:
         return self._sim_t
 
+    def drain_callbacks(self, max_callbacks: int = 32) -> int:
+        """Drain immediately-ready ROS 2 callbacks up to ``max_callbacks`` to keep poses fresh."""
+        drained = 0
+        for _ in range(max(0, int(max_callbacks))):
+            before = self._cb_seq
+            self._rclpy.spin_once(self._node, timeout_sec=0.0)
+            if self._cb_seq == before:
+                break
+            drained += 1
+        return drained
+
     def spin_once(self, timeout_s: float = 0.05) -> None:
         self._rclpy.spin_once(self._node, timeout_sec=timeout_s)
+        self.drain_callbacks()
 
     def topic_age_s(self, topic: str) -> float | None:
         last = self._last_rx.get(topic)

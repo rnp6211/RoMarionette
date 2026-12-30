@@ -147,3 +147,54 @@ def test_ros2_backend_syncs_clock_unique_names_and_clears_cache(
     assert b2.pose("rover_alpha") is None
     assert b2.latest_message("/vision/beacons") is None
     assert b2.topic_age_s("/odom") is None
+
+
+def test_ros2_backend_spin_once_drains_queued_odom_after_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _created, subscriptions = _install_fake_rclpy(monkeypatch, initial_clock=44.833)
+    backend = Ros2SimBackend(_sample_config())
+    subscriptions["/odom"](_odom_msg(0.9965, 0.0))  # type: ignore[operator]
+    assert backend.pose("rover_beta") == Pose(0.9965, 0.0, 0.15, 0.0)
+
+    # Simulate blocking chaos subprocess returning with /clock + /odom queued.
+    calls = {"n": 0}
+
+    def queued_spin_once(_node, timeout_sec: float = 0.05) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            sec = 48
+            nanosec = 781_000_000
+            subscriptions["/clock"](  # type: ignore[operator]
+                SimpleNamespace(clock=SimpleNamespace(sec=sec, nanosec=nanosec))
+            )
+        elif calls["n"] == 2:
+            subscriptions["/odom"](_odom_msg(0.9722, 0.0))  # type: ignore[operator]
+
+    sys.modules["rclpy"].spin_once = queued_spin_once  # type: ignore[attr-defined]
+    backend.spin_once(0.05)
+
+    assert backend.sim_time() == pytest.approx(48.781)
+    assert backend.pose("rover_beta") is not None
+    assert backend.pose("rover_beta").x == pytest.approx(0.9722)  # type: ignore[union-attr]
+    assert calls["n"] == 3
+
+
+def test_ros2_backend_drain_callbacks_respects_max_callbacks_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _created, subscriptions = _install_fake_rclpy(monkeypatch, initial_clock=1.0)
+    backend = Ros2SimBackend(_sample_config())
+    t = {"now": 1.0}
+
+    def flooding_spin_once(_node, timeout_sec: float = 0.05) -> None:
+        t["now"] += 0.001
+        sec = int(t["now"])
+        nanosec = int((t["now"] - sec) * 1e9)
+        subscriptions["/clock"](  # type: ignore[operator]
+            SimpleNamespace(clock=SimpleNamespace(sec=sec, nanosec=nanosec))
+        )
+
+    sys.modules["rclpy"].spin_once = flooding_spin_once  # type: ignore[attr-defined]
+    drained = backend.drain_callbacks(max_callbacks=8)
+    assert drained == 8
