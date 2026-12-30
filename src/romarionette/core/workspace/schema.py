@@ -133,6 +133,9 @@ class AuditConfig(_StrictModel):
     forbid_sim_deps_in: list[str] = Field(default_factory=list)
     forbid_wall_timers: bool = True
     require_gated_debug_pubs: bool = True
+    install_agent_hooks: bool = True
+    agent_hook_targets: list[str] = Field(default_factory=lambda: ["antigravity", "claude"])
+    lock_tests: bool = False
 
 
 class RobotDeviceConfig(_StrictModel):

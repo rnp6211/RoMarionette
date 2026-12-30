@@ -662,6 +662,9 @@ def ready_workspace(
     patch_agents_md(workspace_root, config.target.profile)
     patch_claude_md(workspace_root)
     sync_agent_skills(workspace_root)
+    from romarionette.core.workspace.integrity_hook import sync_agent_hooks
+
+    sync_agent_hooks(workspace_root, config)
     if not ci:
         sync_refs(workspace_root, config.target.profile, ref_sources=config.refs.sources)
     sync_generated(config, workspace_root)

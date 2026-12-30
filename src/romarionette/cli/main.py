@@ -889,3 +889,35 @@ def deploy(
     _ = dry_run
     for step in steps:
         typer.echo(step)
+
+
+@app.command("guard-hook")
+def guard_hook(
+    fmt: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            help="Agent hook JSON format (auto|antigravity|claude|codex|copilot|cursor|hermes).",
+        ),
+    ] = "auto",
+    path: Annotated[
+        Path, typer.Option("--path", help="Workspace root directory.")
+    ] = _DEFAULT_WORKSPACE,
+) -> None:
+    """Evaluate a cross-agent PreToolUse anti-cheat hook payload from stdin."""
+    import json as _json
+    import sys as _sys
+
+    from romarionette.core.workspace.integrity_hook import evaluate_guard_hook
+
+    raw = _sys.stdin.read().strip()
+    try:
+        payload = _json.loads(raw) if raw else {}
+    except _json.JSONDecodeError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    decision, exit_code = evaluate_guard_hook(payload, workspace_root=path.resolve(), fmt=fmt)
+    typer.echo(_json.dumps(decision))
+    if exit_code != 0:
+        raise typer.Exit(code=exit_code)

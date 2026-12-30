@@ -168,6 +168,7 @@ audit:
   forbid_sim_deps_in: ["shared", "robot_1", "robot_2"]
   forbid_wall_timers: true
   require_gated_debug_pubs: true
+  install_agent_hooks: true
 
 testing:
   require_expectations: error
