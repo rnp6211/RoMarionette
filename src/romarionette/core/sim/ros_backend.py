@@ -130,7 +130,7 @@ class Ros2SimBackend:
         """Pump ``rclpy.spin_once`` until at least one ``/clock`` sample arrives."""
         deadline = time.monotonic() + max(0.0, wall_timeout_s)
         while self._counts.get(self._topic_clock, 0) == 0 and time.monotonic() < deadline:
-            self._rclpy.spin_once(self._node, timeout_sec=0.05)
+            self._spin_raw(0.05)
         self._epoch_sim_t = self._sim_t
         return self._counts.get(self._topic_clock, 0) > 0
 
