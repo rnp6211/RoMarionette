@@ -39,6 +39,36 @@ jobs:
       - name: Run ruff format check
         run: uv run ruff format --check src tests examples
 
+  anti-cheat-guard:
+    name: Anti-Cheat Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for PR diff scan)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv & Python 3.11
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Scan robot packages for chaos/test leaks
+        run: uv run python scripts/check_integrity.py
+
+      - name: Scan PR diff for skip/xfail, env sniffing, and silent excepts
+        if: github.event_name == 'pull_request'
+        run: uv run python scripts/check_integrity.py --diff-range origin/${{ github.base_ref }}...HEAD
+
+      - name: Run RoMarionette static & anti-cheat audit on fleet sample
+        run: uv run romarionette audit --path examples/warehouse_fleet_sample
+
+      - name: Run anti-cheat guard & cross-agent hook self-tests
+        run: uv run pytest tests/core/test_integrity_guards.py tests/workspace/test_integrity_hook.py -v
+
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
