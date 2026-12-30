@@ -460,3 +460,36 @@ def test_publish_cmd_vel_supports_secondary_robot_topic() -> None:
 
     assert helper.publish_cmd_vel(0.1, 0.0, 0.0) is True
     assert backend.last_cmd_vel == (0.1, 0.0, 0.0)
+
+
+def test_no_drift_drains_stale_pose_before_sampling() -> None:
+    class DrainingFakeBackend(FakeSimBackend):
+        def __init__(self) -> None:
+            super().__init__(
+                sim_t=48.78,
+                dt=0.1,
+                poses={"rover_beta": Pose(0.9965, 0.0, 0.15, 0.0)},
+            )
+            self.drains = 0
+
+        def drain_callbacks(self, max_callbacks: int = 32) -> int:
+            self.drains += 1
+            if self.drains == 1:
+                self.poses["rover_beta"] = Pose(0.9722, 0.0, 0.15, 0.0)
+                return 1
+            return 0
+
+    backend = DrainingFakeBackend()
+    helper = MarionetteSimHelper(backend)
+
+    drift = helper.assert_no_drift("rover_beta", duration_s=0.5, max_drift_m=0.01)
+    assert drift <= 0.001
+    assert backend.drains >= 2
+
+    res = helper.expect.no_drift("rover_beta", duration_s=0.5, max_drift_m=0.01)
+    assert res.passed is True
+    assert res.delta is not None and res.delta <= 0.001
+
+    plain = FakeSimBackend(sim_t=0.0, dt=0.1, poses={"rover_beta": Pose(1.0, 0.0, 0.15, 0.0)})
+    plain_helper = MarionetteSimHelper(plain)
+    assert plain_helper.assert_no_drift("rover_beta", duration_s=0.2, max_drift_m=0.01) == 0.0

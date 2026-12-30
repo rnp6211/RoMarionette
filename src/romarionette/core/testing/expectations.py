@@ -411,6 +411,7 @@ class ExpectationFacade:
     ) -> ExpectationResult:
         """Expect ``entity`` to stay within ``max_drift_m`` over ``duration_s`` sim-time."""
         helper = self._require_helper()
+        helper._drain_backend_callbacks()
         start = helper._backend.pose(entity)
         name = label or f"no_drift({entity})"
         if start is None:
@@ -426,6 +427,7 @@ class ExpectationFacade:
                 )
             )
         helper.wait_sim(duration_s)
+        helper._drain_backend_callbacks()
         end = helper._backend.pose(entity)
         if end is None:
             return self._commit(
@@ -463,6 +465,7 @@ class ExpectationFacade:
     ) -> ExpectationResult:
         """Expect ``entity`` to move at least ``min_dist_m`` over ``duration_s`` sim-time."""
         helper = self._require_helper()
+        helper._drain_backend_callbacks()
         start = helper._backend.pose(entity)
         name = label or f"moving({entity})"
         if start is None:
@@ -478,6 +481,7 @@ class ExpectationFacade:
                 )
             )
         helper.wait_sim(duration_s)
+        helper._drain_backend_callbacks()
         end = helper._backend.pose(entity)
         if end is None:
             return self._commit(

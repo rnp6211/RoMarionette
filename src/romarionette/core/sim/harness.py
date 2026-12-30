@@ -1693,12 +1693,21 @@ class MarionetteSimHelper:
                 raise AssertionError(f"{entity!r} yaw error {dyaw:.4f}rad > tol {yaw_tol:.4f}rad.")
         return pose
 
+    def _drain_backend_callbacks(self) -> int:
+        """Drain queued backend callbacks when supported (e.g., ``Ros2SimBackend``)."""
+        fn = getattr(self._backend, "drain_callbacks", None)
+        if callable(fn):
+            return int(fn())
+        return 0
+
     def assert_no_drift(self, entity: str, *, duration_s: float, max_drift_m: float) -> float:
         """Assert ``entity`` moves no more than ``max_drift_m`` over ``duration_s`` sim-time."""
+        self._drain_backend_callbacks()
         start = self._backend.pose(entity)
         if start is None:
             raise AssertionError(f"Pose unavailable for entity {entity!r}.")
         self.wait_sim(duration_s)
+        self._drain_backend_callbacks()
         end = self._backend.pose(entity)
         if end is None:
             raise AssertionError(f"Pose unavailable for entity {entity!r} after wait.")
@@ -1723,10 +1732,12 @@ class MarionetteSimHelper:
 
     def assert_moving(self, entity: str, *, duration_s: float, min_dist_m: float) -> float:
         """Assert ``entity`` moves at least ``min_dist_m`` over ``duration_s`` sim-time."""
+        self._drain_backend_callbacks()
         start = self._backend.pose(entity)
         if start is None:
             raise AssertionError(f"Pose unavailable for entity {entity!r}.")
         self.wait_sim(duration_s)
+        self._drain_backend_callbacks()
         end = self._backend.pose(entity)
         if end is None:
             raise AssertionError(f"Pose unavailable for entity {entity!r} after wait.")
