@@ -317,14 +317,26 @@ refs:
       repo_url: "https://github.com/ros2/common_interfaces.git"
       ref: humble
       sparse_paths: ["geometry_msgs/msg", "nav_msgs/msg", "sensor_msgs/msg", "std_msgs/msg"]
+    - name: ros2_rcl_interfaces
+      repo_url: "https://github.com/ros2/rcl_interfaces.git"
+      ref: humble
+      sparse_paths: ["builtin_interfaces/msg", "rcl_interfaces/msg", "rosgraph_msgs/msg"]
     - name: ros2_rclpy
       repo_url: "https://github.com/ros2/rclpy.git"
       ref: humble
       sparse_paths: ["rclpy/rclpy"]
+    - name: ros2_launch
+      repo_url: "https://github.com/ros2/launch.git"
+      ref: humble
+      sparse_paths: ["launch/launch"]
+    - name: ros2_launch_ros
+      repo_url: "https://github.com/ros2/launch_ros.git"
+      ref: humble
+      sparse_paths: ["launch_ros/launch_ros"]
     - name: ros_gz
       repo_url: "https://github.com/gazebosim/ros_gz.git"
       ref: humble
-      sparse_paths: ["ros_gz_bridge/README.md", "ros_gz_sim/README.md", "ros_gz_sim/launch"]
+      sparse_paths: ["ros_gz_bridge", "ros_gz_sim/launch", "ros_gz_interfaces/msg", "ros_gz_interfaces/srv"]
 
 robots:
   rover_alpha:

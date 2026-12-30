@@ -423,19 +423,16 @@ def test_patch_agents_md_includes_full_workflow_and_role(tmp_path: Path) -> None
         ".marionette/refs/romarionette/CLI_REFERENCE.md",
         ".marionette/refs/romarionette/docker/",
         ".marionette/refs/romarionette/examples/",
-        "4-bucket",
+        "4-Bucket Layout",
         "time.sleep()",
         "marionette_topics",
         "isolation_scope",
         "marionette-update-tests",
         "marionette-audit-diff",
-        "romarionette ready",
-        "romarionette compare",
-        "romarionette export",
-        "romarionette skills check",
         "### Skill Routing Table",
     ):
         assert expected in text, f"Missing {expected!r} in patched AGENTS.md"
+    assert "### Quick CLI Reference" not in text
 
     client_ws = tmp_path / "client"
     client_ws.mkdir()

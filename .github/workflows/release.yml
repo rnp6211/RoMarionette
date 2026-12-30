@@ -95,7 +95,7 @@ jobs:
           cat <<EOF > /tmp/pr_body.md
           ## Summary
 
-          Automated changelog update for release \`${TAG}\` generated from Conventional Commits by \`scripts/generate_changelog.py\` (zero emojis, grouped by category, latest release at the top).
+          Automated changelog update for release \`${TAG}\` generated from Conventional Commits by \`scripts/generate_changelog.py\`.
 
           ## Scope
 

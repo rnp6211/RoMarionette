@@ -26,7 +26,7 @@
 2. **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; all temporal coordination binds to `/clock` sim-time (with wall-clock watchdogs only as deadlock safety nets).
 3. **Zero-Rewrite Pluggability:** Integration via `marionette.yaml` / `marionette-client.yaml` and idempotent managed-block patching (`.gitignore`, `AGENTS.md`).
 4. **Thin Views, Shared Core:** All domain logic lives in `src/romarionette/core/`. `cli/`, `tui/`, `agent/`, and `pytest_plugin/` are thin presentation/transport shells.
-5. **Potato-Friendly Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs (`textual`, `fastapi`, `uvicorn`, `websockets`, `msgpack`, `qrcode`, `psutil`, `mcap`, `py-spy`, `memray`) live strictly in optional extras (incl. `[all]`).
+5. **Minimal Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs (`textual`, `fastapi`, `uvicorn`, `websockets`, `msgpack`, `qrcode`, `psutil`, `mcap`, `py-spy`, `memray`) live strictly in optional extras (incl. `[all]`).
 6. **Honest Evidence & Anti-False-Positive Policy:** Never label mocked/offline tests as Tier 2/3 or live Gazebo/hardware verification. Never weaken, skip, or hide failing checks.
 7. **`0.x` Zero-Versioning:** Pre-1.0 releases keep `0.1.0` until the first tagged release; minor bumps (`0.x.0`) may introduce breaking API/layout changes; patch bumps (`0.x.y`) stay backwards-compatible.
 
@@ -64,7 +64,7 @@
 | --- | --- | --- |
 | 3 LTS Target Profiles (`humble-fortress`, `jazzy-harmonic`, `lyrical-jetty`) | **DONE** | Canonical Ubuntu/ROS/Gazebo/EOL table |
 | Read-only `.marionette/refs/` mirror + 4-section `INDEX.md` (ROS/Gazebo, `deps/`, `romarionette/` API + `CLI_REFERENCE.md`, Docker & 3 example blueprints) | **DONE** | Auto-extracts `/opt/ros/$ROS_DISTRO` when present + wheel-bundled Docker/examples |
-| Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | `warehouse_fleet_sample` declares `ros2_common_interfaces` (incl. `sensor_msgs/msg`), `ros2_rclpy`, and `ros_gz`; clients inherit via `contract_source` |
+| Project `refs.sources` git sparse-checkout (`deps/`) for robot & client workspaces | **DONE** | `warehouse_fleet_sample` declares `ros2_common_interfaces`, `ros2_rcl_interfaces`, `ros2_rclpy`, `ros2_launch`, `ros2_launch_ros`, and `ros_gz`; clients inherit via `contract_source` |
 | 16 bundled `marionette-*` skills synced to `.agents/skills/<slug>/SKILL.md` (incl. `marionette-hardware`, `marionette-audit-diff`, `marionette-update-tests`) | **DONE** | Frontmatter & Python import integrity verified by unit tests |
 | Cross-agent skill discovery: user skills in `.agents/skills/`, manifest-tracked mirrors in `.claude/skills/`, `CLAUDE.md` `@AGENTS.md` import, `romarionette skills list\|sync\|check`, doctor freshness checks, TUI `[k] Sync Skills` | **DONE** | No opt-out list; conflicts with hand-written `.claude` skills are reported, never overwritten |
 | Reproducible `repos.json` ref-corpus lockfile & multi-repo ROS mirror presets | **PLANNED (M4)** | Pin exact commit SHAs for full ROS 2 / Nav2 / Gazebo / TF2 reference corpora |
@@ -103,7 +103,6 @@
 | Optional native `.mcap` writer/reader (`flush_mcap`, `load_mcap_events`) + `[mcap]` optional extra + `romarionette replay` | **DONE** | JSONL fallback when `mcap` not installed; strict mode raises `RuntimeError` |
 | `BaselineDiff` regression gating & append-only `benchmark_ledger.jsonl` | **DONE** | Exit code 3 on regression |
 | Perception eval (`evaluate_detections`, 3D→2D projection, SVG snapshots, `harvest`) | **DONE** | Single-camera detection & ID-switch metrics |
-| Startup-noise log classification (first 3 sim-seconds bringup warnings separated from runtime errors) | **DONE** | Keeps `diagnosis.json` free of false-positive bringup errors |
 | Multi-camera 3D surround-tracking & occluded track-merge evaluation | **PLANNED (M5)** | Extends `perception_eval.py` for multi-camera benchmarks |
 
 ### §4.6 Textual TUI Cockpit
@@ -140,6 +139,6 @@
 
 | Milestone | Scope | Exit Gate |
 | --- | --- | --- |
-| **Current Branch (`refactor/modernize-v0.1`)** | Pre-`v0.1.0` modernization: remove `rmar`, add `[all]` extra, split bloated core/CLI/plugin/TUI modules, 16 verified skills, 4-section refs (CLI ref, Docker, 3 examples), expanded fleet `refs.sources`, 6-tab Robot TUI + option modals, refreshed docs & `0.x` versioning | `./scripts/verify.sh`, TUI pilot, all 3 examples, wheel build check, Docker config checks |
+| **`v0.1.0` (Released)** | Core/CLI/plugin/TUI modularization, `[all]` extra, 16 verified skills, 4-section refs (CLI ref, Docker, 3 examples), full fleet `refs.sources`, 6-tab Robot TUI + option modals, hardware export/deploy/HIL pipeline, and `0.x` versioning | `./scripts/verify.sh`, TUI pilot, all 3 examples, wheel build check, Docker config checks |
 | **Milestone 4 (Post-`v0.1.0`)** | `--attach --observe`, extra `MarionetteSimHelper` convenience primitives, `romarionette configure` wizard, `repos.json` lockfile | Full TDD + live Gazebo `ros-e2e` proof |
 | **Milestone 5 (Post-`v0.1.0`)** | Agent `request_id` + `expected_revision` + LAN pairing/TLS, multi-camera 3D perception eval | Full TDD + multi-robot Gazebo & client E2E proof |

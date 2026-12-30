@@ -21,7 +21,7 @@
 2. **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; coordinate on `/clock`.
 3. **Zero-Rewrite Pluggability:** Integrates via `marionette.yaml` / `marionette-client.yaml` and managed-block patching (`# >>> marionette >>> ... # <<< marionette <<<` in `.gitignore`, `<!-- MARIONETTE:START --> ... <!-- MARIONETTE:END -->` in `AGENTS.md`).
 4. **Thin Views, Shared Core:** All domain logic lives in `src/romarionette/core/`. `cli/`, `tui/`, `agent/`, and `pytest_plugin/` are thin shells.
-5. **Potato-Friendly Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs live strictly in optional extras (`[tui]`, `[profiler]`, `[agent]`, `[dev]`).
+5. **Minimal Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Heavy libs live strictly in optional extras (`[tui]`, `[profiler]`, `[agent]`, `[dev]`).
 
 ## 3. Repository Layout
 

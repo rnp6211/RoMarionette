@@ -382,8 +382,6 @@ def test_bundled_skills_code_imports_and_conventions_resolve() -> None:
         for forbidden in ("@pytest.mark.covers", "# >>> MARIONETTE MANAGED BLOCK >>>"):
             if forbidden in text:
                 broken.append(f"{skill.slug}: contains forbidden legacy token {forbidden!r}")
-        if re.search(r"\brmar\b", text):
-            broken.append(f"{skill.slug}: references removed 'rmar' alias")
 
         for block in fence_re.findall(text):
             try:

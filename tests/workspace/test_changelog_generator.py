@@ -1,4 +1,4 @@
-"""Unit tests for scripts/generate_changelog.py (zero-emoji Conventional Commits changelog)."""
+"""Unit tests for scripts/generate_changelog.py."""
 
 from __future__ import annotations
 
@@ -35,12 +35,12 @@ def test_parse_commit_categories_and_breaking_changes() -> None:
 
     brk_footer = mod.parse_commit(
         "9991234567",
-        "chore(cli): remove rmar alias",
-        "Some details.\n\nBREAKING CHANGE: rmar binary removed.",
+        "refactor(cli): drop legacy flag",
+        "Some details.\n\nBREAKING CHANGE: legacy flag removed.",
     )
     assert brk_footer.breaking is True
     assert brk_footer.category == "Breaking Changes"
-    assert "rmar binary removed." in (brk_footer.breaking_note or "")
+    assert "legacy flag removed." in (brk_footer.breaking_note or "")
 
     fallback = mod.parse_commit("1112223334", "misc cleanup commit", "")
     assert fallback.category == "Build, CI & Chores"
@@ -49,7 +49,7 @@ def test_parse_commit_categories_and_breaking_changes() -> None:
     assert skipped.skip is True
 
 
-def test_render_release_section_omits_empty_and_no_emojis() -> None:
+def test_render_release_section_omits_empty_categories() -> None:
     mod = _load_module()
     commits = [
         mod.parse_commit("aaaa1111", "feat(core): add widget (#10)", ""),

@@ -5,7 +5,7 @@ Read `docs/MASTER_PLAN.md` and `docs/ARCHITECTURE.md` first. Work on one phase/t
 ## 1. Hard Architectural Boundaries
 - **Core vs. Views:** All business logic lives in `src/romarionette/core/`. `cli/` and `tui/` are thin presentation shells only.
 - **Minimal Core Deps:** `pyproject.toml` core `dependencies` stay strictly `typer`, `pydantic`, `ruamel.yaml`, `jinja2`. Never add heavy libs (`textual`, `fastapi`, `torch`, `py-spy`, `memray`, `mcap`) to core deps.
-- **Canonical Naming:** Preserve `romarionette` (pkg/CLI only — no `rmar` alias), `marionette.yaml`, `marionette-client.yaml`, `.marionette/`, `@marionette.covers`.
+- **Canonical Naming:** Preserve `romarionette` (pkg/CLI), `marionette.yaml`, `marionette-client.yaml`, `.marionette/`, `@marionette.covers`.
 - **0.x Zero-Versioning:** Pre-1.0 releases use `0.x.0` for breaking API/layout changes and `0.x.y` for backwards-compatible fixes/additions.
 - **Non-Destructive Patching:** Use managed-block patching (`# >>> marionette >>> ... # <<< marionette <<<` / `<!-- MARIONETTE:START --> ... <!-- MARIONETTE:END -->`) only when editing user files (`.gitignore`, `AGENTS.md`).
 - **Sim-Time Only:** Zero `time.sleep()` in sim/test harnesses; use `/clock` sim-time.

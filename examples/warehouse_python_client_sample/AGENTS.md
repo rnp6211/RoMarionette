@@ -25,25 +25,6 @@
 - **Required verification:** Run `romarionette audit`, `romarionette coverage`, and the full test suite before claiming completion. Do not cherry-pick subsets.
 - **Honest reporting:** List exact files changed and any failing, skipped, or offline/mocked tests.
 
-### Quick CLI Reference
-
-| Command | Purpose |
-| --- | --- |
-| `romarionette` / `romarionette ui` | Launch Textual cockpit (6-tab Robot or 4-tab Client) |
-| `romarionette ready [--ci]` | Hydrate refs, sync skills, run codegen, and run `doctor` |
-| `romarionette doctor [--profile sim\|hw]` | Verify manifest, managed blocks, skills, SSoT, or hardware |
-| `romarionette sync` | Compile SSoT manifests into ROS/MCU/JSON/TS bindings |
-| `romarionette audit [--changed]` | Run static AST, QoS, SDF, 4-bucket, and anti-cheat checks |
-| `romarionette coverage` | Verify `@marionette_covers` covers every contract |
-| `romarionette test [--tier ...] [--chaos ...]` | Run wave-scheduled tests with profiling & artifacts |
-| `romarionette compare --chaos-a ... --chaos-b ...` | Interleaved A/B comparison with Student-t 95% CI |
-| `romarionette render <bundle_dir>` | Offline render `evidence_sheet.png` and `evidence.mp4` |
-| `romarionette export --all --format bundle\|docker` | Export isolated hardware bundle or Docker context |
-| `romarionette deploy --all --execute` | Rootless SSH atomic deploy with rollback |
-| `romarionette pipeline --stages ...` | Continuous Sim -> HIL -> Export -> Deploy pipeline |
-| `romarionette refs sync` | Sync ROS/Gazebo, `deps/`, CLI ref, Docker & example blueprints |
-| `romarionette skills check` | Verify `.agents/skills` and `.claude/skills` freshness |
-
 ### Skill Routing Table
 
 | Skill | Scope | Path |
