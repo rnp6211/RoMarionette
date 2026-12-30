@@ -261,6 +261,7 @@ class Ros2ChaosRelayManager:
             Ros2ChaosRelay(spec, engine=self._engine) for spec in specs
         )
         self._rclpy: Any = None
+        self._executor: Any = None
         self._node: Any = None
         self._node_name: str | None = None
         self._stop_event = threading.Event()
@@ -289,20 +290,24 @@ class Ros2ChaosRelayManager:
     def _spin_loop(self) -> None:
         while not self._stop_event.is_set():
             rclpy = self._rclpy
+            executor = self._executor
             node = self._node
             if rclpy is None or node is None:
                 break
             try:
                 if not rclpy.ok():
                     break
-                rclpy.spin_once(node, timeout_sec=0.01)
+                if executor is not None:
+                    executor.spin_once(timeout_sec=0.01)
+                else:
+                    rclpy.spin_once(node, timeout_sec=0.01)
             except RuntimeError:
                 if self._stop_event.is_set():
                     break
                 raise
 
     def start(self) -> None:
-        """Start the single ROS 2 manager node and background ``spin_once`` daemon thread."""
+        """Start the single ROS 2 manager node on its own dedicated executor thread."""
         if self._node is not None:
             return
         rclpy, Clock = _import_rclpy()
@@ -315,7 +320,17 @@ class Ros2ChaosRelayManager:
         for relay, msg_cls in zip(self._relays, resolved_types):
             relay.attach_to_node(node, msg_cls, subscribe_clock=False, sub_qos=sub_qos)
 
+        executor: Any = None
+        try:
+            from rclpy.executors import SingleThreadedExecutor
+
+            executor = SingleThreadedExecutor()
+            executor.add_node(node)
+        except ImportError:
+            executor = None
+
         self._rclpy = rclpy
+        self._executor = executor
         self._node = node
         self._node_name = node_name
         self._stop_event.clear()
@@ -327,16 +342,23 @@ class Ros2ChaosRelayManager:
         self._thread.start()
 
     def spin_once(self, timeout_s: float = 0.01) -> None:
-        """Pump one ``rclpy.spin_once`` cycle on the manager node when active."""
-        if self._node is not None and self._rclpy is not None:
+        """Pump one ``spin_once`` cycle on the manager node's dedicated executor."""
+        if self._executor is not None:
+            self._executor.spin_once(timeout_sec=timeout_s)
+        elif self._node is not None and self._rclpy is not None:
             self._rclpy.spin_once(self._node, timeout_sec=timeout_s)
 
     def close(self) -> None:
-        """Stop the background spin thread, join it, and destroy the ROS 2 node."""
+        """Stop the background spin thread, join it, and destroy executor and ROS 2 node."""
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self._executor is not None:
+            if self._node is not None:
+                self._executor.remove_node(self._node)
+            self._executor.shutdown()
+            self._executor = None
         if self._node is not None:
             self._node.destroy_node()
             self._node = None

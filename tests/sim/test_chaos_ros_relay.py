@@ -346,3 +346,39 @@ def test_chaos_session_skips_ros_relays_on_offline_fake_backend(
     helper = MarionetteSimHelper(FakeSimBackend(), config=cfg)
     with helper.chaos("motor_brownout") as session:
         assert session.stats.backend_info.get("relays") == "offline_skipped"
+
+
+def test_relay_manager_uses_dedicated_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_rclpy(monkeypatch)
+    exec_state = {"added": 0, "spins": 0, "removed": 0, "shutdown": 0}
+    spin_event = threading.Event()
+
+    class FakeExecutor:
+        def add_node(self, _node) -> None:
+            exec_state["added"] += 1
+
+        def spin_once(self, timeout_sec: float = 0.01) -> None:
+            exec_state["spins"] += 1
+            spin_event.set()
+
+        def remove_node(self, _node) -> None:
+            exec_state["removed"] += 1
+
+        def shutdown(self) -> None:
+            exec_state["shutdown"] += 1
+
+    exec_mod = types.ModuleType("rclpy.executors")
+    exec_mod.SingleThreadedExecutor = FakeExecutor  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rclpy.executors", exec_mod)
+
+    mgr = Ros2ChaosRelayManager([TopicRelaySpec("/in", "/out", "std_msgs/msg/String")])
+    mgr.start()
+    try:
+        assert spin_event.wait(timeout=2.0)
+    finally:
+        mgr.close()
+
+    assert exec_state["added"] == 1
+    assert exec_state["spins"] >= 1
+    assert exec_state["removed"] == 1
+    assert exec_state["shutdown"] == 1

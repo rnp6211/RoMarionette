@@ -59,6 +59,14 @@ class Ros2SimBackend:
 
         self._rclpy = rclpy
         self._node = Node(f"marionette_backend_{os.getpid()}_{_next_node_seq()}")
+        self._executor: Any = None
+        try:
+            from rclpy.executors import SingleThreadedExecutor
+
+            self._executor = SingleThreadedExecutor()
+            self._executor.add_node(self._node)
+        except ImportError:
+            self._executor = None
         self._bridge = bridge or SimBridgeClient(
             config.simulation.world_name,
             ros_distro=config.target.ros_distro,
@@ -233,19 +241,25 @@ class Ros2SimBackend:
     def sim_time(self) -> float:
         return self._sim_t
 
+    def _spin_raw(self, timeout_sec: float) -> None:
+        if self._executor is not None:
+            self._executor.spin_once(timeout_sec=timeout_sec)
+        else:
+            self._rclpy.spin_once(self._node, timeout_sec=timeout_sec)
+
     def drain_callbacks(self, max_callbacks: int = 32) -> int:
         """Drain immediately-ready ROS 2 callbacks up to ``max_callbacks`` to keep poses fresh."""
         drained = 0
         for _ in range(max(0, int(max_callbacks))):
             before = self._cb_seq
-            self._rclpy.spin_once(self._node, timeout_sec=0.0)
+            self._spin_raw(0.0)
             if self._cb_seq == before:
                 break
             drained += 1
         return drained
 
     def spin_once(self, timeout_s: float = 0.05) -> None:
-        self._rclpy.spin_once(self._node, timeout_sec=timeout_s)
+        self._spin_raw(timeout_s)
         self.drain_callbacks()
 
     def topic_age_s(self, topic: str) -> float | None:
@@ -305,6 +319,10 @@ class Ros2SimBackend:
             return False
 
     def close(self) -> None:
+        if self._executor is not None:
+            self._executor.remove_node(self._node)
+            self._executor.shutdown()
+            self._executor = None
         self._node.destroy_node()
 
 
