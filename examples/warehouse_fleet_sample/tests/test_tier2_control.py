@@ -75,7 +75,24 @@ def test_hold_no_drift(marionette_sim, marionette_topics) -> None:
                 sim_timeout_s=10.0,
                 description="rover_beta re-settled at dock target after perturbation",
             )
-            marionette_sim.wait_sim(0.3)
+            first_p = marionette_sim._backend.pose("rover_beta")
+            prev_state = [first_p.x if first_p is not None else 0.0, marionette_sim.sim_time()]
+
+            def _at_rest() -> bool:
+                p = marionette_sim._backend.pose("rover_beta")
+                now_t = marionette_sim.sim_time()
+                if p is None or now_t - prev_state[1] < 0.1:
+                    return False
+                settled = abs(p.x - 1.0) <= 0.03 and abs(p.x - prev_state[0]) <= 0.001
+                prev_state[0] = p.x
+                prev_state[1] = now_t
+                return settled
+
+            marionette_sim.wait_until(
+                _at_rest,
+                sim_timeout_s=5.0,
+                description="rover_beta stationary at dock target",
+            )
         with marionette_sim.step("hold without drift"):
             marionette_sim.expect.no_drift("rover_beta", duration_s=1.0, max_drift_m=0.01)
             marionette_sim.expect.log_absent("FATAL")

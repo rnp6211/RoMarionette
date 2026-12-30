@@ -204,6 +204,17 @@ chaos:
           output_topic: "/vision/beacons/chaos"
           msg_type: "geometry_msgs/msg/PointStamped"
           mutator: "none"
+          network:
+            latency_ms: 40.0
+            jitter_ms: 10.0
+            spike_prob: 0.1
+            spike_ms: 120.0
+            drop_rate: 0.15
+            burst_enter_prob: 0.05
+            burst_exit_prob: 0.5
+            duplicate_rate: 0.05
+            blackout_windows:
+              - {start_s: 0.5, end_s: 1.5, relative: true}
     vision_occlusion:
       seed: 42
       perception:
