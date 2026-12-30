@@ -779,47 +779,6 @@ def _draw_frame_pillow(
             )
             draw.text((18, by_b + 11), b_lbl, fill=b_tx, font=f_sm, anchor="lm")
             by_b += 26
-    if frame.hud.active_chaos:
-        chaos_raw = f"[CHAOS: {', '.join(frame.hud.active_chaos)}]"[:54]
-        cb = draw.textbbox((0, 0), chaos_raw, font=f_sm)
-        cw = min(w - 20, max(120, (cb[2] - cb[0]) + 18))
-        draw.rounded_rectangle(
-            [w - 10 - cw, hdr_h + 36, w - 10, hdr_h + 58],
-            radius=4,
-            fill=(69, 26, 3, 235),
-            outline=(245, 158, 11, 255),
-            width=1,
-        )
-        draw.text((w - 18, hdr_h + 47), chaos_raw, fill=(251, 191, 36, 255), font=f_sm, anchor="rm")
-    if banners:
-        by_b = hdr_h + 8
-        for b in banners[:2]:
-            sev = str(b.get("severity", "warn"))
-            b_bg = (69, 10, 10, 238) if sev == "alert" else (69, 26, 3, 238)
-            b_bd = (239, 68, 68, 255) if sev == "alert" else (245, 158, 11, 255)
-            b_tx = (252, 165, 165, 255) if sev == "alert" else (253, 230, 138, 255)
-            b_lbl = str(b.get("label", "CHAOS"))[:38]
-            bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
-            bw_b = min(w - 220, max(100, (bb[2] - bb[0]) + 18))
-            draw.rounded_rectangle(
-                [10, by_b, 10 + bw_b, by_b + 22], radius=4, fill=b_bg, outline=b_bd, width=1
-            )
-            draw.text((18, by_b + 11), b_lbl, fill=b_tx, font=f_sm, anchor="lm")
-            by_b += 26
-    if frame.hud.active_chaos or frame.estimated_poses:
-        leg_txt = "Actual (solid) | Chaos Odom (dashed)" if frame.estimated_poses else "Actual Pose"
-        lb = draw.textbbox((0, 0), leg_txt, font=f_sm)
-        lw = (lb[2] - lb[0]) + 18
-        draw.rounded_rectangle(
-            [w - 10 - lw, hdr_h + vp_h - 26, w - 10, hdr_h + vp_h - 6],
-            radius=3,
-            fill=(2, 6, 23, 220),
-            outline=(51, 65, 85, 255),
-            width=1,
-        )
-        draw.text(
-            (w - 18, hdr_h + vp_h - 16), leg_txt, fill=(203, 213, 225, 255), font=f_sm, anchor="rm"
-        )
 
     # PASS or FAIL card
     if frame.callout is not None:

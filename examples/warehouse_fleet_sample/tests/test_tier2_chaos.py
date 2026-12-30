@@ -211,6 +211,7 @@ def test_chaos_r1_manual_teleop_and_r2_auto_dock_coexistence(
                     actual=f"{pa_end.x:.2f}" if pa_end is not None else "None",
                 )
             with marionette_sim.step("verify separation while chaos active"):
+                marionette_sim.wait_sim(0.5)
                 marionette_sim.wait_until(
                     lambda: (
                         session.stats.counts.get("environment_skids_applied", 0) >= 1
