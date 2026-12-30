@@ -12,6 +12,7 @@ sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "shared" / "fleet_common"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_1" / "beacon_vision"))
 sys.path.insert(0, str(_SAMPLE_ROOT / "src" / "robot_2" / "dock_control"))
 
+from beacon_vision.beacon_detector import BeaconDetection, estimate_pinhole_range_x
 from beacon_vision.beacon_tracker import BeaconTracker
 from dock_control.approach_controller import compute_dock_recovery_vx
 from dock_control.mission_controller import DockMissionController
@@ -46,9 +47,44 @@ def test_unit_dock_controller_estop_zeros_output() -> None:
 @marionette_covers("control", "sensor_slip_recovery", tier="unit")
 def test_unit_dock_recovery_cancels_odom_slip_with_beacon_and_rides_blackout() -> None:
     # Slipped odom under-reports x=0.75 when true x=1.00 (beacon_rel_x=1.00) -> must stop.
-    assert compute_dock_recovery_vx(0.75, beacon_rel_x=1.00, odom_is_slipped=True) == 0.0
+    assert compute_dock_recovery_vx(0.75, beacon_rel_x=1.00) == 0.0
     # Slipped odom at x=0.25 with true x=0.50 (beacon_rel_x=1.50) -> drives forward.
-    assert compute_dock_recovery_vx(0.25, beacon_rel_x=1.50, odom_is_slipped=True) > 0.0
+    assert compute_dock_recovery_vx(0.25, beacon_rel_x=1.50) > 0.0
     # Beacon blackout (beacon_rel_x=None) -> falls back cleanly to odom.
-    assert compute_dock_recovery_vx(0.50, beacon_rel_x=None, odom_is_slipped=False) > 0.0
-    assert compute_dock_recovery_vx(1.00, beacon_rel_x=None, odom_is_slipped=False) == 0.0
+    assert compute_dock_recovery_vx(0.50, beacon_rel_x=None) > 0.0
+    assert compute_dock_recovery_vx(1.00, beacon_rel_x=None) == 0.0
+
+
+@marionette_covers("vision", "beacon_occlusion_merge", tier="unit")
+def test_unit_pinhole_beacon_range_estimate() -> None:
+    # At 160x120, hfov=1.047 rad => f_px ~= 138.6.
+    # For beacon diameter 0.20m, cam_offset_x=0.20m, cam_dz=0.30m:
+    # - 15px sphere => slant_d ~= 1.85m, horiz_x ~= 1.82m, base_link_x ~= 2.02m
+    far = BeaconDetection(
+        cx=80.0, cy=50.0, x1=73, y1=43, x2=87, y2=57,
+        pixel_count=160, confidence=0.8, fragment_count=1,
+    )
+    far_x = estimate_pinhole_range_x(
+        far, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
+    )
+    assert abs(far_x - 2.02) <= 0.08
+
+    # - 32px sphere => slant_d ~= 0.87m, horiz_x ~= 0.81m, base_link_x ~= 1.01m
+    near = BeaconDetection(
+        cx=80.0, cy=50.0, x1=64, y1=34, x2=95, y2=65,
+        pixel_count=700, confidence=0.8, fragment_count=1,
+    )
+    near_x = estimate_pinhole_range_x(
+        near, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
+    )
+    assert abs(near_x - 1.01) <= 0.08
+
+    # Vertical bar occluder halving width keeps height intact -> same range estimate.
+    occluded = BeaconDetection(
+        cx=80.0, cy=50.0, x1=74, y1=34, x2=86, y2=65,
+        pixel_count=300, confidence=0.7, fragment_count=2,
+    )
+    occ_x = estimate_pinhole_range_x(
+        occluded, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
+    )
+    assert abs(occ_x - near_x) <= 0.02

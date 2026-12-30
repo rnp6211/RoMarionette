@@ -1,4 +1,4 @@
-"""Launch headless Gazebo Fortress + ros_gz_bridge for warehouse_fleet_sample."""
+"""Launch headless Gazebo Fortress + ros_gz_bridge + sim topic mux for warehouse_fleet_sample."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ def generate_launch_description() -> LaunchDescription:
     pkg_root = Path(__file__).resolve().parents[1]
     world_sdf = str(pkg_root / "worlds" / "warehouse_arena.sdf")
     enable_autonomy_arg = DeclareLaunchArgument("enable_autonomy", default_value="true")
-    chaos_relay_arg = DeclareLaunchArgument("chaos_relay", default_value="false")
 
     gazebo = ExecuteProcess(
         cmd=["ign", "gazebo", "-s", "-r", "--headless-rendering", world_sdf],
@@ -38,10 +37,18 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
+    topic_mux = Node(
+        package="warehouse_sim",
+        executable="sim_topic_mux_node",
+        parameters=[{"use_sim_time": True}],
+        output="screen",
+    )
+
     vision = Node(
         package="beacon_vision",
         executable="beacon_vision_node",
         parameters=[{"use_sim_time": True}],
+        remappings=[("/camera/image_raw", "/sim_mux/camera/image_raw")],
         output="screen",
     )
 
@@ -49,10 +56,12 @@ def generate_launch_description() -> LaunchDescription:
         package="dock_control",
         executable="dock_control_node",
         parameters=[{"use_sim_time": True}],
+        remappings=[
+            ("/odom", "/sim_mux/odom"),
+            ("/vision/beacons", "/sim_mux/beacons"),
+        ],
         condition=IfCondition(LaunchConfiguration("enable_autonomy")),
         output="screen",
     )
 
-    return LaunchDescription(
-        [enable_autonomy_arg, chaos_relay_arg, gazebo, bridge, vision, controller]
-    )
+    return LaunchDescription([enable_autonomy_arg, gazebo, bridge, topic_mux, vision, controller])

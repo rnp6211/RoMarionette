@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 INPUT_TOPIC = "/camera/image_raw"
@@ -193,4 +194,32 @@ class BeaconDetector:
         )
 
 
-__all__ = ["INPUT_TOPIC", "OUTPUT_TOPIC", "BeaconDetection", "BeaconDetector"]
+def estimate_pinhole_range_x(
+    det: BeaconDetection,
+    *,
+    image_width: int = 160,
+    hfov_rad: float = 1.047,
+    beacon_diameter_m: float = 0.20,
+    cam_offset_x: float = 0.20,
+    cam_dz: float = 0.30,
+    min_slant_m: float = 0.25,
+    max_slant_m: float = 5.0,
+) -> float:
+    """Estimate forward ``base_link`` distance to the beacon sphere from its pixel bbox."""
+    focal_px = (image_width * 0.5) / math.tan(hfov_rad * 0.5)
+    w_px = max(1, det.x2 - det.x1 + 1)
+    h_px = max(1, det.y2 - det.y1 + 1)
+    diam_px = float(max(w_px, h_px))
+    slant_d = (focal_px * beacon_diameter_m) / diam_px
+    slant_d = max(min_slant_m, min(max_slant_m, slant_d))
+    horiz_sq = max(0.0, slant_d * slant_d - cam_dz * cam_dz)
+    return cam_offset_x + math.sqrt(horiz_sq)
+
+
+__all__ = [
+    "INPUT_TOPIC",
+    "OUTPUT_TOPIC",
+    "BeaconDetection",
+    "BeaconDetector",
+    "estimate_pinhole_range_x",
+]
