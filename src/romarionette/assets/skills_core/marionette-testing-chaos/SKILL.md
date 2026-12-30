@@ -148,6 +148,28 @@ chaos:
           network: {latency_ms: 30.0, drop_rate: 0.1}
 ```
 
+## Chaos Recovery Detection, Assertions & Visual Evidence
+
+`ChaosSession` and `Ros2ChaosRelay` automatically detect recovery black-box (zero robot-code changes required) and record immutable `RecoveryEvent` records rendered as emerald `RECOVER` badges, eviction-protected `RECOVER:` top-left pills, and emerald map overlays:
+
+| `kind` | Automatic Trigger | Evidence Overlay |
+| :--- | :--- | :--- |
+| `kinematic` | After `skid`/`wrench`, robot moves `>= 0.20m` | Emerald `recovery_vec` arrow (fault pose -> current pose) |
+| `counter_steer` | `cmd_vel` actively opposes `actuation.yaw_bias_per_vx` | Emerald `recovery_vec` corrective steering arrow |
+| `obstacle_resumed` | After `remove_obstacle`, robot moves `>= 0.15m` | Emerald `recovery_vec` resumption arrow |
+| `link_restored` | `Ros2ChaosRelay` delivers a fresh message after a drop | Emerald `RECOVER: <topic> link restored` pill |
+| `manual` | Optional `marionette_sim.note_recovery(...)` hint | Emerald `recovery_lock` dashed line + reticle or `recovery_vec` |
+
+```python
+# Assert automatic black-box recovery:
+marionette_expect.chaos_recovered(session, kind="kinematic", entity="rover_beta", min_recoveries=1)
+
+# Optional domain-specific target reticle (never required in robot code):
+marionette_sim.note_recovery(
+    "beacon fusion cancels odom_slip", entity="rover_beta", target_xy=(2.0, 0.0)
+)
+```
+
 ## Required Gazebo SDF World Plugins
 
 World `.sdf` files MUST load both plugins for `environment` faults (`obstacles`, `skids`, `wrenches`) and `isolation_scope` pose resets:

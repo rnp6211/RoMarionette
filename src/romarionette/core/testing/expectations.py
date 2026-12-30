@@ -847,6 +847,57 @@ class ExpectationFacade:
             )
         )
 
+    def chaos_recovered(
+        self,
+        session: Any,
+        *,
+        kind: str | None = None,
+        entity: str | None = None,
+        min_recoveries: int = 1,
+        label: str = "chaos_recovered",
+    ) -> ExpectationResult:
+        """Expect a chaos session to have recorded at least ``min_recoveries`` recoveries."""
+        if (
+            isinstance(min_recoveries, bool)
+            or not isinstance(min_recoveries, int)
+            or min_recoveries < 0
+        ):
+            raise ValueError(f"min_recoveries must be an int >= 0, got {min_recoveries!r}.")
+        if session is None:
+            return self._commit(
+                self._make(
+                    name=label,
+                    passed=False,
+                    expected=f">= {min_recoveries} recovery event(s)",
+                    actual="no active chaos session (None)",
+                    delta=float(-min_recoveries),
+                    tolerance=float(min_recoveries),
+                )
+            )
+        events = list(getattr(session, "recovery_events", ()))
+        if kind is not None:
+            events = [ev for ev in events if getattr(ev, "kind", None) == kind]
+        if entity is not None:
+            events = [ev for ev in events if getattr(ev, "entity", None) == entity]
+        matched = len(events)
+        passed = matched >= min_recoveries
+        filter_parts = []
+        if kind is not None:
+            filter_parts.append(f"kind={kind}")
+        if entity is not None:
+            filter_parts.append(f"entity={entity}")
+        filter_desc = f" ({', '.join(filter_parts)})" if filter_parts else ""
+        return self._commit(
+            self._make(
+                name=label,
+                passed=passed,
+                expected=f">= {min_recoveries} recovery event(s){filter_desc}",
+                actual=f"{matched} recovery event(s){filter_desc}",
+                delta=float(matched - min_recoveries),
+                tolerance=float(min_recoveries),
+            )
+        )
+
     def that(
         self,
         name: str,

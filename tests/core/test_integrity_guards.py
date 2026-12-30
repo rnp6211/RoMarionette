@@ -22,20 +22,18 @@ def _load_script_module(name: str, rel_path: str):
 def test_check_integrity_catches_robot_chaos_leaks_and_allows_core(tmp_path: Path) -> None:
     mod = _load_script_module("check_integrity_mod", "scripts/check_integrity.py")
 
-    bad_robot = (
-        tmp_path / "examples" / "demo" / "src" / "robot_2" / "ctrl" / "node.py"
-    )
+    bad_robot = tmp_path / "examples" / "demo" / "src" / "robot_2" / "ctrl" / "node.py"
     bad_robot.parent.mkdir(parents=True)
     bad_robot.write_text(
         'TOPIC = "/odom/chaos_slip"\nFLAG = "odom_is_slipped"\nimport romarionette\n',
         encoding="utf-8",
     )
 
-    clean_robot = (
-        tmp_path / "examples" / "demo" / "src" / "robot_1" / "vis" / "node.py"
-    )
+    clean_robot = tmp_path / "examples" / "demo" / "src" / "robot_1" / "vis" / "node.py"
     clean_robot.parent.mkdir(parents=True)
-    clean_robot.write_text("def range_x(px: float) -> float:\n    return 100.0 / px\n", encoding="utf-8")
+    clean_robot.write_text(
+        "def range_x(px: float) -> float:\n    return 100.0 / px\n", encoding="utf-8"
+    )
 
     core_chaos = tmp_path / "src" / "romarionette" / "core" / "sim" / "chaos" / "engine.py"
     core_chaos.parent.mkdir(parents=True)

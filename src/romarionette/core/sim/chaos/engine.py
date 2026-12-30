@@ -44,6 +44,17 @@ class ChaosEvent:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class RecoveryEvent:
+    """Immutable record of a detected or annotated robot recovery during chaos."""
+
+    sim_time_s: float
+    kind: str  # "kinematic" | "counter_steer" | "obstacle_resumed" | "link_restored" | "manual"
+    label: str
+    entity: str | None = None
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass(slots=True)
 class ChaosStats:
     """Aggregated counters and backend metadata for a ``ChaosEngine`` run."""

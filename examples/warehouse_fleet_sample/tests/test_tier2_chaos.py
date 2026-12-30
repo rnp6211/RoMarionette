@@ -37,6 +37,11 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
                 marionette_expect.chaos_applied(session, min_events=2)
             with marionette_sim.step("recover to dock zone"):
                 marionette_sim.wait_sim(0.5)
+                marionette_sim.note_recovery(
+                    "beacon fusion cancels odom_slip",
+                    entity="rover_beta",
+                    target_xy=(2.0, 0.0),
+                )
                 marionette_sim.wait_until(
                     lambda: (
                         (p := marionette_sim._backend.pose("rover_beta")) is not None
@@ -46,6 +51,7 @@ def test_chaos_floor_slip_skid_and_wrench_recovery(
                     description="rover_beta recovered to dock zone after skid/wrench",
                     fail_log="FATAL",
                 )
+                marionette_expect.chaos_recovered(session, entity="rover_beta", min_recoveries=1)
                 marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
                 marionette_expect.log_absent("FATAL")
 
@@ -99,6 +105,9 @@ def test_chaos_popup_obstacle_spawn_and_remove(
                     fail_log="FATAL",
                 )
                 marionette_expect.chaos_applied(session, min_events=2)
+                marionette_expect.chaos_recovered(
+                    session, kind="obstacle_resumed", entity="rover_beta", min_recoveries=1
+                )
                 marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
                 marionette_expect.log_absent("FATAL")
 
@@ -143,6 +152,11 @@ def test_chaos_3d_occluder_spawn_and_remove(
                 )
                 marionette_sim.wait_sim(0.3)
             with marionette_sim.step("dock under 3d occlusion"):
+                marionette_sim.note_recovery(
+                    "fragment merge + tracker coast",
+                    entity="rover_beta",
+                    target_xy=(2.0, 0.0),
+                )
                 marionette_sim.wait_until(
                     lambda: (
                         (p := marionette_sim._backend.pose("rover_beta")) is not None
@@ -153,6 +167,7 @@ def test_chaos_3d_occluder_spawn_and_remove(
                     fail_log="FATAL",
                 )
                 marionette_expect.chaos_applied(session, min_events=1)
+                marionette_expect.chaos_recovered(session, entity="rover_beta", min_recoveries=1)
                 marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
                 marionette_expect.log_absent("FATAL")
 
@@ -303,6 +318,9 @@ def test_chaos_motor_brownout_relay_teleop(
                 marionette_sim.assert_separation("rover_alpha", "rover_beta", min_dist_m=0.5)
                 if session.stats.backend_info.get("relays") == "ros2_active":
                     marionette_expect.chaos_applied(session, min_events=1)
+                marionette_expect.chaos_recovered(
+                    session, kind="counter_steer", entity="rover_alpha", min_recoveries=1
+                )
                 marionette_expect.log_absent("FATAL")
 
 
@@ -325,7 +343,7 @@ def test_chaos_comms_blackout_and_compute_stress_relays(
             description="rover_beta reset near (0,0)",
         )
         with (
-            marionette_sim.chaos("comms_blackout"),
+            marionette_sim.chaos("comms_blackout") as comms_sess,
             marionette_sim.chaos("compute_stress") as cpu_sess,
             marionette_sim.step("dock under comms blackout and compute stress"),
         ):
@@ -340,4 +358,6 @@ def test_chaos_comms_blackout_and_compute_stress_relays(
             )
             marionette_expect.pose("rover_beta", Pose(1.0, 0.0, 0.15, 0.0), xy_tol=0.04)
             marionette_expect.chaos_applied(cpu_sess, min_events=1)
+            if comms_sess.stats.backend_info.get("relays") == "ros2_active":
+                marionette_expect.chaos_applied(comms_sess, min_events=1)
             marionette_expect.log_absent("FATAL")

@@ -349,7 +349,11 @@ def _draw_frame_pillow(
     border = (
         (239, 68, 68, 255)
         if has_fail
-        else ((22, 163, 74, 255) if kind == "pass" else (30, 41, 59, 255))
+        else (
+            (16, 185, 129, 255)
+            if kind == "recovery"
+            else ((22, 163, 74, 255) if kind == "pass" else (30, 41, 59, 255))
+        )
     )
 
     # Header bar + compact step progress pills (measured dynamically)
@@ -390,9 +394,13 @@ def _draw_frame_pillow(
         (239, 68, 68, 255)
         if has_fail
         else (
-            (217, 119, 6, 255)
-            if kind == "chaos"
-            else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
+            (16, 185, 129, 255)
+            if kind == "recovery"
+            else (
+                (217, 119, 6, 255)
+                if kind == "chaos"
+                else ((22, 163, 74, 255) if kind == "pass" else (2, 132, 199, 255))
+            )
         )
     )
     draw.rounded_rectangle([badge_x0, 6, w - 10, hdr_h - 6], radius=4, fill=badge_bg)
@@ -573,11 +581,56 @@ def _draw_frame_pillow(
                 fill=(251, 146, 60, 255),
             )
             _add_banner("environment", str(ov.get("label") or "WRENCH"), "warn")
+        elif ov_kind == "recovery_lock":
+            x1_s, y1_s = _world_to_screen(
+                float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            x2_s, y2_s = _world_to_screen(
+                float(ov.get("x2", 0.0)), float(ov.get("y2", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            dx_l, dy_l = x2_s - x1_s, y2_s - y1_s
+            dist_l = max(1e-6, math.hypot(dx_l, dy_l))
+            pos_l = 0.0
+            while pos_l < dist_l:
+                seg_end = min(dist_l, pos_l + 8.0)
+                draw.line(
+                    [
+                        (x1_s + dx_l * (pos_l / dist_l), y1_s + dy_l * (pos_l / dist_l)),
+                        (x1_s + dx_l * (seg_end / dist_l), y1_s + dy_l * (seg_end / dist_l)),
+                    ],
+                    fill=(16, 185, 129, 255),
+                    width=2,
+                )
+                pos_l += 13.0
+            draw.ellipse(
+                [x2_s - 7, y2_s - 7, x2_s + 7, y2_s + 7],
+                outline=(16, 185, 129, 255),
+                width=2,
+            )
+            draw.ellipse([x2_s - 2, y2_s - 2, x2_s + 2, y2_s + 2], fill=(16, 185, 129, 255))
+        elif ov_kind == "recovery_vec":
+            p_from = ov.get("from") or {}
+            p_to = ov.get("to") or {}
+            fx_s, fy_s = _world_to_screen(
+                float(p_from.get("x", 0.0)), float(p_from.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            tx_s, ty_s = _world_to_screen(
+                float(p_to.get("x", 0.0)), float(p_to.get("y", 0.0)), bounds, 0, hdr_h, w, vp_h
+            )
+            draw.line([(fx_s, fy_s), (tx_s, ty_s)], fill=(16, 185, 129, 255), width=4)
+            draw.polygon(
+                _arrowhead_points(fx_s, fy_s, tx_s, ty_s, length=12.0, width=8.0),
+                fill=(16, 185, 129, 255),
+            )
+
+    rec_banners = [b for b in banners if str(b.get("severity", "")) == "recovery"]
+    other_banners = [b for b in banners if str(b.get("severity", "")) != "recovery"]
+    visible_banners = (other_banners[: max(0, 3 - len(rec_banners))] + rec_banners)[:3]
 
     # Reserve top-left event stack in occupied
-    if banners:
+    if visible_banners:
         by_r = hdr_h + 8
-        for b in banners[:3]:
+        for b in visible_banners:
             b_lbl = str(b.get("label", "CHAOS"))[:38]
             bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
             bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))
@@ -763,14 +816,17 @@ def _draw_frame_pillow(
         draw.text(
             (w - 18, next_hud_y + 10), leg_txt, fill=(203, 213, 225, 255), font=f_sm, anchor="rm"
         )
-    # Top-left event stack (up to 3 pills)
-    if banners:
+    # Top-left event stack (up to 3 pills; recovery pills always retained)
+    if visible_banners:
         by_b = hdr_h + 8
-        for b in banners[:3]:
+        for b in visible_banners:
             sev = str(b.get("severity", "warn"))
-            b_bg = (69, 10, 10, 238) if sev == "alert" else (69, 26, 3, 238)
-            b_bd = (239, 68, 68, 255) if sev == "alert" else (245, 158, 11, 255)
-            b_tx = (252, 165, 165, 255) if sev == "alert" else (253, 230, 138, 255)
+            if sev == "recovery":
+                b_bg, b_bd, b_tx = (6, 78, 59, 238), (16, 185, 129, 255), (110, 231, 183, 255)
+            elif sev == "alert":
+                b_bg, b_bd, b_tx = (69, 10, 10, 238), (239, 68, 68, 255), (252, 165, 165, 255)
+            else:
+                b_bg, b_bd, b_tx = (69, 26, 3, 238), (245, 158, 11, 255), (253, 230, 138, 255)
             b_lbl = str(b.get("label", "CHAOS"))[:38]
             bb = draw.textbbox((0, 0), b_lbl, font=f_sm)
             bw_b = min(w - 240, max(100, (bb[2] - bb[0]) + 18))

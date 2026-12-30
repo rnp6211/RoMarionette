@@ -576,9 +576,7 @@ def audit_workspace(
     return violations
 
 
-def _is_in_forbidden_bucket(
-    path: Path, workspace_root: Path, config: MarionetteConfig
-) -> bool:
+def _is_in_forbidden_bucket(path: Path, workspace_root: Path, config: MarionetteConfig) -> bool:
     """Return True if ``path`` resides under ``src/<bucket>/`` for a forbidden bucket."""
     if not config.audit.forbid_sim_deps_in:
         return False
@@ -598,9 +596,10 @@ def _is_broad_exception_handler(handler: ast.ExceptHandler) -> bool:
     """Return True for bare ``except:`` or ``except Exception:`` / ``BaseException``."""
     if handler.type is None:
         return True
-    if isinstance(handler.type, ast.Name) and handler.type.id in {"Exception", "BaseException"}:
-        return True
-    return False
+    return isinstance(handler.type, ast.Name) and handler.type.id in {
+        "Exception",
+        "BaseException",
+    }
 
 
 def audit_test_integrity(
@@ -676,19 +675,22 @@ def audit_test_integrity(
                         ),
                     )
                 )
-        elif isinstance(node, ast.ExceptHandler):
-            if _is_broad_exception_handler(node) and _is_silent_pass_body(node.body):
-                violations.append(
-                    AuditViolation(
-                        file=path,
-                        line=node.lineno,
-                        rule="no-silent-except",
-                        message=(
-                            "Broad 'except: pass' swallows failures silently; "
-                            "handle specific exceptions or re-raise."
-                        ),
-                    )
+        elif (
+            isinstance(node, ast.ExceptHandler)
+            and _is_broad_exception_handler(node)
+            and _is_silent_pass_body(node.body)
+        ):
+            violations.append(
+                AuditViolation(
+                    file=path,
+                    line=node.lineno,
+                    rule="no-silent-except",
+                    message=(
+                        "Broad 'except: pass' swallows failures silently; "
+                        "handle specific exceptions or re-raise."
+                    ),
                 )
+            )
 
     return violations
 

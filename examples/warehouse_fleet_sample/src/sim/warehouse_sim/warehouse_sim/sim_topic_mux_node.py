@@ -94,10 +94,7 @@ class SimTopicMuxNode(Node):
     def _on_clean_beacon(self, msg: PointStamped) -> None:
         now = self._now_sim_s()
         active_s = float(self.get_parameter("beacon_override_active_s").value)
-        if (
-            self._last_chaos_beacon_t is not None
-            and (now - self._last_chaos_beacon_t) <= active_s
-        ):
+        if self._last_chaos_beacon_t is not None and (now - self._last_chaos_beacon_t) <= active_s:
             return
         self._beacon_pub.publish(msg)
 

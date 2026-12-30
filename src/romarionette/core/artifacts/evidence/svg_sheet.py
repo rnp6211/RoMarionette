@@ -442,6 +442,45 @@ def _render_tile_svg(
             )
             parts.append(f'<polygon points="{ah}" fill="#fb923c"/>')
             _add_banner("environment", str(ov.get("label") or "WRENCH"), "warn")
+        elif ov_kind == "recovery_lock":
+            x1_s, y1_s = _world_to_screen(
+                float(ov.get("x1", 0.0)), float(ov.get("y1", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            x2_s, y2_s = _world_to_screen(
+                float(ov.get("x2", 0.0)), float(ov.get("y2", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            parts.append(
+                f'<line x1="{x1_s:.1f}" y1="{y1_s:.1f}" x2="{x2_s:.1f}" y2="{y2_s:.1f}" '
+                f'stroke="#10b981" stroke-width="2" stroke-dasharray="6,4"/>'
+            )
+            parts.append(
+                f'<circle cx="{x2_s:.1f}" cy="{y2_s:.1f}" r="6" fill="none" '
+                f'stroke="#10b981" stroke-width="2"/>'
+            )
+            parts.append(f'<circle cx="{x2_s:.1f}" cy="{y2_s:.1f}" r="2" fill="#10b981"/>')
+        elif ov_kind == "recovery_vec":
+            p_from = ov.get("from") or {}
+            p_to = ov.get("to") or {}
+            fx_s, fy_s = _world_to_screen(
+                float(p_from.get("x", 0.0)),
+                float(p_from.get("y", 0.0)),
+                bounds,
+                x,
+                vp_y,
+                tile_w,
+                vp_h,
+            )
+            tx_s, ty_s = _world_to_screen(
+                float(p_to.get("x", 0.0)), float(p_to.get("y", 0.0)), bounds, x, vp_y, tile_w, vp_h
+            )
+            parts.append(
+                f'<line x1="{fx_s:.1f}" y1="{fy_s:.1f}" x2="{tx_s:.1f}" y2="{ty_s:.1f}" '
+                f'stroke="#10b981" stroke-width="3"/>'
+            )
+            ah = " ".join(
+                f"{px:.1f},{py:.1f}" for px, py in _arrowhead_points(fx_s, fy_s, tx_s, ty_s)
+            )
+            parts.append(f'<polygon points="{ah}" fill="#10b981"/>')
 
     # Trajectory trails
     trails_to_draw: list[list[tuple[float, float]]] = []
@@ -507,10 +546,15 @@ def _render_tile_svg(
             f'<line x1="{asx:.1f}" y1="{asy:.1f}" x2="{tsx:.1f}" y2="{tsy:.1f}" stroke="#ef4444" stroke-width="2.5"/>'
         )
 
+    # Select up to 3 banners, always preserving recovery pills so chaos never evicts them.
+    rec_banners = [b for b in banners if str(b.get("severity", "")) == "recovery"]
+    other_banners = [b for b in banners if str(b.get("severity", "")) != "recovery"]
+    visible_banners = (other_banners[: max(0, 3 - len(rec_banners))] + rec_banners)[:3]
+
     # Pre-register top-left banner stack in occupied so map labels dodge it
-    if banners:
+    if visible_banners:
         by_r = vp_y + 6
-        for b in banners[:3]:
+        for b in visible_banners:
             b_lbl = str(b.get("label", "CHAOS"))[:34]
             bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
             occupied.append((x + 8, by_r, x + 8 + bw_b, by_r + 17))
@@ -594,14 +638,17 @@ def _render_tile_svg(
             f'font-family="monospace" font-size="8" font-weight="bold" text-anchor="middle">{html.escape(err_txt, quote=True)}</text>'
         )
 
-    # Top-left chaos event banners (blackout, brownout, compute stress, skid, wrench, spawn/remove)
-    if banners:
+    # Top-left chaos/recovery event banners
+    if visible_banners:
         by_b = vp_y + 6
-        for b in banners[:3]:
+        for b in visible_banners:
             sev = str(b.get("severity", "warn"))
-            b_bg = "#450a0a" if sev == "alert" else "#451a03"
-            b_bd = "#ef4444" if sev == "alert" else "#f59e0b"
-            b_tx = "#fca5a5" if sev == "alert" else "#fde68a"
+            if sev == "recovery":
+                b_bg, b_bd, b_tx = "#064e3b", "#10b981", "#6ee7b7"
+            elif sev == "alert":
+                b_bg, b_bd, b_tx = "#450a0a", "#ef4444", "#fca5a5"
+            else:
+                b_bg, b_bd, b_tx = "#451a03", "#f59e0b", "#fde68a"
             b_lbl = str(b.get("label", "CHAOS"))[:34]
             bw_b = min(tile_w - 190, max(92, len(b_lbl) * 6 + 14))
             parts.append(

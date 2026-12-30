@@ -131,6 +131,7 @@ class Ros2ChaosRelay:
         self.queue = ChaosRelayQueue(network, engine=self._engine, fault_id=fault_id)
         self._publish_fn = publish_fn
         self._last_sim_time_s = 0.0
+        self._had_drop = False
         self._node: Any = None
         self._node_name: str | None = None
         self._lock = threading.Lock()
@@ -172,13 +173,26 @@ class Ros2ChaosRelay:
                         {"topic": self.spec.output_topic, "count": prev_mut + 1},
                     )
                 self._engine.bump("relay_messages_mutated")
-            return self.queue.enqueue(stamp, payload)
+            deliveries = self.queue.enqueue(stamp, payload)
+            if not deliveries:
+                self._had_drop = True
+            return deliveries
 
     def on_clock(self, sim_time_s: float) -> list[Any]:
         """Advance observed sim-time and publish any messages due for delivery."""
         with self._lock:
             self._last_sim_time_s = float(sim_time_s)
             ready = self.queue.pop_ready(self._last_sim_time_s)
+            if ready and self._had_drop:
+                self._had_drop = False
+                self._engine.record(
+                    self._last_sim_time_s,
+                    "relay",
+                    self._fault_id,
+                    "relay_restored",
+                    {"topic": self.spec.output_topic},
+                )
+                self._engine.bump("relay_links_restored")
             publish_fn = self._publish_fn
         if publish_fn is not None:
             for msg in ready:

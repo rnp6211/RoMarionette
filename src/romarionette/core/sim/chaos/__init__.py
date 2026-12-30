@@ -14,6 +14,7 @@ from romarionette.core.sim.chaos.engine import (
     ChaosEngine,
     ChaosEvent,
     ChaosStats,
+    RecoveryEvent,
     SimWindow,
     child_rng,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "OdomState",
     "ProcessChaosController",
     "ProcessFaultSpec",
+    "RecoveryEvent",
     "Ros2ChaosRelay",
     "Ros2ChaosRelayManager",
     "SimWindow",

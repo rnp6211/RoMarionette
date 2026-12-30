@@ -32,6 +32,7 @@ from romarionette.core.sim.chaos import (
     EnvironmentChaosController,
     ObstacleChaosSpec,
     ProcessChaosController,
+    RecoveryEvent,
     Ros2ChaosRelayManager,
     hydrate_chaos_profile,
 )
@@ -304,6 +305,7 @@ class ChaosSession:
         sim_time_fn: Callable[[], float] | None = None,
         pid_resolver: Callable[[str], list[int]] | None = None,
         on_impact: Callable[[str], None] | None = None,
+        on_recovery: Callable[[RecoveryEvent], None] | None = None,
         epoch_s: float = 0.0,
     ) -> None:
         self._profile = profile
@@ -312,6 +314,12 @@ class ChaosSession:
         self._pose_lookup = pose_lookup
         self._auditor = auditor
         self._on_impact = on_impact
+        self._on_recovery = on_recovery
+        self._recovery_events: list[RecoveryEvent] = []
+        self._recovery_overlays: list[dict[str, Any]] = []
+        self._pending_kinematic_recovery: dict[str, Pose] = {}
+        self._pending_obstacle_clearance: dict[str, Pose] = {}
+        self._recorded_counter_steer: set[str] = set()
         self._sim_time_fn: Callable[[], float] = (
             sim_time_fn if sim_time_fn is not None else lambda: self._last_sim_time_s
         )
@@ -412,6 +420,128 @@ class ChaosSession:
         """Return a shallow copy of recorded ``ChaosEvent`` objects."""
         return self._engine.events
 
+    @property
+    def recovery_events(self) -> list[RecoveryEvent]:
+        """Return a shallow copy of recorded ``RecoveryEvent`` objects."""
+        return list(self._recovery_events)
+
+    def record_recovery(
+        self,
+        sim_time_s: float,
+        kind: str,
+        label: str,
+        *,
+        entity: str | None = None,
+        detail: dict[str, Any] | None = None,
+        overlay: dict[str, Any] | None = None,
+        emit: bool = True,
+    ) -> RecoveryEvent:
+        """Record a ``RecoveryEvent``, bump counters, attach overlays, and optionally notify."""
+        ev = RecoveryEvent(
+            sim_time_s=float(sim_time_s),
+            kind=kind,
+            label=label,
+            entity=entity,
+            detail={} if detail is None else dict(detail),
+        )
+        self._recovery_events.append(ev)
+        self._engine.bump("chaos_recoveries_detected")
+        self._recovery_overlays.append(
+            {
+                "kind": "banner",
+                "domain": "recovery",
+                "label": f"RECOVER: {label}",
+                "severity": "recovery",
+            }
+        )
+        if overlay is not None:
+            self._recovery_overlays.append(dict(overlay))
+        if emit and self._on_recovery is not None and not self._cleaned_up:
+            self._on_recovery(ev)
+        return ev
+
+    def observe_cmd_vel(self, vx: float, vy: float, wz: float, *, topic: str | None = None) -> None:
+        """Auto-detect active counter-steering opposing configured actuation yaw bias."""
+        _ = vy
+        act = self._profile.actuation
+        if self._cleaned_up or act is None or abs(act.yaw_bias_per_vx) < 1e-6:
+            return
+        if vx <= 0.05 or abs(wz) < 0.05:
+            return
+        induced_yaw = act.yaw_bias_per_vx * vx
+        if induced_yaw * wz >= 0.0:
+            return
+        entity = "rover_alpha" if (topic and "rover_alpha" in topic) else "rover_beta"
+        if entity in self._recorded_counter_steer:
+            return
+        self._recorded_counter_steer.add(entity)
+        pose = self._pose_lookup(entity)
+        overlay: dict[str, Any] | None = None
+        if pose is not None:
+            arrow_y = -0.20 if wz < 0.0 else 0.20
+            overlay = {
+                "kind": "recovery_vec",
+                "entity": entity,
+                "from": {"x": pose.x, "y": pose.y},
+                "to": {"x": pose.x + 0.22, "y": pose.y + arrow_y},
+                "label": f"counter-steer wz={wz:+.2f}",
+            }
+        self.record_recovery(
+            float(self._sim_time_fn()),
+            "counter_steer",
+            f"counter-steer wz={wz:+.2f} holds lane",
+            entity=entity,
+            detail={"vx": float(vx), "wz": float(wz), "topic": topic or "/cmd_vel"},
+            overlay=overlay,
+        )
+
+    def _update_recovery_detectors(self, sim_time_s: float) -> None:
+        """Evaluate kinematic post-skid/wrench and post-obstacle clearance recovery."""
+        for entity, fault_pose in list(self._pending_kinematic_recovery.items()):
+            cur = self._pose_lookup(entity)
+            if cur is None:
+                continue
+            disp = math.hypot(cur.x - fault_pose.x, cur.y - fault_pose.y)
+            if disp >= 0.20:
+                self._pending_kinematic_recovery.pop(entity, None)
+                self.record_recovery(
+                    sim_time_s,
+                    "kinematic",
+                    f"regained motion ({disp:.2f}m)",
+                    entity=entity,
+                    detail={"disp_m": round(disp, 4)},
+                    overlay={
+                        "kind": "recovery_vec",
+                        "entity": entity,
+                        "from": {"x": fault_pose.x, "y": fault_pose.y},
+                        "to": {"x": cur.x, "y": cur.y},
+                        "label": "regained motion",
+                    },
+                )
+
+        if self._pending_obstacle_clearance:
+            for entity, clear_pose in list(self._pending_obstacle_clearance.items()):
+                cur = self._pose_lookup(entity)
+                if cur is None:
+                    continue
+                disp = math.hypot(cur.x - clear_pose.x, cur.y - clear_pose.y)
+                if disp >= 0.15:
+                    self._pending_obstacle_clearance.pop(entity, None)
+                    self.record_recovery(
+                        sim_time_s,
+                        "obstacle_resumed",
+                        f"obstacle cleared -> resumed ({disp:.2f}m)",
+                        entity=entity,
+                        detail={"disp_m": round(disp, 4)},
+                        overlay={
+                            "kind": "recovery_vec",
+                            "entity": entity,
+                            "from": {"x": clear_pose.x, "y": clear_pose.y},
+                            "to": {"x": cur.x, "y": cur.y},
+                            "label": "resumed after obstacle",
+                        },
+                    )
+
     def start(self) -> None:
         """Start background ROS 2 chaos relays when configured (skipped on offline adapters)."""
         if self._relay_mgr is not None:
@@ -483,17 +613,33 @@ class ChaosSession:
                         )
                     )
                 captions.append(f"WRENCH on {ent}")
+                if pose is not None and ent not in self._pending_kinematic_recovery:
+                    self._pending_kinematic_recovery[ent] = pose
             elif ev.action == "skid_entity":
                 ent = str(ev.detail.get("entity", "rover_beta"))
                 dx = float(ev.detail.get("dx", 0.0))
                 dy = float(ev.detail.get("dy", 0.0))
                 captions.append(f"SKID {ent} ({dx:+.2f},{dy:+.2f})m")
+                pose = self._pose_lookup(ent)
+                if pose is not None:
+                    self._pending_kinematic_recovery[ent] = pose
             elif ev.action == "spawn_obstacle":
                 name = str(ev.detail.get("name", "obstacle"))
                 captions.append(f"SPAWNED {name}")
             elif ev.action == "remove_obstacle":
                 name = str(ev.detail.get("name", "obstacle"))
                 captions.append(f"REMOVED {name}")
+                pose = self._pose_lookup("rover_beta")
+                if pose is not None:
+                    self._pending_obstacle_clearance["rover_beta"] = pose
+            elif ev.action == "relay_restored":
+                topic = str(ev.detail.get("topic", "relay"))
+                self.record_recovery(
+                    ev.sim_time_s,
+                    "link_restored",
+                    f"{topic} link restored",
+                    detail={"topic": topic},
+                )
         return captions
 
     def _emit_impact(self, caption: str) -> None:
@@ -518,6 +664,7 @@ class ChaosSession:
         for ts, ov in self._visual_vectors:
             if abs(now - ts) <= window_s:
                 overlays.append(dict(ov))
+        overlays.extend(dict(ov) for ov in self._recovery_overlays)
 
         # Sightline overlays for active 3D occluders.
         for shape in self.active_map_shapes():
@@ -695,6 +842,7 @@ class ChaosSession:
             actions.extend(self._compute_ctrl.tick(self._last_sim_time_s))
         for cap in self._record_visual_from_events():
             self._emit_impact(cap)
+        self._update_recovery_detectors(self._last_sim_time_s)
         return actions
 
     def _require_active(self, method: str) -> None:
@@ -750,6 +898,12 @@ class ChaosSession:
                 )
             )
             self._last_seen_event_count = len(self._engine.events)
+            self._pending_kinematic_recovery[entity] = Pose(
+                current_pose.x + dx,
+                current_pose.y + dy,
+                current_pose.z,
+                current_pose.yaw + dyaw,
+            )
             self._emit_impact(f"SKID {entity} ({dx:+.2f},{dy:+.2f})m")
         return ok
 
@@ -819,6 +973,25 @@ class ChaosSession:
                 detail,
             )
             self._engine.bump("environment_obstacles_spawned")
+            for cap in self._record_visual_from_events():
+                self._emit_impact(cap)
+        return ok
+
+    def remove_obstacle(self, name: str) -> bool:
+        """Remove a spawned obstacle immediately and arm post-obstacle recovery detection."""
+        self._require_active("remove_obstacle")
+        ok = bool(self._bridge.remove_entity(name))
+        if ok:
+            self._imperative_obstacles.pop(name, None)
+            sim_t = float(self._sim_time_fn())
+            self._engine.record(
+                sim_t,
+                "environment",
+                f"obstacle:{name}",
+                "remove_obstacle",
+                {"name": name},
+            )
+            self._engine.bump("environment_obstacles_removed")
             for cap in self._record_visual_from_events():
                 self._emit_impact(cap)
         return ok
@@ -897,7 +1070,74 @@ class MarionetteSimHelper:
         self._step_counter = 0
         self._step_total = 0
         self._allowed_ros_errors = 0
+        self._active_recovery_overlays: list[dict[str, Any]] = []
         self.expect._on_failure = self._on_expectation_failure
+
+    def note_recovery(
+        self,
+        label: str,
+        *,
+        entity: str | None = None,
+        target_xy: tuple[float, float] | None = None,
+        vector_dxy: tuple[float, float] | None = None,
+        capture: bool = True,
+    ) -> RecoveryEvent:
+        """Record an optional semantic recovery annotation and overlay for visual evidence."""
+        now = self.sim_time()
+        overlay: dict[str, Any] | None = None
+        poses = self._snapshot_poses()
+        src = poses.get(entity) if entity is not None else None
+        if src is not None and target_xy is not None:
+            overlay = {
+                "kind": "recovery_lock",
+                "entity": entity,
+                "x1": src.x,
+                "y1": src.y,
+                "x2": float(target_xy[0]),
+                "y2": float(target_xy[1]),
+                "label": label,
+            }
+        elif src is not None and vector_dxy is not None:
+            overlay = {
+                "kind": "recovery_vec",
+                "entity": entity,
+                "from": {"x": src.x, "y": src.y},
+                "to": {"x": src.x + float(vector_dxy[0]), "y": src.y + float(vector_dxy[1])},
+                "label": label,
+            }
+
+        self._active_recovery_overlays.append(
+            {
+                "kind": "banner",
+                "domain": "recovery",
+                "label": f"RECOVER: {label}",
+                "severity": "recovery",
+            }
+        )
+        if overlay is not None:
+            self._active_recovery_overlays.append(dict(overlay))
+
+        active = self.active_chaos
+        if active is not None:
+            ev = active.record_recovery(
+                now,
+                "manual",
+                label,
+                entity=entity,
+                overlay=overlay,
+                emit=False,
+            )
+        else:
+            ev = RecoveryEvent(sim_time_s=now, kind="manual", label=label, entity=entity)
+
+        if capture:
+            self.capture_evidence_frame(
+                caption=f"RECOVER: {label}",
+                keyframe=True,
+                hold_s=0.7,
+                step_event="recovery",
+            )
+        return ev
 
     def _on_expectation_failure(self, result: Any) -> None:
         poses = self._snapshot_poses()
@@ -972,6 +1212,12 @@ class MarionetteSimHelper:
                 keyframe=True,
                 hold_s=0.8,
                 step_event="chaos",
+            ),
+            on_recovery=lambda ev: self.capture_evidence_frame(
+                caption=f"RECOVER: {ev.label}",
+                keyframe=True,
+                hold_s=0.7,
+                step_event="recovery",
             ),
             epoch_s=self.sim_time(),
         )
@@ -1086,7 +1332,8 @@ class MarionetteSimHelper:
                 active.estimated_poses(poses, sim_time_s=now_sim) if active is not None else {}
             ),
             chaos_overlays=(
-                active.active_overlays(poses, sim_time_s=now_sim) if active is not None else []
+                (active.active_overlays(poses, sim_time_s=now_sim) if active is not None else [])
+                + list(self._active_recovery_overlays)
             ),
             step_event=step_event,
         )
@@ -1552,6 +1799,9 @@ class MarionetteSimHelper:
         self, vx: float, vy: float = 0.0, wz: float = 0.0, *, topic: str | None = None
     ) -> bool:
         """Publish a velocity command (optionally targeting a secondary robot topic)."""
+        active = self.active_chaos
+        if active is not None:
+            active.observe_cmd_vel(vx, vy, wz, topic=topic)
         fn = getattr(self._backend, "publish_cmd_vel", None)
         if not callable(fn):
             return False
@@ -1578,6 +1828,7 @@ class MarionetteSimHelper:
         zero_vel: bool = True,
     ) -> Iterator[float]:
         """4-layer warm-sim reset context: zero vel -> pause -> teleport -> clear cache -> unpause."""
+        self._active_recovery_overlays.clear()
         if zero_vel:
             self.zero_cmd_vel()
         self._backend.pause()
@@ -1593,6 +1844,7 @@ class MarionetteSimHelper:
             yield cutoff
         finally:
             self._last_forensics = self.capture_forensics()
+            self._active_recovery_overlays.clear()
             if zero_vel:
                 self.zero_cmd_vel()
             self.reset_topic_cache()

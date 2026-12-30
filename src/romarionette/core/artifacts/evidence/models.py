@@ -88,9 +88,7 @@ class EvidenceFrame:
     dynamic_shapes: list[MapShape] = field(default_factory=list)
     estimated_poses: dict[str, Pose] = field(default_factory=dict)
     chaos_overlays: list[dict[str, Any]] = field(default_factory=list)
-    step_event: str = (
-        "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception" | "chaos"
-    )
+    step_event: str = "motion"  # "step_start" | "motion" | "step_end" | "fail" | "perception" | "chaos" | "recovery"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame metadata to a JSON-compatible dictionary."""
@@ -382,7 +380,7 @@ def sample_evidence_frames(
             or frame.keyframe
             or frame.callout is not None
             or frame.hold_s > 0
-            or frame.step_event in {"step_end", "fail", "perception", "chaos"}
+            or frame.step_event in {"step_end", "fail", "perception", "chaos", "recovery"}
         ):
             priority.append(idx)
 
@@ -397,6 +395,11 @@ def sample_evidence_frames(
             if len(chosen_indices) >= max_tiles:
                 break
             if frames[idx].callout is not None and idx not in chosen_indices:
+                chosen_indices.append(idx)
+        for idx in priority:
+            if len(chosen_indices) >= max_tiles:
+                break
+            if frames[idx].step_event == "recovery" and idx not in chosen_indices:
                 chosen_indices.append(idx)
         for idx in priority:
             if len(chosen_indices) >= max_tiles:
@@ -518,6 +521,8 @@ def _status_badge_info(frame: EvidenceFrame) -> tuple[str, str, str]:
         frame.perception_boxes is not None and frame.hud.expectations_failed == 0
     ):
         return ("PASS", "#16a34a", "pass")
+    if frame.step_event == "recovery":
+        return ("RECOVER", "#10b981", "recovery")
     if frame.step_event == "chaos":
         return ("CHAOS", "#d97706", "chaos")
     if frame.step_event == "step_start":

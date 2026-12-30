@@ -29,7 +29,8 @@ def _is_test_path(rel_posix: str) -> bool:
     return (
         rel_posix.startswith("tests/")
         or "/tests/" in rel_posix
-        or rel_posix.startswith("examples/") and "/test_" in rel_posix
+        or rel_posix.startswith("examples/")
+        and "/test_" in rel_posix
     )
 
 

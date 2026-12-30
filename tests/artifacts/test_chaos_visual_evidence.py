@@ -119,6 +119,218 @@ def test_evidence_frame_roundtrip_estimated_poses_and_chaos_overlays() -> None:
     assert "chaos_overlays" not in clean_dict
 
 
+def test_auto_detect_kinematic_recovery_after_skid() -> None:
+    from romarionette.core.sim.chaos.profiles import ChaosProfile
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+
+    backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    profile = ChaosProfile(name="test_skid_rec", seed=7)
+    with helper.chaos(profile) as session:
+        assert session.skid_entity("rover_beta", dx=-0.30, dy=0.0, dyaw=0.0) is True
+        backend.poses["rover_beta"] = Pose(0.20, 0.0, 0.15, 0.0)
+        backend.sim_t += 0.2
+        session.tick(backend.sim_t)
+        assert session.recovery_events == []
+
+        backend.poses["rover_beta"] = Pose(0.55, 0.0, 0.15, 0.0)
+        backend.sim_t += 0.5
+        session.tick(backend.sim_t)
+        assert any(
+            ev.kind == "kinematic" and ev.entity == "rover_beta" for ev in session.recovery_events
+        )
+        assert session.stats.counts.get("chaos_recoveries_detected", 0) >= 1
+        overlays = session.active_overlays(backend.poses, sim_time_s=backend.sim_t)
+        assert any(ov.get("kind") == "recovery_vec" for ov in overlays)
+        assert any(
+            ov.get("kind") == "banner" and ov.get("severity") == "recovery" for ov in overlays
+        )
+
+
+def test_auto_detect_counter_steer_recovery_under_brownout() -> None:
+    from romarionette.core.sim.chaos.actuation import ActuationChaosConfig
+    from romarionette.core.sim.chaos.profiles import ChaosProfile
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+
+    backend = FakeSimBackend(poses={"rover_alpha": Pose(0.0, 1.0, 0.15, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    profile = ChaosProfile(
+        name="brownout",
+        seed=7,
+        actuation=ActuationChaosConfig(velocity_scale=0.5, yaw_bias_per_vx=0.3),
+    )
+    with helper.chaos(profile) as session:
+        helper.publish_cmd_vel(0.4, 0.0, -0.18, topic="/rover_alpha/cmd_vel_raw")
+        assert any(ev.kind == "counter_steer" for ev in session.recovery_events)
+
+
+def test_auto_detect_obstacle_resumed_and_link_restored() -> None:
+    from romarionette.core.sim.chaos.network import NetworkFaultConfig
+    from romarionette.core.sim.chaos.profiles import ChaosProfile
+    from romarionette.core.sim.chaos.ros_relay import Ros2ChaosRelay, TopicRelaySpec
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+
+    backend = FakeSimBackend(poses={"rover_beta": Pose(0.1, 0.0, 0.15, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    profile = ChaosProfile(name="obs_rec", seed=7)
+    with helper.chaos(profile) as session:
+        assert session.spawn_obstacle("tmp_box", Pose(0.5, 0.0, 0.25, 0.0), (0.2, 0.2, 0.5))
+        assert session.remove_obstacle("tmp_box")
+        backend.poses["rover_beta"] = Pose(0.35, 0.0, 0.15, 0.0)
+        backend.sim_t += 0.5
+        session.tick(backend.sim_t)
+        assert any(ev.kind == "obstacle_resumed" for ev in session.recovery_events)
+
+    # Link restored in Ros2ChaosRelay after drop.
+    from romarionette.core.sim.chaos.engine import ChaosEngine, SimWindow
+
+    eng = ChaosEngine(seed=7)
+    relay = Ros2ChaosRelay(
+        TopicRelaySpec(
+            input_topic="/a",
+            output_topic="/b",
+            msg_type="std_msgs/msg/String",
+            network=NetworkFaultConfig(
+                latency_ms=10.0,
+                blackout_windows=(SimWindow(0.0, 0.5),),
+                seed=7,
+            ),
+        ),
+        engine=eng,
+    )
+    relay.on_message("dropped", sim_time_s=0.2)
+    relay.on_message("ok", sim_time_s=0.7)
+    relay.on_clock(0.8)
+    assert any(ev.action == "relay_restored" for ev in eng.events)
+
+
+def test_note_recovery_optional_semantic_overlay_and_isolation_cleanup() -> None:
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+
+    backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    with helper.isolation_scope({"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)}):
+        ev = helper.note_recovery(
+            "beacon fusion cancels odom_slip",
+            entity="rover_beta",
+            target_xy=(2.0, 0.0),
+        )
+        assert ev.kind == "manual"
+        frames = helper.evidence_recorder.frames
+        assert frames
+        last = frames[-1]
+        assert last.step_event == "recovery"
+        assert any(
+            ov.get("kind") == "banner"
+            and ov.get("severity") == "recovery"
+            and "RECOVER: beacon fusion cancels odom_slip" in ov.get("label", "")
+            for ov in last.chaos_overlays
+        )
+        assert any(ov.get("kind") == "recovery_lock" for ov in last.chaos_overlays)
+        sampled = sample_evidence_frames([frames[0], last, frames[0]], max_tiles=2)
+        assert any(f.step_event == "recovery" for f in sampled)
+
+    assert helper._active_recovery_overlays == []
+
+
+def test_chaos_recovered_expectation_api() -> None:
+    from romarionette.core.sim.chaos.profiles import ChaosProfile
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+    from romarionette.core.testing.expectations import ExpectationFailure
+
+    backend = FakeSimBackend(poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)})
+    helper = MarionetteSimHelper(backend)
+    with helper.chaos(ChaosProfile(name="exp_rec", seed=7)) as session:
+        with pytest.raises(ExpectationFailure, match="0 recovery event"):
+            helper.expect.chaos_recovered(session, kind="kinematic", min_recoveries=1)
+
+        with pytest.raises(ExpectationFailure, match="no active chaos session"):
+            helper.expect.chaos_recovered(None, min_recoveries=1)
+
+        session.record_recovery(
+            sim_time_s=1.0, kind="kinematic", label="regained motion", entity="rover_beta"
+        )
+        ok_res = helper.expect.chaos_recovered(
+            session, kind="kinematic", entity="rover_beta", min_recoveries=1
+        )
+        assert ok_res.passed is True
+
+
+def test_svg_and_raster_render_recovery_badge_pill_lock_and_vector() -> None:
+    frame = EvidenceFrame(
+        frame_idx=5,
+        sim_time_s=4.0,
+        hud=HudSnapshot(
+            sim_time_s=4.0,
+            step_idx=2,
+            step_total=2,
+            step_title="recover to dock zone",
+            rtf=0.55,
+            active_chaos=["floor_slip"],
+        ),
+        poses={"rover_beta": Pose(0.5, 0.0, 0.15, 0.0)},
+        chaos_overlays=[
+            {
+                "kind": "banner",
+                "domain": "environment",
+                "label": "SKID (-0.30,+0.00)m",
+                "severity": "warn",
+            },
+            {
+                "kind": "banner",
+                "domain": "environment",
+                "label": "WRENCH -5.0N",
+                "severity": "warn",
+            },
+            {
+                "kind": "banner",
+                "domain": "perception",
+                "label": "OCCLUDER: beacon_occluder",
+                "severity": "warn",
+            },
+            {
+                "kind": "banner",
+                "domain": "recovery",
+                "label": "RECOVER: beacon fusion",
+                "severity": "recovery",
+            },
+            {
+                "kind": "recovery_lock",
+                "entity": "rover_beta",
+                "x1": 0.5,
+                "y1": 0.0,
+                "x2": 2.0,
+                "y2": 0.0,
+                "label": "beacon fusion",
+            },
+            {
+                "kind": "recovery_vec",
+                "entity": "rover_beta",
+                "from": {"x": 0.2, "y": 0.0},
+                "to": {"x": 0.5, "y": 0.0},
+                "label": "regained motion",
+            },
+        ],
+        keyframe=True,
+        hold_s=0.7,
+        caption="RECOVER: beacon fusion",
+        step_event="recovery",
+    )
+    svg = render_evidence_sheet_svg(
+        [frame], suite="tier2_chaos", git_commit="abc1234", map_shapes=[]
+    )
+    assert "RECOVER" in svg
+    assert "RECOVER: beacon fusion" in svg
+    assert "#10b981" in svg
+    assert 'stroke-dasharray="6,4"' in svg
+    assert "<polygon" in svg
+
+    if _draw_frame_pillow is not None:
+        pytest.importorskip("PIL")
+        img = _draw_frame_pillow(frame, [], bounds=(0.0, 2.5, -1.0, 1.0), size=(640, 360))
+        assert img is not None
+
+
 def test_select_keyframes_preserves_chaos_impact_frames() -> None:
     frames = [
         EvidenceFrame(

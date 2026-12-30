@@ -61,8 +61,15 @@ def test_unit_pinhole_beacon_range_estimate() -> None:
     # For beacon diameter 0.20m, cam_offset_x=0.20m, cam_dz=0.30m:
     # - 15px sphere => slant_d ~= 1.85m, horiz_x ~= 1.82m, base_link_x ~= 2.02m
     far = BeaconDetection(
-        cx=80.0, cy=50.0, x1=73, y1=43, x2=87, y2=57,
-        pixel_count=160, confidence=0.8, fragment_count=1,
+        cx=80.0,
+        cy=50.0,
+        x1=73,
+        y1=43,
+        x2=87,
+        y2=57,
+        pixel_count=160,
+        confidence=0.8,
+        fragment_count=1,
     )
     far_x = estimate_pinhole_range_x(
         far, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
@@ -71,20 +78,44 @@ def test_unit_pinhole_beacon_range_estimate() -> None:
 
     # - 32px sphere => slant_d ~= 0.87m, horiz_x ~= 0.81m, base_link_x ~= 1.01m
     near = BeaconDetection(
-        cx=80.0, cy=50.0, x1=64, y1=34, x2=95, y2=65,
-        pixel_count=700, confidence=0.8, fragment_count=1,
+        cx=80.0,
+        cy=50.0,
+        x1=64,
+        y1=34,
+        x2=95,
+        y2=65,
+        pixel_count=700,
+        confidence=0.8,
+        fragment_count=1,
     )
     near_x = estimate_pinhole_range_x(
-        near, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
+        near,
+        image_width=160,
+        hfov_rad=1.047,
+        beacon_diameter_m=0.20,
+        cam_offset_x=0.20,
+        cam_dz=0.30,
     )
     assert abs(near_x - 1.01) <= 0.08
 
     # Vertical bar occluder halving width keeps height intact -> same range estimate.
     occluded = BeaconDetection(
-        cx=80.0, cy=50.0, x1=74, y1=34, x2=86, y2=65,
-        pixel_count=300, confidence=0.7, fragment_count=2,
+        cx=80.0,
+        cy=50.0,
+        x1=74,
+        y1=34,
+        x2=86,
+        y2=65,
+        pixel_count=300,
+        confidence=0.7,
+        fragment_count=2,
     )
     occ_x = estimate_pinhole_range_x(
-        occluded, image_width=160, hfov_rad=1.047, beacon_diameter_m=0.20, cam_offset_x=0.20, cam_dz=0.30
+        occluded,
+        image_width=160,
+        hfov_rad=1.047,
+        beacon_diameter_m=0.20,
+        cam_offset_x=0.20,
+        cam_dz=0.30,
     )
     assert abs(occ_x - near_x) <= 0.02
