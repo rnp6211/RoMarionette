@@ -127,6 +127,7 @@ class Ros2ChaosRelay:
             if spec.fault_id is not None
             else f"relay:{spec.input_topic}->{spec.output_topic}"
         )
+        self._fault_id = fault_id
         self.queue = ChaosRelayQueue(network, engine=self._engine, fault_id=fault_id)
         self._publish_fn = publish_fn
         self._last_sim_time_s = 0.0
@@ -152,7 +153,25 @@ class Ros2ChaosRelay:
             if self.spec.payload_mutator is not None:
                 payload = self.spec.payload_mutator(payload, stamp)
                 if payload is None:
+                    self._engine.record(
+                        stamp,
+                        "relay",
+                        self._fault_id,
+                        "relay_drop",
+                        {"topic": self.spec.output_topic},
+                    )
+                    self._engine.bump("relay_messages_dropped")
                     return []
+                prev_mut = self._engine.stats.counts.get("relay_messages_mutated", 0)
+                if prev_mut == 0 or (prev_mut + 1) % 20 == 0:
+                    self._engine.record(
+                        stamp,
+                        "relay",
+                        self._fault_id,
+                        "relay_mutate",
+                        {"topic": self.spec.output_topic, "count": prev_mut + 1},
+                    )
+                self._engine.bump("relay_messages_mutated")
             return self.queue.enqueue(stamp, payload)
 
     def on_clock(self, sim_time_s: float) -> list[Any]:

@@ -275,3 +275,74 @@ def test_relay_start_raises_cleanly_without_rclpy(monkeypatch: pytest.MonkeyPatc
     mgr = Ros2ChaosRelayManager([spec])
     with pytest.raises(RuntimeError, match="rclpy"):
         mgr.start()
+
+
+def test_ros_relay_records_mutated_and_dropped_payload_events() -> None:
+    engine = ChaosEngine(seed=13)
+    calls = {"n": 0}
+
+    def mutator(msg: dict[str, float], _sim_time_s: float) -> dict[str, float] | None:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return None
+        return {"vx": msg["vx"] * 0.5}
+
+    relay = Ros2ChaosRelay(
+        TopicRelaySpec(
+            input_topic="/cmd_in",
+            output_topic="/cmd_out",
+            msg_type=object,
+            network=NetworkFaultConfig(seed=13),
+            payload_mutator=mutator,
+        ),
+        engine=engine,
+    )
+    relay.on_message({"vx": 0.4}, sim_time_s=0.1)
+    relay.on_message({"vx": 0.4}, sim_time_s=0.2)
+
+    assert engine.stats.counts.get("relay_messages_mutated", 0) == 1
+    assert engine.stats.counts.get("relay_messages_dropped", 0) == 1
+    assert engine.stats.events_fired >= 2
+
+
+def test_chaos_session_skips_ros_relays_on_offline_fake_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from romarionette.core.sim.harness import FakeSimBackend, MarionetteSimHelper
+    from romarionette.core.workspace.schema import (
+        ChaosProfileConfig,
+        ChaosWorkspaceConfig,
+        MarionetteConfig,
+        TargetConfig,
+        TopicRelayYamlConfig,
+    )
+
+    monkeypatch.delitem(sys.modules, "rclpy", raising=False)
+    cfg = MarionetteConfig(
+        version=1,
+        project="relay_demo",
+        target=TargetConfig(
+            profile="humble-fortress",
+            ubuntu="22.04",
+            ros_distro="humble",
+            gazebo="fortress",
+        ),
+        chaos=ChaosWorkspaceConfig(
+            profiles={
+                "motor_brownout": ChaosProfileConfig(
+                    seed=7,
+                    relays=[
+                        TopicRelayYamlConfig(
+                            input_topic="/rover_alpha/cmd_vel_raw",
+                            output_topic="/rover_alpha/cmd_vel",
+                            msg_type="geometry_msgs/msg/Twist",
+                            mutator="cmd_vel",
+                        )
+                    ],
+                )
+            }
+        ),
+    )
+    helper = MarionetteSimHelper(FakeSimBackend(), config=cfg)
+    with helper.chaos("motor_brownout") as session:
+        assert session.stats.backend_info.get("relays") == "offline_skipped"

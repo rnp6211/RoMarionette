@@ -408,9 +408,13 @@ class ChaosSession:
         return self._engine.events
 
     def start(self) -> None:
-        """Start background ROS 2 chaos relays when configured."""
+        """Start background ROS 2 chaos relays when configured (skipped on offline adapters)."""
         if self._relay_mgr is not None:
+            if self._is_offline_adapter:
+                self._engine.set_backend("relays", "offline_skipped")
+                return
             self._relay_mgr.start()
+            self._engine.set_backend("relays", "ros2_active")
 
     def active_labels(self) -> list[str]:
         """Return concise labels describing currently active chaos for HUD overlays."""
