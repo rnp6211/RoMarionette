@@ -1,6 +1,6 @@
 # Warehouse Fleet Sample (`examples/warehouse_fleet_sample`)
 
-A minimal, public-safe 4-bucket ROS 2 + Gazebo sample workspace demonstrating every RoMarionette feature end-to-end.
+A minimal, public-safe multi-robot ROS 2 + Gazebo sample workspace demonstrating every RoMarionette feature end-to-end.
 
 ## Quickstart
 

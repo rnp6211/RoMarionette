@@ -11,7 +11,7 @@
 ### Architecture & Engineering Guardrails
 
 - **Control Plane vs. Data Plane:** Never `import romarionette` inside robot runtime nodes; integrate via `marionette.yaml` / `marionette-client.yaml`.
-- **4-Bucket Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/robot_1/`, `src/robot_2/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
+- **Bucketed Workspace Layout:** Place ROS 2 packages under `src/shared/`, `src/sim/`, or per-robot buckets (`src/<robot>/`). Only `src/sim/` may depend on Gazebo (`ros_gz_*`, `gazebo_*`).
 - **Sim-Time Only:** Never use `time.sleep()`, `datetime.now()`, or `create_wall_timer()` in sim/test harnesses or robot nodes; bind to `/clock` sim-time (`use_sim_time:=true`).
 - **Single Source of Truth (SSoT):** Declare topics in `marionette.yaml` under `topics:`; consume `marionette_topics` or `.marionette/generated/marionette_topics.py` instead of hardcoding strings.
 - **Step-by-Step Adoption:** Start with `.agents/skills/marionette-guide/SKILL.md` for full migration, Docker, and hardware export workflows.
@@ -24,25 +24,6 @@
 - **No cheating test tiers:** Unit + Tier 1 are the fast zero-Gazebo CI gate; Tier 2 and Tier 3 MUST be black-box via `marionette_sim` (`isolation_scope`, `step()`, `expect.*`). Never import robot nodes directly or call manual `.step()` loops in Tier 2/3 tests.
 - **Required verification:** Run `romarionette audit`, `romarionette coverage`, and the full test suite before claiming completion. Do not cherry-pick subsets.
 - **Honest reporting:** List exact files changed and any failing, skipped, or offline/mocked tests.
-
-### Quick CLI Reference
-
-| Command | Purpose |
-| --- | --- |
-| `romarionette` / `romarionette ui` | Launch Textual cockpit (6-tab Robot or 4-tab Client) |
-| `romarionette ready [--ci]` | Hydrate refs, sync skills, run codegen, and run `doctor` |
-| `romarionette doctor [--profile sim\|hw]` | Verify manifest, managed blocks, skills, SSoT, or hardware |
-| `romarionette sync` | Compile SSoT manifests into ROS/MCU/JSON/TS bindings |
-| `romarionette audit [--changed]` | Run static AST, QoS, SDF, 4-bucket, and anti-cheat checks |
-| `romarionette coverage` | Verify `@marionette_covers` covers every contract |
-| `romarionette test [--tier ...] [--chaos ...]` | Run wave-scheduled tests with profiling & artifacts |
-| `romarionette compare --chaos-a ... --chaos-b ...` | Interleaved A/B comparison with Student-t 95% CI |
-| `romarionette render <bundle_dir>` | Offline render `evidence_sheet.png` and `evidence.mp4` |
-| `romarionette export --all --format bundle\|docker` | Export isolated hardware bundle or Docker context |
-| `romarionette deploy --all --execute` | Rootless SSH atomic deploy with rollback |
-| `romarionette pipeline --stages ...` | Continuous Sim -> HIL -> Export -> Deploy pipeline |
-| `romarionette refs sync` | Sync ROS/Gazebo, `deps/`, CLI ref, Docker & example blueprints |
-| `romarionette skills check` | Verify `.agents/skills` and `.claude/skills` freshness |
 
 ### Skill Routing Table
 

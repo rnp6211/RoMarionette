@@ -478,6 +478,11 @@ def sync_refs(
     return refs_dir
 
 
+def _sparse_paths_require_no_cone(sparse_paths: Sequence[str]) -> bool:
+    """Return True when any sparse path looks like a file path rather than a directory."""
+    return any(bool(Path(path.rstrip("/")).suffix) for path in sparse_paths)
+
+
 def sync_refs_from_git(
     refs_dir: Path,
     *,
@@ -505,7 +510,11 @@ def sync_refs_from_git(
     ]
     run_fn(clone_cmd, check=True)
     if sparse_paths:
-        run_fn(["git", "-C", str(refs_dir), "sparse-checkout", "set", *sparse_paths], check=True)
+        sparse_cmd = ["git", "-C", str(refs_dir), "sparse-checkout", "set"]
+        if _sparse_paths_require_no_cone(sparse_paths):
+            sparse_cmd.append("--no-cone")
+        sparse_cmd.extend(sparse_paths)
+        run_fn(sparse_cmd, check=True)
     return refs_dir
 
 

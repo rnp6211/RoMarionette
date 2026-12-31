@@ -223,8 +223,18 @@ def test_sync_refs_includes_cli_reference_docker_and_three_examples(tmp_path: Pa
     fleet_root = Path("examples/warehouse_fleet_sample")
     _profile, fleet_sources = resolve_workspace_refs_context(fleet_root)
     source_names = [s.name for s in fleet_sources]
-    assert "ros2_common_interfaces" in source_names
-    assert "ros2_rclpy" in source_names
-    assert "ros_gz" in source_names
+    for expected_source in (
+        "ros2_common_interfaces",
+        "ros2_rcl_interfaces",
+        "ros2_rclpy",
+        "ros2_launch",
+        "ros2_launch_ros",
+        "ros_gz",
+    ):
+        assert expected_source in source_names
     common = next(s for s in fleet_sources if s.name == "ros2_common_interfaces")
     assert "sensor_msgs/msg" in common.sparse_paths
+    ros_gz = next(s for s in fleet_sources if s.name == "ros_gz")
+    assert "ros_gz_bridge" in ros_gz.sparse_paths
+    assert "ros_gz_interfaces/srv" in ros_gz.sparse_paths
+    assert not any(p.endswith(".md") for p in ros_gz.sparse_paths)

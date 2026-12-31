@@ -4,7 +4,7 @@
 
 ## Scope
 
-- **Phase:** `Phase N`
+- **Milestone / Area:**
 - **Subsystem / Module:**
 - **Out of Scope:**
 

@@ -193,3 +193,39 @@ target:
     assert "# Custom Header" in agents_text
     assert "old outdated skills table" not in agents_text
     assert "marionette-refs-lookup" in agents_text
+
+
+def test_sync_refs_from_git_uses_no_cone_only_for_file_paths(tmp_path: Path) -> None:
+    from romarionette.core.workspace.refs import sync_refs_from_git
+
+    calls: list[list[str]] = []
+
+    def fake_git(cmd: list[str], *, check: bool = True) -> None:
+        calls.append(list(cmd))
+
+    sync_refs_from_git(
+        tmp_path / "dirs",
+        repo_url="https://example.com/repo.git",
+        ref="humble",
+        sparse_paths=["ros_gz_bridge", ".github"],
+        runner=fake_git,
+    )
+    dir_sparse_cmd = calls[-1]
+    assert dir_sparse_cmd[-4:] == ["sparse-checkout", "set", "ros_gz_bridge", ".github"]
+    assert "--no-cone" not in dir_sparse_cmd
+
+    sync_refs_from_git(
+        tmp_path / "files",
+        repo_url="https://example.com/repo.git",
+        ref="humble",
+        sparse_paths=["ros_gz_bridge/README.md", "ros_gz_sim/launch"],
+        runner=fake_git,
+    )
+    file_sparse_cmd = calls[-1]
+    assert file_sparse_cmd[-5:] == [
+        "sparse-checkout",
+        "set",
+        "--no-cone",
+        "ros_gz_bridge/README.md",
+        "ros_gz_sim/launch",
+    ]

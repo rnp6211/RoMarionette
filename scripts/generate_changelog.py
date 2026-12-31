@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate clean, zero-emoji release notes and prepend entries to CHANGELOG.md."""
+"""Generate release notes and prepend entries to CHANGELOG.md."""
 
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def render_release_section(
     prev_tag: str | None = None,
     include_install_snippet: bool = False,
 ) -> str:
-    """Render one Markdown release section with latest-first structure and zero emojis."""
+    """Render one Markdown release section grouped by category."""
     base_url = repo_url.rstrip("/")
     buckets: dict[str, list[CommitEntry]] = {cat: [] for cat in _CATEGORY_ORDER}
     for entry in commits:
