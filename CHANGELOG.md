@@ -4,6 +4,16 @@ All notable changes to RoMarionette are documented here (latest release at the t
 
 <!-- CHANGELOG:TOP -->
 
+## [v0.1.1](https://github.com/rnp6211/RoMarionette/releases/tag/v0.1.1) - 2026-12-31
+
+### Bug Fixes
+- **ci:** format release changelog PR body with template sections ([#45](https://github.com/rnp6211/RoMarionette/pull/45)) ([`f46812a`](https://github.com/rnp6211/RoMarionette/commit/f46812a71bc51446c0eeacaa4363f19513f9add2))
+
+### Build, CI & Chores
+- **workspace:** clean stale mentions, fix bucket wording, and complete fleet refs ([#46](https://github.com/rnp6211/RoMarionette/pull/46)) ([`7e03849`](https://github.com/rnp6211/RoMarionette/commit/7e03849b8326eab7b320194212d67ba5d2b99d75))
+
+**Full Changelog:** [v0.1.0...v0.1.1](https://github.com/rnp6211/RoMarionette/compare/v0.1.0...v0.1.1)
+
 ## [v0.1.0](https://github.com/rnp6211/RoMarionette/releases/tag/v0.1.0) - 2026-12-30
 
 ### Features
